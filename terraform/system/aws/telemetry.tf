@@ -158,6 +158,8 @@ locals {
     router_log_redact_params                  = var.router_log_redact_params
     router_type                               = var.router_type
     router_user_snippets_disable              = var.router_user_snippets_disable
+    sandbox_runtime_classes                   = var.sandbox_runtime_classes
+    sandbox_storage_class                     = var.sandbox_storage_class
     schedule_rack_scale_down                  = var.schedule_rack_scale_down
     schedule_rack_scale_up                    = var.schedule_rack_scale_up
     seccomp_default_enabled                   = var.seccomp_default_enabled
@@ -336,6 +338,8 @@ locals {
     router_log_redact_params                  = ""
     router_type                               = "nginx"
     router_user_snippets_disable              = "false"
+    sandbox_runtime_classes                   = ""
+    sandbox_storage_class                     = ""
     schedule_rack_scale_down                  = ""
     schedule_rack_scale_up                    = ""
     seccomp_default_enabled                   = "false"
