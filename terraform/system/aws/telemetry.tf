@@ -160,6 +160,7 @@ locals {
     router_user_snippets_disable              = var.router_user_snippets_disable
     sandbox_runtime_classes                   = var.sandbox_runtime_classes
     sandbox_storage_class                     = var.sandbox_storage_class
+    scale_down_utilization_percentage         = var.scale_down_utilization_percentage
     schedule_rack_scale_down                  = var.schedule_rack_scale_down
     schedule_rack_scale_up                    = var.schedule_rack_scale_up
     seccomp_default_enabled                   = var.seccomp_default_enabled
@@ -340,6 +341,7 @@ locals {
     router_user_snippets_disable              = "false"
     sandbox_runtime_classes                   = ""
     sandbox_storage_class                     = ""
+    scale_down_utilization_percentage         = "50"
     schedule_rack_scale_down                  = ""
     schedule_rack_scale_up                    = ""
     seccomp_default_enabled                   = "false"
