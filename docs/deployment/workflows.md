@@ -127,9 +127,11 @@ c828b45a-070b-46ed-9c43-ddaa905ecd68  review      review-web-app
 ### Trigger a Workflow Run
 
 ```bash
-$ convox workflows run 55dd9440-eb98-4d9b-816f-99230077feff --branch feat-branch --title "title"
+$ convox workflows run 55dd9440-eb98-4d9b-816f-9923ee77feff --app myapp --branch feat-branch --title "title"
 Successfully trigger the workflow, job id: 65a4160a-27cd-47c6-ba74-aaaaaaaa
 ```
+
+`--app` and one of `--branch` or `--commit` are required. See [workflows](/reference/cli/workflows) for the flags.
 
 ## Common Workflow Patterns
 

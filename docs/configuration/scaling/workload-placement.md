@@ -337,12 +337,14 @@ If builds fail with scheduling errors, verify:
 - The build node group exists and has the correct labels
 - The `BuildLabels` parameter matches the node group's labels
 - There are nodes available that match the label criteria
+- On Azure, a Build directed to a Spot build pool needs Rack version 3.26.1 or later, and `BuildLabels` must set `convox.io/label` or `kubernetes.azure.com/scalesetpriority`. See [Spot VM Considerations](/configuration/rack-parameters/azure/additional_node_groups_config#spot-vm-considerations)
 
 ### Service Deployment Issues
 If services won't deploy, check:
 - Node selector labels in `convox.yml` match existing node groups
 - The referenced node groups have available capacity
 - Resource requests in the service definition can be satisfied by the node group
+- On Azure, a Service pinned to a Spot pool needs Rack version 3.26.1 or later to tolerate the Spot taint. See [Spot VM Considerations](/configuration/rack-parameters/azure/additional_node_groups_config#spot-vm-considerations)
 
 ### Deploy Rejected for a Missing Node Pool
 On a Rack running Karpenter at `3.25.4` or later, a deploy fails immediately when a Service's `nodeSelectorLabels` names a `convox.io/nodepool` value the Rack does not have:

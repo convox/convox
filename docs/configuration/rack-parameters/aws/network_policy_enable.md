@@ -9,9 +9,9 @@ url: /configuration/rack-parameters/aws/network_policy_enable
 
 ## Description
 
-The `network_policy_enable` parameter restricts which pods can open inbound connections to an App's pods. When enabled, the Rack maintains a Kubernetes NetworkPolicy named `convox-network-isolation` in every App namespace and turns on the AWS VPC CNI network policy engine so the policy is enforced.
+The `network_policy_enable` parameter restricts which pods can open inbound connections to an App's pods. When enabled, the Rack maintains a Kubernetes NetworkPolicy named `convox-network-isolation` in every App namespace and turns on the AWS VPC CNI network policy engine so the policy is enforced. On Rack version `3.25.14` or later, an App that defines `balancers:` also gets one `convox-balancer-<name>` policy for each balancer.
 
-The policy is ingress only and selects every pod in the namespace. Egress is untouched, so DNS, calls to third-party APIs, internet egress, and the egress policy that [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled) installs all behave as before.
+The policy is ingress only and selects every pod in the namespace. Egress is untouched, so DNS, calls to third-party APIs, internet egress, and the egress policies that [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled) and [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) install all behave as before.
 
 What the parameter closes is the direct pod-to-pod path between App namespaces. Traffic that reaches an App through the Rack router is unaffected, because the router is an allowed source. That distinction decides which of your existing calls keep working, so read [How Apps Reach Each Other](#how-apps-reach-each-other) before enabling on a Rack that runs more than one App.
 
@@ -32,8 +32,13 @@ An App pod accepts inbound connections from:
 | `kube-system` | Cluster DNS |
 | `convox-monitoring` | Metrics scraping |
 | Namespaces on the same Rack sharing the App namespace's tenant label | Apps grouped under that label |
+| Any source, on a balancer's target ports only | Clients of a [balancer](/configuration/load-balancers), reaching the pods of the Service the balancer points at (Rack version `3.25.14` or later) |
 
 Everything else is denied. The tenant-label source applies only where the App namespace carries the label, which an ordinary Rack does not set.
+
+A balancer's target ports are reachable by anyone who can reach its load balancer, so its policy admits any source on those ports, including pods in other Apps. Every other port on those pods, and every other pod in the namespace, stays isolated. For an IP-target balancer (`awsLoadBalancerController: true`, or the `service.beta.kubernetes.io/aws-load-balancer-type: nlb-ip` annotation), the load balancer health check port is admitted the same way. A balancer's `whitelist` is enforced at the load balancer, not by this policy.
+
+If the balancers pointing at one Service carry more than 23 distinct port entries between them (a `TCP_UDP` port counts twice), that Service's pods accept connections from any source on every port, because the VPC CNI cannot store more entries. The rest of the namespace stays isolated.
 
 ## How Apps Reach Each Other
 
@@ -41,16 +46,17 @@ Whether a cross-App call survives depends on the hostname it uses, because the t
 
 | The caller uses | Resolves to | With the parameter on |
 |-----------------|-------------|-----------------------|
-| The hostname `convox services` reports, such as `web.myapp.0a1b2c3d4e5f.convox.cloud`, including the `convox.local` hostname of an `internal: true` Service | The Rack router | **Works.** The connection arrives from `<rack>-system`, an allowed source |
-| `<service>.<app>.<rack>.local`, or a pod IP directly | The target Service's ClusterIP, or the pod itself | **Blocked.** The connection arrives carrying the calling pod's own IP, from a namespace that is not an allowed source |
+| The hostname `convox services` reports for a Service that is not `internal: true`, such as `web.myapp.0a1b2c3d4e5f.convox.cloud`, or a custom `domain:` | The Rack router | **Works.** The connection arrives from `<rack>-system`, an allowed source |
+| `<service>.<app>.<rack>.local` (the hostname `convox services` reports for an `internal: true` Service), or a pod IP directly | The target Service's ClusterIP, or the pod itself | **Blocked.** The connection arrives carrying the calling pod's own IP, from a namespace that is not an allowed source |
+| `<service>.<rack>-<app>.svc.cluster.local:<port>` | The target Service's ClusterIP | **Blocked**, for the same reason |
 
-Rewriting a blocked call to use the hostname `convox services` reports for that Service is usually the smallest change. See [Service Discovery](/configuration/service-discovery).
+For a Service that is not `internal: true`, rewriting a blocked call to use the hostname `convox services` reports for that Service is usually the smallest change. On a Rack with [`proxy_protocol=true`](/configuration/rack-parameters/aws/proxy_protocol), the hostname of a Service that is not `internalRouter: true` works from inside the Rack only with [`disable_convox_resolver=true`](/configuration/rack-parameters/aws/disable_convox_resolver). An `internal: true` Service has no router hostname, so calls to it from other Apps are blocked. See [Service Discovery](/configuration/service-discovery).
 
 Blocked traffic is **dropped, not refused**. A caller waits until its own timeout rather than receiving a connection refused, so a client configured without a timeout stalls instead of failing fast.
 
 ## What Is Not Affected
 
-- **Builds and deploys.** A build runs in its own namespace, which is not an App namespace and receives no policy. The policy is ingress only, so a build pod's outbound traffic is never restricted. A build pod cannot open a connection into an App pod, because its namespace is not an allowed source.
+- **Builds and deploys.** The policy is ingress only, so a build pod's outbound traffic is never restricted. A build normally runs in its App's namespace, where it can reach that App's pods like any other pod there. On a Rack with [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) set to `enforce`, builds run in a separate build namespace, which receives no policy and is not an allowed source, so a build pod there cannot open a connection into an App pod.
 - **Certificate issuance.** The ACME HTTP solver pod is created inside the App's own namespace, so it is an allowed source even though `cert-manager` is not.
 - **Containerized Resources.** A Postgres, MySQL, or Redis [Resource](/reference/primitives/app/resource) renders into its App's namespace and is addressed by same-namespace DNS, so it keeps working unchanged.
 - **Egress of every kind**, including calls to the internet, to AWS APIs, and to other Racks.
@@ -65,13 +71,14 @@ Updating parameters... OK
 
 The Rack runs a full reconcile pass when its API pod starts, so policies appear across every App namespace as soon as that pod restarts with the new setting. Namespaces for Apps created later are picked up on the next pass, at most two minutes on.
 
-**The first enable is node-level churn, not a configuration-only change.** On a Rack not already running [pod_imds_block_enabled=true](/configuration/rack-parameters/aws/pod_imds_block_enabled), enabling this parameter changes the VPC CNI addon configuration, which updates the addon and rolls the `aws-node` DaemonSet on every node. Allow several minutes for the update. A Rack already running `pod_imds_block_enabled=true` has that configuration in place, so it sees no addon change and no roll.
+**The first enable is node-level churn, not a configuration-only change.** On a Rack not already running [pod_imds_block_enabled=true](/configuration/rack-parameters/aws/pod_imds_block_enabled) or [build_imds_block_enabled=true](/configuration/rack-parameters/aws/build_imds_block_enabled), enabling this parameter changes the VPC CNI addon configuration, which updates the addon and rolls the `aws-node` DaemonSet on every node. Allow several minutes for the update. A Rack already running either of those has that configuration in place, so it sees no addon change and no roll.
 
 Enforcement lags the policy object slightly: a freshly started pod is briefly reachable before its policy is programmed.
 
 ## Before You Enable It
 
-- **An App that defines `balancers:` loses isolation across its whole namespace.** A [balancers](/configuration/load-balancers) entry creates a `type: LoadBalancer` Service, and the Rack deletes the policy from any namespace holding a balancer Service. Adding a `balancers:` block to an App on a Rack with this parameter on therefore removes isolation from every Service in that App, not only from the balanced one.
+- **A balancer's target ports accept connections from any source.** On Rack version `3.25.14` or later, an App that defines [balancers](/configuration/load-balancers) keeps the policy, and each balancer opens only its own target ports, on the pods of the Service it points at, to every source (see [What the Policy Allows](#what-the-policy-allows)). A cross-App call into such an App on any other port is blocked like a call into any other App.
+- **On Rack versions `3.25.4` through `3.25.13`, an App that defines `balancers:` loses isolation across its whole namespace.** Those versions delete the policy from any namespace holding a balancer Service, so adding a `balancers:` block removes isolation from every Service in that App, not only from the balanced one.
 - **Hand-written KEDA triggers that dial an in-cluster App endpoint stop working.** The `keda` namespace is not an allowed source. This applies to a trigger written under [`scale.autoscale.custom`](/configuration/scaling/autoscaling); every trigger Convox generates reads CPU or memory metrics or a Prometheus endpoint, so generated triggers are unaffected.
 - **A Service running as an agent is covered like any other pod.** `agent: true` runs the Service as a DaemonSet and binds its ports on the node. The policy selects every pod in the namespace, agents included, so confirm what needs to reach an agent's host port first.
 
@@ -84,15 +91,17 @@ Updating parameters... OK
 
 Setting the parameter to `false` is what restores blocked traffic. The Rack deletes `convox-network-isolation` from every App namespace when its API pod restarts with the new setting. Enforcement can lag the deletion by a moment, so the first call after the revert may still fail where the next one succeeds.
 
-Disabling does not roll `aws-node` a second time. The VPC CNI network policy engine stays enabled, which has no effect with no policies to enforce, and it stays enabled regardless while `pod_imds_block_enabled` is `true`.
+Disabling does not roll `aws-node` a second time. The VPC CNI network policy engine stays enabled, which has no effect with no policies to enforce, and it stays enabled regardless while `pod_imds_block_enabled` or `build_imds_block_enabled` is `true`.
 
 ## Downgrading Below 3.25.4
 
 Set `network_policy_enable=false`, confirm traffic is restored, and let that update finish **before** downgrading a Rack below `3.25.4`.
 
-Releases earlier than `3.25.4` do not manage these policies. A Rack that downgrades with the parameter still on leaves a `convox-network-isolation` policy in every App namespace with nothing maintaining it, and the VPC CNI keeps enforcing them. In that state enforcement no longer matches what the policy document permits: same-namespace traffic the policy explicitly admits has been observed blocked. Apps keep serving, because the router remains an allowed source, so the symptom is unexplained internal connectivity failures against a policy that reads as correct.
+Releases earlier than `3.25.4` do not manage these policies. A Rack that downgrades with the parameter still on leaves a `convox-network-isolation` policy in every App namespace, and from `3.25.14` a `convox-balancer-<name>` policy for each balancer. Nothing maintains them, and the VPC CNI keeps enforcing them. In that state enforcement no longer matches what the policy document permits: same-namespace traffic the policy explicitly admits can be blocked. Apps keep serving, because the router remains an allowed source, so the symptom is unexplained internal connectivity failures against a policy that reads as correct.
 
 To recover, update the Rack back to `3.25.4` or later, set `network_policy_enable=false`, and let that apply finish. Setting `pod_imds_block_enabled=false` on the older version does not clear it: Terraform sends a null addon configuration, and EKS treats a null configuration as unmanaged rather than disabled, so the policy engine stays on.
+
+A downgrade from `3.25.14` or later to a version from `3.25.4` through `3.25.13` needs no action: those versions remove the policies from every namespace that holds a balancer, which leaves those namespaces unpoliced again.
 
 ## Additional Information
 
@@ -102,12 +111,13 @@ To recover, update the Rack back to `3.25.4` or later, set `network_policy_enabl
 - On a Rack earlier than `3.25.4` the value is accepted and then removed by parameter reconciliation before the apply runs, so no policy is created. See [Pre-Apply Reconciliation](/management/cli-rack-management#pre-apply-reconciliation).
 - `convox rack params` lists stored values only, so `network_policy_enable` does not appear in its output until you set it.
 - The parameter belongs to the `security` parameter group, so `convox rack params -g security` surfaces it once set.
-- It shares one VPC CNI addon configuration with [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled). The two are independent and can be set together in a single command.
+- It shares one VPC CNI addon configuration with [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled) and [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled). The three are independent and can be set together in a single command.
 - Edits made by hand to a `convox-network-isolation` policy are reverted on the next reconcile pass.
 
 ## See Also
 
 - [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled) for blocking App pod egress to IMDS
+- [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) for blocking build pod egress to IMDS
 - [Service Discovery](/configuration/service-discovery) for the hostnames Convox publishes for a Service
 - [Load Balancers](/configuration/load-balancers) for the `balancers:` block and dedicated load balancers
 - [Autoscaling](/configuration/scaling/autoscaling) for KEDA triggers, including `scale.autoscale.custom`

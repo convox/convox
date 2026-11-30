@@ -29,7 +29,9 @@ $ convox cloud apps cancel [app] -i <machine>
 **Example:**
 ```bash
 $ convox cloud apps cancel -a myapp -i production
-Cancelling deployment of myapp... OK
+Cancelling deployment of myapp...
+Rewriting last active release...
+OK
 ```
 
 ### apps create
@@ -80,6 +82,8 @@ $ convox cloud apps export [app] -i <machine>
 $ convox cloud apps export -a myapp -i production --file myapp-backup.tgz
 Exporting app myapp... OK
 ```
+
+With CLI 3.26.1 or later, if a Resource's data cannot be exported, the command stops with the dump tool's error and exits 1 before packaging. With `--file`, the file is left empty, and an archive that was already at that path is overwritten.
 
 ### apps import
 

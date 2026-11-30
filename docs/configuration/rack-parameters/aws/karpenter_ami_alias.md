@@ -30,7 +30,7 @@ Setting `ec2NodeClass.amiSelectorTerms` for any reason, not only to pin an AMI, 
 ## Setting the Parameter
 
 ```bash
-$ convox rack params set karpenter_ami_alias=al2023@v20260828 -r rackName
+$ convox rack params set karpenter_ami_alias=al2023@v20261026 -r rackName
 Updating parameters... OK
 ```
 
@@ -62,14 +62,18 @@ Karpenter resolves the AMI from an SSM path built from the Kubernetes version, t
 `<arch>` is `x86_64` or `arm64`. `<variant>` is `standard`, `nvidia` or `neuron`. A version with no parameter for a pair the Rack can launch leaves that pool unable to launch nodes, and the apply still succeeds. Check every pair the Rack can launch, one lookup each:
 
 ```bash
-$ aws ssm get-parameter --name /aws/service/eks/optimized-ami/1.35/amazon-linux-2023/x86_64/standard/amazon-eks-node-al2023-x86_64-standard-1.35-v20260828/image_id
+$ aws ssm get-parameter --name /aws/service/eks/optimized-ami/1.36/amazon-linux-2023/x86_64/standard/amazon-eks-node-al2023-x86_64-standard-1.36-v20261026/image_id
 ```
 
 This path shape is for a dated pin. For `al2023@latest` the final segment is the literal `recommended` rather than an `amazon-eks-node-al2023-` name, so the command above does not verify `latest`. A `--recursive` listing of the family root merges every architecture and variant and proves nothing about any single one.
 
 ## Kubernetes Version Upgrades
 
-A pin is not frozen across a Kubernetes upgrade. A Kubernetes version change re-resolves the same AMI version against the new control plane and replaces nodes once. If the pinned version predates the new Kubernetes minor the SSM path does not exist, and every Karpenter pool stops being able to launch a node right after the upgrade. Clear or advance the pin before a Kubernetes version upgrade.
+A pin is not frozen across a Kubernetes upgrade. When the pinned release publishes AMIs for the new Kubernetes minor, the version change re-resolves the pin against the new control plane and replaces nodes once.
+
+When the pinned release has no AMIs for the new minor, Karpenter keeps launching nodes from the AMIs it last resolved, which carry the previous minor's kubelet. The EC2NodeClass stays Ready and nothing surfaces through `convox`, so new and replacement nodes stay a minor behind the control plane. Moving the pin to a release that has AMIs for the new minor replaces those nodes through drift.
+
+Rack version `3.26.0` moves the Rack to Kubernetes `1.36`, and the first AL2023 release with `1.36` AMIs is `v20260520`. Before updating to `3.26.0`, clear the pin or move it to `al2023@v20260520` or later, and check the release with the SSM lookup above on the `1.36` path.
 
 ## Finding the Version a Pool Runs
 
@@ -91,10 +95,10 @@ $ convox api get /kubernetes/apis/karpenter.k8s.aws/v1/ec2nodeclasses/build -r r
     | jq -r '.status.amis[] | "\(.id)\t\(.name)"' > amis.txt
 $ convox api get /kubernetes/apis/karpenter.sh/v1/nodeclaims -r rackName \
     | jq -r '.items[].status.imageID' | sort -u | grep -F -f - amis.txt
-ami-0123456789abcdef0	amazon-eks-node-al2023-x86_64-standard-1.35-v20260828
+ami-0123456789abcdef0	amazon-eks-node-al2023-x86_64-standard-1.36-v20261026
 ```
 
-The version is the trailing segment of the name, `v20260828` here. An empty result means no running node booted from an AMI this class currently resolves, which is what a pool mid-roll or a class pointing at an AMI nothing runs yet looks like. The NodeClaim list covers every pool, so a match proves the AMI is running somewhere on the Rack rather than on this pool specifically; pools sharing the Rack-wide alias resolve the same AMI.
+The version is the trailing segment of the name, `v20261026` here. An empty result means no running node booted from an AMI this class currently resolves, which is what a pool mid-roll or a class pointing at an AMI nothing runs yet looks like. The NodeClaim list covers every pool, so a match proves the AMI is running somewhere on the Rack rather than on this pool specifically; pools sharing the Rack-wide alias resolve the same AMI.
 
 The path begins with a leading slash and carries no `proxy/` segment. `convox api get` cannot carry a query string, so request the path with no parameters appended. The Rack's Kubernetes proxy requires the admin role, and any other role gets a 403 carrying `admin role required for kubernetes api access`.
 

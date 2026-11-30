@@ -56,8 +56,11 @@ The accumulator stops once the update has rolled the Rack API. Stored spend is k
 Estimates use list prices, so discounts Google applies to your bill, such as committed use discounts, are not reflected. The pricing adjustment on an App's budget scales its estimate by a multiplier from `0.1` to `1.5`, which also corrects for a region priced above or below us-central1:
 
 ```bash
-$ convox budget set my-app --monthly-cap 1000 --pricing-adjustment 0.8
+$ convox budget set my-app --pricing-adjustment 0.8
+Setting budget for my-app... OK
 ```
+
+From Rack version 3.26.1 the adjustment needs no monthly cap; on earlier Racks set one in the same command, for example `--monthly-cap 1000`.
 
 ## Downgrading
 Downgrading below `3.25.9` removes the parameter. Parameter reconciliation deletes it from the stored values before the apply runs and prints `NOTICE: removing parameters not supported by version <version>: cost_tracking_enable` on stderr. Cost tracking stops and caps stop being enforced, and a promote of an App whose `budget:` block sets `monthlyCapUsd`, `alertThresholdPercent` or `atCapAction` is rejected until the block is removed, the same as setting the parameter to `false`.

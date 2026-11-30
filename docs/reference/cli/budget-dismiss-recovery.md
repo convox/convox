@@ -1,12 +1,12 @@
 ---
 title: "budget dismiss-recovery"
-description: "The convox budget dismiss-recovery command dismisses the sticky recovery banner shown after an auto-shutdown recovers, like the Console Dismiss button."
+description: "The convox budget dismiss-recovery command clears the RECOVERED banner shown after a detected auto-shutdown recovery, like the Console Dismiss button."
 slug: budget-dismiss-recovery
 url: /reference/cli/budget-dismiss-recovery
 ---
 # budget dismiss-recovery
 
-Dismiss the sticky recovery banner that displays after an auto-shutdown recovers. Equivalent to clicking "Dismiss" in the Console banner.
+Dismiss the RECOVERED banner that `convox budget show` and the Console display after the accumulator detects an auto-shutdown recovery, which happens when every service the shutdown stopped has been scaled back up by hand. Equivalent to clicking "Dismiss" in the Console banner. Without a dismiss, the banner clears at the next one or two accumulator ticks (10 to 20 minutes).
 
 ### Usage
 ```bash
@@ -29,7 +29,7 @@ Idempotent. A second call is a no-op:
     Banner already dismissed for myapp.
 ```
 
-No banner present:
+No banner present, including after a `convox budget reset`, which restores the services without showing a banner:
 
 ```bash
     $ convox budget dismiss-recovery myapp

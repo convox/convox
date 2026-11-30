@@ -16,6 +16,7 @@ The following parameters are available for configuring your Convox rack on Micro
 |:-------------------------------------|:-------------------------------------------------------------------------|
 | [additional_build_groups_config](/configuration/rack-parameters/azure/additional_build_groups_config) | Configures additional dedicated build node pools for the cluster. |
 | [additional_node_groups_config](/configuration/rack-parameters/azure/additional_node_groups_config) | Configures additional customized node pools for the cluster, including Arm node pools. |
+| [app_rack_url_disable](/configuration/rack-parameters/azure/app_rack_url_disable) | Stops adding `RACK_URL`, which carries the Rack API password, to App Processes. |
 | [azure_files_enable](/configuration/rack-parameters/azure/azure_files_enable) | Enable Azure Files NFS volumes for shared persistent storage. |
 | [cert_duration](/configuration/rack-parameters/azure/cert_duration) | Certificate renewal period. |
 | [cost_tracking_enable](/configuration/rack-parameters/azure/cost_tracking_enable) | Turns on the rack-side cost accumulator that powers `convox cost` and per-app budget caps. |
@@ -36,7 +37,9 @@ The following parameters are available for configuring your Convox rack on Micro
 | [nvidia_device_time_slicing_replicas](/configuration/rack-parameters/azure/nvidia_device_time_slicing_replicas) | Number of virtual GPU replicas per physical GPU for time-slicing. |
 | [pdb_default_min_available_percentage](/configuration/rack-parameters/azure/pdb_default_min_available_percentage) | Default minimum available percentage for PDBs. |
 | [region](/configuration/rack-parameters/azure/region) | Specifies the Azure region for the rack. |
+| [rotate_api_password](/configuration/rack-parameters/azure/rotate_api_password) | Generates a new Rack API password in a Rack update. One-shot; does not revoke access tokens. |
 | [router_log_redact_params](/configuration/rack-parameters/azure/router_log_redact_params) | Masks query parameter values in router access and error logs, for every parameter (`all`) or a list of names. |
+| [router_user_snippets_disable](/configuration/rack-parameters/azure/router_user_snippets_disable) | Refuses deploys whose `ingressAnnotations` add nginx snippet annotations to the shared router. |
 | [ssl_ciphers](/configuration/rack-parameters/azure/ssl_ciphers) | Custom SSL/TLS cipher suites for nginx. |
 | [ssl_protocols](/configuration/rack-parameters/azure/ssl_protocols) | SSL/TLS protocol versions for nginx. |
 | [syslog](/configuration/rack-parameters/azure/syslog) | Specifies the endpoint to forward logs to a syslog server. |

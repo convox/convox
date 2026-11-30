@@ -62,3 +62,12 @@ The `web` [Service](/reference/primitives/app/service) could reach the `auth` [S
 > The internal port of the `auth` [Service](/reference/primitives/app/service) is not receiving
 > automatic SSL termination. If you want this connection to be encrypted you would need to handle SSL
 > inside the [Service](/reference/primitives/app/service).
+
+### Kubernetes Service Names
+
+Every [Service](/reference/primitives/app/service) with a port can also be reached from inside the Rack at `<service>.<rack>-<app>.svc.cluster.local:<port>`. A call to this name goes straight to the Service's Processes on the Service's own port, without the router and without SSL termination. For the `myapp` App on a Rack named `convox`, as in the examples above:
+
+* `http://auth.convox-myapp.svc.cluster.local:5000`
+* `http://web.convox-myapp.svc.cluster.local:3000`
+
+Use this form on an AWS Rack with [`proxy_protocol=true`](/configuration/rack-parameters/aws/proxy_protocol), where a call from inside the Rack to a Service's router hostname fails, and on a Rack with [`disable_convox_resolver=true`](/configuration/rack-parameters/aws/disable_convox_resolver), where `.local` names do not resolve. With [`network_policy_enable=true`](/configuration/rack-parameters/aws/network_policy_enable), a call to this name from another App is blocked.

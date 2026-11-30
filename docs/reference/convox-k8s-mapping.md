@@ -59,7 +59,7 @@ kubectl config set-context --current --namespace=my-rack-my-app
 | **EFS Volume** | `PersistentVolumeClaim` | App | `efs-<service-name>-<volume-id>` | `kubectl get pvc -l system=convox` |
 | **emptyDir Volume** | `Pod.spec.volumes` | App | `ed-<volume-id>` | `kubectl describe pod <pod-name>` |
 | **Init Container** | `Pod.spec.initContainers` | App | `init` | `kubectl describe pod <pod-name>` |
-| **Pod Identity** | `ServiceAccount` | App | `<service-name>` | `kubectl get sa <service-name> -o yaml` |
+| **Pod Identity (AWS)** | `ServiceAccount`, linked to an IAM role by an EKS Pod Identity association | App | `<service-name>` | `kubectl get sa <service-name> -o yaml` |
 
 ## Complete convox.yml Example
 
@@ -255,12 +255,12 @@ Containerized resources are named `resource-<name>` (for example `resource-datab
 
 | Service | Trigger | Kubernetes resources |
 | :--- | :--- | :--- |
-| `web` | `port` set | `Deployment`, `Service` (`ClusterIP`), `Ingress`, `HPA`, `Secret` (`env-web`), and a `ServiceAccount` when `accessControl` is set |
+| `web` | `port` set | `Deployment`, `Service` (`ClusterIP`), `Ingress`, `HPA`, `Secret` (`env-web`), `ServiceAccount` (`web`) |
 | `worker` | `ports` defined | `Deployment`, `Secret` (`env-worker`), and a `Service` (because `ports` are defined, for the balancer) |
 | `agent` | `agent: true` | `DaemonSet` (one pod per node), `Service` (because `ports` are defined), `Secret` (`env-agent`) |
 | `jobs` | `scale.count: 0` | `Deployment` with 0 replicas, `Secret` (`env-jobs`). No running pods; used only as the image source for Timers. |
 
-Inspect them with `kubectl get deploy,svc,ing,hpa -l service=web`, `kubectl get deploy -l service=worker`, and `kubectl get ds -l service=agent`.
+Inspect them with `kubectl get deploy,svc,ing,hpa -l service=web`, `kubectl get deploy -l service=worker`, and `kubectl get ds -l service=agent`. Every Service also gets a `ServiceAccount` named after it, and every Timer one named `timer-<timer-name>`.
 
 Service-level settings on `web` generate further Kubernetes detail:
 
@@ -286,7 +286,7 @@ Service-level settings on `web` generate further Kubernetes detail:
 | `scale.limit` | Container `resources.limits` |
 | `scale.targets` | `HPA` metrics |
 | `resources` | Env vars injected from each linked resource's ConfigMap |
-| `accessControl.awsPodIdentity` | `ServiceAccount` with an IAM role annotation (inspect with `kubectl describe sa web`) |
+| `accessControl.awsPodIdentity` | An EKS Pod Identity association between the `web` ServiceAccount and an IAM role. The ServiceAccount carries no annotation for it (list associations with `aws eks list-pod-identity-associations`) |
 | `volumeOptions.awsEfs` | `PersistentVolumeClaim` plus a `volumeMount` (PVC name `efs-web-shared-uploads`; find it with `kubectl get pvc -l system=convox`) |
 | `initContainer` | `Pod.spec.initContainers` |
 
@@ -698,24 +698,14 @@ Custom balancers defined in `convox.yml`.
 
 ### Pod Identity (AWS)
 
-The `accessControl.awsPodIdentity` feature maps to an EKS Pod Identity association.
+The `accessControl.awsPodIdentity` feature maps to an EKS Pod Identity association, which links the Service's `ServiceAccount` to an IAM role that Convox creates at promote. Convox adds no `eks.amazonaws.com/role-arn` annotation to the ServiceAccount; that annotation belongs to IAM Roles for Service Accounts (IRSA), which a Service can still use through its own `annotations`.
 
--   **K8s Resources**: `ServiceAccount` with AWS role annotations, and specific `volumeMounts` and `env` vars injected into the `Pod`.
--   **YAML Snippet (`ServiceAccount`)**:
-    ```yaml
-    apiVersion: v1
-    kind: ServiceAccount
-    metadata:
-      name: s3-service # from convox.yml: services.s3-service
-      namespace: my-rack-my-app
-      annotations:
-        # This annotation is added by Convox to associate the SA with an IAM role
-        eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/convox-my-rack-my-app-s3-service
-    ```
--   **`kubectl` Commands**:
+-   **K8s Resources**: the Service's `ServiceAccount` (`<service-name>`), or `timer-<timer-name>` for a Timer on that Service. EKS adds the credential `env` vars and a token `volumeMount` to each `Pod` when it is created.
+-   **AWS Resources**: an IAM role named `<rack-name>-<app-name>-<service-name>-<16 hex characters>` under IAM path `/convox/`, and an EKS Pod Identity association for the App namespace and ServiceAccount.
+-   **Commands**:
     ```bash
-    # Describe the ServiceAccount to see its annotations
-    kubectl describe sa s3-service -n my-rack-my-app
+    # List the pod identity associations for an app namespace
+    aws eks list-pod-identity-associations --cluster-name my-rack --namespace my-rack-my-app
 
     # Exec into a pod to verify AWS identity
     kubectl exec -it <pod-name> -n my-rack-my-app -- aws sts get-caller-identity

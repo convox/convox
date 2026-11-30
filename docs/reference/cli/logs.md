@@ -71,6 +71,16 @@ With CLI 3.25.12 or later, a `--no-follow` read that ends before the end of its 
 - `--since 0s` reads the whole log file only with `--service`. Without `--service`, `0s` starts the read at the current time and returns no earlier lines.
 - `--filter` is ignored with `--service`.
 
+#### Processes That Are Still Starting
+
+On Rack version 3.26.1 or later, a Process that is still starting does not end a follow-mode stream. The stream prints a waiting line for that Process about once a second, then its log lines once it runs, and the other Processes' lines keep streaming:
+
+```text
+container "myapp" in pod "web-7cd6cc78dd-q8m4z" is waiting to start: ContainerCreating
+```
+
+A Process that has not started within 20 seconds still ends the whole stream. On earlier Racks, a Process that was still starting ended the whole stream at once, including the lines from Processes that were already running. `--no-follow` reads are unchanged.
+
 ### Tailing High-Concurrency Services
 
 `convox logs --service <name>` streams logs from every pod that matches the selector. The underlying kubectl plumbing caps concurrency at 20 follow streams by default. Following the logs of a Service that runs more than 20 Processes fails with:

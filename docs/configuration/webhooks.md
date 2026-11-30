@@ -17,14 +17,38 @@ the delivery semantics. For signature verification details see
 
 ## Configuring receivers
 
-Webhook URLs are configured per-app in the Console under **App > Settings >
-Webhooks**, or via the `convox.yml` top-level `budget.atCapWebhookUrl` field
-for budget-cap events. The field lives on the manifest-level `budget:` block
-and applies to the whole app. There is no per-service webhook URL.
+A receiver is a Rack-level webhook. Create one with `convox rack resources create webhook`, passing the receiver's URL as `Url`:
 
-Every webhook is delivered as an HTTP POST with `Content-Type:
-application/json`, signed via the rack's `webhook_signing_key` (see
-[Webhook Signing](/console/webhook-signing)).
+```bash
+$ convox rack resources create webhook Url=https://hooks.example.com/convox -r rackName
+Creating resource... OK, webhook-1a2b3c
+```
+
+Each receiver gets every event from every App on the Rack. A Rack managed through the Console also has a receiver that the Console creates for its own event feed.
+
+Budget events reach the same receivers. On a Rack managed through the Console, Console integrations such as Slack and Discord also receive them. The `budget.atCapWebhookUrl` field in `convox.yml` is a label: Convox sends nothing to it, and copies its scheme and host into the `:armed` and `:fired` payloads as `webhook_url`.
+
+Every webhook is delivered as an HTTP POST with `Content-Type: application/json`, signed via the rack's `webhook_signing_key` (see [Webhook Signing](/console/webhook-signing)).
+
+### Receiver addresses
+
+The Rack checks a receiver's URL when the receiver is created and again before each event is sent. The URL must use `http` or `https`, and its host must resolve to public addresses or be a `*.svc.cluster.local` name for a receiver inside the cluster. The check applies to the addresses the host resolves to inside the Rack.
+
+| Receiver URL | Result |
+|:-------------|:-------|
+| a host with public addresses, or a `*.svc.cluster.local` name | accepted |
+| `https://` and an App domain on the same Rack | accepted from Rack version 3.26.1, except on an AWS Rack with [`proxy_protocol=true`](/configuration/rack-parameters/aws/proxy_protocol) |
+| `http://` and an App domain on the same Rack | refused |
+| the domain of an `internalRouter: true` Service | refused |
+| any other private, loopback, link-local or CGNAT address | refused |
+
+Creating a receiver with a refused URL fails with:
+
+```text
+ERROR: url: URL resolves to a non-routable address; for an in-cluster target, use a *.svc.cluster.local hostname
+```
+
+After a downgrade below 3.26.1, a receiver for an App domain on the same Rack stays listed but receives no events.
 
 ## Event catalog
 
@@ -104,7 +128,7 @@ JWT-derived actor.
 | `app:budget:auto-shutdown:armed` | Armed countdown begins (accumulator-tick; `actor: "system"`). |
 | `app:budget:auto-shutdown:fired` | Countdown elapsed; services scaled to zero (accumulator-tick; `actor: "system"`). |
 | `app:budget:auto-shutdown:cancelled` | Emitted when an in-flight armed countdown is cancelled before `:fired`. The payload's `cancel_reason` field carries one of the values in [Cancel reasons](#cancel-reasons). |
-| `app:budget:auto-shutdown:restored` | Services restored from the persisted shutdown-state annotation. Tick-driven (`actor: "system"`) unless triggered by `convox budget reset` post-`:fired`, in which case the JWT-derived actor flows through. |
+| `app:budget:auto-shutdown:restored` | Services restored from the persisted shutdown-state annotation. Tick-driven (`actor: "system"`) unless triggered by `convox budget reset` post-`:fired`, in which case the JWT-derived actor flows through. From Rack version 3.26.1, `paused_services` lists Services left paused by `convox scale --count 0`; they are not counted in `restored_services` or `restored_count`, which can be empty and `0`. |
 | `app:budget:auto-shutdown:expired` | Manual-mode month rollover with user absent (accumulator-tick; `actor: "system"`). |
 | `app:budget:auto-shutdown:flap-suppressed` | A cap-fire was suppressed by the 24-hour cooldown after a recent recovery (accumulator-tick; `actor: "system"`). |
 | `app:budget:auto-shutdown:noop` | Reconciler ran and decided no action was needed (accumulator-tick; `actor: "system"`). |

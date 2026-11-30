@@ -30,11 +30,11 @@ The field names below are the camelCase names used on this page and in `convox.y
 | `monthlyCapUsd` | `float` | Monthly spend cap in USD. When the app's month-to-date spend reaches this value, the configured `atCapAction` takes effect. |
 | `alertThresholdPercent` | `float` | Percentage of `monthlyCapUsd` at which an early-warning alert fires (range `1-100` inclusive). Set to `100` to alert only at the cap; set lower for earlier warnings. Defaults to 80. |
 | `atCapAction` | `string` | What happens when spend reaches the cap. One of `alert-only` (default), `block-new-deploys`, or `auto-shutdown`. See [Budget Caps](/management/budget-caps) for the recovery flow per action. |
-| `atCapWebhookUrl` | `string` | Optional URL Convox sends a POST to when the cap is reached. Configured in the top-level `budget:` block of `convox.yml`. Empty means no webhook is sent. |
+| `atCapWebhookUrl` | `string` | (`auto-shutdown` only) Optional label for the receiver your team uses. Convox sends no request to it: it is copied into the `app:budget:auto-shutdown:armed` and `:fired` event payloads as `webhook_url` (scheme and host only) and shown by `convox budget simulate-shutdown`. Optional with `auto-shutdown` from Rack version 3.26.1; earlier Racks fail the build without it. Budget events reach receivers through Rack [webhooks](/configuration/webhooks) and Console integrations. |
 | `pricingAdjustment` | `float` | Multiplier applied to the app's calculated spend (range `0.1-1.5`). Use it to account for a negotiated discount or for instance types not in the standard pricing table. For example `0.7` applies a 30% discount. Defaults to 1.0. |
 | `notifyBeforeMinutes` | `int` | (`auto-shutdown` only) Minutes between the auto-shutdown warning and the actual shutdown, giving you a window to raise the cap or intervene. Defaults to 30. |
 | `shutdownGracePeriod` | `string` | (`auto-shutdown` only) How long services are given to shut down gracefully before being force-stopped (e.g. `30s`). Defaults to `5m`. |
-| `recoveryMode` | `string` | (`auto-shutdown` only) `auto-on-reset` (default) restores services to their previous scale automatically when you run `convox budget reset`; `manual` requires you to scale services back up yourself. |
+| `recoveryMode` | `string` | (`auto-shutdown` only) `auto-on-reset` (default) or `manual`. `convox budget reset` restores the shut-down services to their previous scale in both modes. With `manual`, a shutdown still active at the month rollover expires: the restore record is dropped and the services stay at zero until you scale them back up yourself. With `auto-on-reset`, the record is kept until a reset. |
 | `shutdownOrder` | `string` | (`auto-shutdown` only) `largest-cost` (default) shuts down the highest-cost services first; `newest` shuts down the most-recently-deployed services first. Every eligible service is scaled to zero in the same tick, so the order only sets the sequence within it. |
 | `neverAutoShutdown` | `[]string` | (`auto-shutdown` only) Service names that should keep running through a cap event (e.g. `["api"]`). Listed services are excluded from the shutdown and continue to consume budget. Agent and stateful services are always excluded. |
 
@@ -107,7 +107,7 @@ Raising monthly cap for myapp... OK
 
 ### Resetting after the cap is reached
 
-Once spend has exceeded `monthlyCapUsd` and the cap action has taken effect, reset acknowledges the breach and re-enables the configured at-cap action (for `auto-shutdown`, this also restores services when `recoveryMode` is `auto-on-reset`):
+Once spend has exceeded `monthlyCapUsd` and the cap action has taken effect, reset acknowledges the breach and re-enables the configured at-cap action. For `auto-shutdown`, it also restores the services the shutdown scaled to zero, in either `recoveryMode`, unless a `manual` shutdown has already expired. A KEDA Service paused with `convox scale <service> --count 0` stays paused:
 
 ```bash
 $ convox budget reset myapp
@@ -117,12 +117,14 @@ Resetting budget for myapp... OK
 
 ### Dismissing the RECOVERED banner
 
-After an auto-shutdown recovery completes (`:restored` event fires), a sticky RECOVERED banner appears in the Console. Dismiss it via:
+`convox budget show` and the Console show a RECOVERED banner when the accumulator detects a recovery, that is, when every service the shutdown stopped has been scaled back up by hand. The banner clears at the next one or two accumulator ticks (10 to 20 minutes), or when you dismiss it:
 
 ```bash
 $ convox budget dismiss-recovery myapp
 Banner dismissed for myapp.
 ```
+
+A `convox budget reset`, or **Restore now** in the Console, records the recovery in the `app:budget:auto-shutdown:restored` event and shows no banner, so `dismiss-recovery` then prints `No recovery banner active for myapp.`
 
 ### Simulating an auto-shutdown
 
@@ -150,7 +152,7 @@ Shutdown order (largest-cost):
 Estimated savings: $0.40/hr
 
 Webhook payload sent (dry_run=true):
-  See app:budget:auto-shutdown:simulated event in your atCapWebhookUrl webhook delivery and rack log aggregation
+  See app:budget:auto-shutdown:simulated event in your Rack webhook deliveries and rack log aggregation
 
 Status: SIMULATION COMPLETE. No changes made.
 ```

@@ -77,21 +77,36 @@ The card includes expandable examples for:
 
 See [KEDA Autoscaling](/configuration/scaling/keda) for full documentation.
 
-## Webhook Signing Key Management
+## Webhook Signing
 
-The Webhook Signing Key section manages the HMAC-SHA256 key used to sign outbound webhooks. Receivers verify the signature header (`Convox-Signature: t=...,v1=...`).
+The Webhook Signing section manages the HMAC-SHA256 key the Rack uses to sign outbound webhooks in the `Convox-Signature` header. It appears on Racks running 3.24.6 or later. Key actions require the Administrator role; other users see a message that administrator access is required.
 
-**Actions (Administrator only):**
+| Action | What it does |
+|--------|--------------|
+| **Generate first key** | Shown when the Rack has no key. Generates a key and sets it as the `webhook_signing_key` Rack parameter. The dialog shows the full key with **Copy**. |
+| **Reveal** | Shows every active key with **Copy**, then clears them after a 30-second countdown. **Extend 30 seconds** adds time, up to three times. Each reveal is recorded in the Console audit log. |
+| **Rotate** | Shown when the Rack has one key. Adds a new key ahead of the current one, and the dialog shows the full new key with **Copy** and a link to the Rack's updates. When the Rack update finishes, the Rack signs every webhook with both keys. |
+| **Finish rotation** | Shown when the Rack has two or more keys, including keys set with the CLI. Lists each key by its last 4 characters. Choose the key your receivers use; the others are removed. |
+| **Replace all keys with a new key** | Inside **Finish rotation**. Writes one new key in place of every current key, with no overlap. Use it for a lost or leaked key. |
 
-- **Generate first key:** Creates the initial signing key when none exists.
-- **Reveal:** Shows the current key value (auto-masked after display).
-- **Rotate:** Generates a new key. Up to 4 keys remain active during rotation so receivers can transition. The oldest key is evicted when the limit is reached.
+To rotate, click **Rotate**, give the new key to your receivers, then come back and click **Finish rotation**. While two or more keys are active, a banner shows that a rotation is in progress. Finishing works at any later time, including after the dialog is closed or the page is reloaded.
 
-A rotation-in-progress banner appears when multiple keys are active, prompting you to update receivers and confirm the rotation.
+**Replace all keys with a new key** stops the old keys as soon as the Rack update finishes, so every receiver that verifies with them rejects deliveries until it has the new key. Until that update finishes, the Console also rejects the Rack's events, so events from those minutes do not reach the Console or its integrations.
 
-Non-administrator users see a message indicating that administrator access is required.
+Every key change is a Rack update. While the Rack is updating, the key actions are disabled with a notice and a link to the Rack's updates. The key cannot be cleared from the Console or the CLI.
 
 See [Webhook Signing](/console/webhook-signing) for receiver verification instructions.
+
+## Rack API Password
+
+The Rack API Password card replaces the password that the Console and the CLI use to reach the Rack API. It appears to users with write access to the Rack, on Racks the Console can rotate. Click **Rotate API Password**, then **Rotate** in the dialog. The Console runs a Rack update at the Rack's current version that generates a new password and stores it.
+
+- The Rack API restarts on the new password.
+- Anything that uses the current `RACK_URL` stops working. Apps that call the Rack through the system `RACK_URL` need a deploy.
+- Access tokens stay valid until you run `convox rack access key rotate`.
+- Terraform-managed settings changed by hand outside Convox are put back by the update.
+
+The button is disabled while the Rack is updating. See [rotate_api_password](/configuration/rack-parameters/aws/rotate_api_password) for the same rotation from the CLI.
 
 ## Rack Uninstall
 

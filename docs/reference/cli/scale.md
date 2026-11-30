@@ -51,13 +51,36 @@ If the supplied service does not exist in the app, `convox scale <name>` exits n
 
 | Flag | Description |
 |------|-------------|
-| `--count` | Number of desired replicas for the service |
+| `--count` | Number of desired replicas for the service. On a Service that KEDA scales, `--count N` sets its minimum and maximum to N until the next deploy, and from Rack version 3.26.1 `--count 0` pauses it and leaves them unchanged. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service) |
 | `--cpu` | CPU allocation in millicores (e.g., 250 = 0.25 vCPU) |
 | `--memory` | Memory allocation in MB |
 | `--gpu` | Number of GPU devices to reserve per pod |
 | `--gpu-vendor` | GPU vendor. Supported: `nvidia` (default), `amd`, and `google` for Cloud TPUs on GKE. An unrecognized value falls back to `nvidia`. See [Important Notes About GPU Scaling](/configuration/scaling/autoscaling#important-notes-about-gpu-scaling) before changing the vendor of a deployed service |
 | `--min` | Minimum replica count. With autoscale configured, sets the autoscale floor. Without autoscale (3.24.6+), patches the deployment replica count directly, useful for short-lived overrides without editing convox.yml. |
 | `--max` | Maximum replica count when autoscale is configured. Combined with `--min`, requires the service to declare `scale.autoscale` (or `scale.keda`) in convox.yml. Without an autoscale block the rack returns an error directing you to add one or use `--count` for a fixed replica count. Services with a Console-driven [triggers override](/console/autoscale-triggers) accept `--min`/`--max` via the HPA bounds (3.24.6+) without requiring a manifest autoscale block. |
+
+On Racks 3.25.13 to 3.26.0, `--count 0` on a Service that KEDA scales is refused with an error naming `maxReplicaCount`, and the Service keeps running. Racks before 3.25.13 accept it, and an idle Service goes to 0 only until the KEDA operator restarts.
+
+### Range Scale on a Stopped Service
+
+From Rack version 3.26.1, `convox scale <service> --min A --max B` (or a range applied in the Console) starts a Service that is at 0 replicas and has no KEDA ScaledObject, for example one stopped with `--count 0`. It starts at A replicas, or 1 when `--min` is not given:
+
+| Service | Result of the range scale |
+|---------|---------------------------|
+| Triggers override with CPU or memory triggers (`convox services triggers enable`, or Override autoscale in the Console) | starts, the range is applied, and the autoscaler scales it from there |
+| Plain `count` range in `convox.yml` | starts, returns the range error below, then autoscales within its `convox.yml` range |
+| `scale.autoscale` block with no ScaledObject behind it | starts at a fixed count and returns the range error below. `--min 0` starts it at 1 replica |
+
+The error reports the restart, then the range scaling message. On a Rack with `keda_enable=true`:
+
+```bash
+$ convox scale web --min 1 --max 5
+Scaling web... ERROR: service web was at 0 replicas and is now scaled to 1; range scaling (min/max) requires an autoscale block in convox.yml; set scale.autoscale and re-deploy, click Enable triggers in the Console to configure one through the UI, or use --count for a fixed replica count
+```
+
+On a Rack with `keda_enable=false`, the message after the prefix is ``range scaling (min/max) requires KEDA on this rack; run `convox rack params set keda_enable=true` and re-deploy, click Enable triggers in the Console to configure one through the UI (CPU/Memory work without KEDA), or use --count for a fixed replica count``. A `scale.autoscale` block has no ScaledObject on a Rack with `keda_enable=false`, and on a Rack with `keda_enable=true` when a `gpuUtilization` or `queueDepth` trigger has no `prometheusUrl` and the Rack has no [`prometheus_url`](/configuration/rack-parameters/aws/prometheus_url).
+
+The command still exits non-zero in that case, so a script that checks the exit status sees a failure even though the Service was started. On a running Service the range scale does not set the replica count itself; an autoscaler that takes the range moves the count into it. While a budget auto-shutdown is armed or in force for the Service, the range scale is refused with `cannot scale service <service>: a budget auto-shutdown is pending or in force for app <app>. Run 'convox budget reset <app>' to release it, then scale again`, and the Service stays at 0. A Service paused through its ScaledObject resumes as described in [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
 
 ### Output Table
 
@@ -70,15 +93,13 @@ When no flags are passed, `convox scale` prints a table of the configured scale 
     vllm     0        0        4000  16384   1    0    10   gpu-util>70  COLD (~2-5m first req)
 ```
 
-The `vllm` row above is at rest with zero replicas. The cold-start hint
-(`COLD (~2-5m first req)`) only renders when both `DESIRED=0` and `RUNNING=0`
-on a service whose autoscale `min` is 0 (a `min: 0` service that has scaled
-back down to zero). Once a request triggers the first replica, `DESIRED` and
-`RUNNING` become 1+ and the STATUS cell clears.
+The `vllm` row above is at rest with zero replicas. The cold-start hint (`COLD (~2-5m first req)`) only renders when both `DESIRED=0` and `RUNNING=0` on a service whose autoscale `min` is 0 (a `min: 0` service that has scaled back down to zero). Once a request triggers the first replica, `DESIRED` and `RUNNING` become 1+ and the STATUS cell clears. A paused Service shows `paused` instead of the cold-start hint.
 
 The `AUTOSCALE` column appears between `MAX` and `STATUS` when at least one service in the app has autoscaling enabled. Its cell summarizes the configured trigger (e.g. `cpu>70`, `gpu-util>80 queue>10`). Services without autoscale render `-` in that column.
 
-The trailing `STATUS` column carries the cold-start hint (`COLD (~2-5m first req)` for services with `min: 0` autoscale) and, when the app's budget cap is breached, the per-service sub-state token (`armed-Nm`, `at-cap-keda`, `at-cap-auto`, `at-cap`).
+The trailing `STATUS` column carries the cold-start hint (`COLD (~2-5m first req)` for services with `min: 0` autoscale) or `paused`, followed by the per-service budget token (`armed-Nm`, `at-cap-keda`, `at-cap-auto`, `at-cap`) while the app's budget cap is tripped or an auto-shutdown is armed or has fired, for example `paused at-cap-keda`. See [What you see when a cap is hit](/management/budget-caps#what-you-see-when-a-cap-is-hit) for the tokens.
+
+`paused` marks a KEDA Service paused with `convox scale <service> --count 0` or stopped by a budget auto-shutdown. It needs CLI version 3.26.1 or later (`sudo convox update`) and a Rack on version 3.26.1 or later.
 
 #### Column-Position Contract
 
@@ -93,7 +114,7 @@ The trailing `STATUS` column carries the cold-start hint (`COLD (~2-5m first req
 | 7 | `MIN` | min replica count from `scale.autoscale` (or `-`) | 3.24.6 |
 | 8 | `MAX` | max replica count from `scale.autoscale` (or `-`) | 3.24.6 |
 | 9 (optional) | `AUTOSCALE` | configured trigger summary | 3.24.6 |
-| trailing | `STATUS` | cold-start hint and budget sub-state | 3.24.6 |
+| trailing | `STATUS` | cold-start hint or `paused`, then the budget sub-state | 3.24.6 |
 
 ## See Also
 

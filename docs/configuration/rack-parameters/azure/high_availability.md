@@ -27,3 +27,9 @@ It cannot be changed afterwards. `convox rack params set` rejects it with `param
 
 ## Additional Information
 When `high_availability` is `true`, the nginx ingress controller runs with 2-10 replicas (autoscaled) and the API runs with 2 replicas. When `false`, both run with a single replica.
+
+With `false`, a node failure interrupts the router and the Rack API until replacement pods run. From Rack version `3.26.1`, a node drain, such as a Kubernetes version upgrade or `convox instances terminate`, replaces the router and API pods first and stops the old pods afterwards, and the cluster autoscaler does not remove a node while it holds either pod. The replacement needs another node that can run the pod. App Services with one replica are not covered.
+
+## See Also
+- [Ingress Router](/configuration/ingress-router#router-replicas-and-placement)
+- [pdb_default_min_available_percentage](/configuration/rack-parameters/azure/pdb_default_min_available_percentage)

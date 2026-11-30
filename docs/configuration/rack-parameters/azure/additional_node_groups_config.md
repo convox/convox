@@ -137,10 +137,35 @@ Upgrading an existing Azure Rack to 3.25.3 causes no node pool churn. The Azure 
 
 When using `capacity_type: "SPOT"` (or `"Spot"`):
 
-- Azure Spot VMs can be evicted at any time when Azure needs the capacity back
-- Nodes will automatically be tainted with `kubernetes.azure.com/scalesetpriority=spot:NoSchedule`
+- Azure Spot VMs can be evicted at any time when Azure needs the capacity back. Evicted nodes are deleted
+- Nodes carry the label `kubernetes.azure.com/scalesetpriority=spot` and the taint `kubernetes.azure.com/scalesetpriority=spot:NoSchedule`
 - Spot VMs are best suited for fault-tolerant, stateless workloads
-- The `spot_max_price` is set to `-1` (pay up to on-demand price) by default
+- The maximum Spot price is `-1` (pay up to the on-demand price) and is not configurable
+
+The taint keeps Pods that are not pinned to a node pool off Spot nodes, agents included. From Rack version 3.26.1, Convox adds the matching toleration to pinned Pods:
+
+| Pod | Pinned when |
+|-----|-------------|
+| Service, including agents and stateful Services | `nodeSelectorLabels` sets `convox.io/label` or `kubernetes.azure.com/scalesetpriority` |
+| Timer | Its Service is pinned |
+| `convox run` | The Service is pinned, or `--node-labels` sets one of those keys |
+| Build | The [`BuildLabels`](/configuration/app-parameters/aws/BuildLabels) App parameter sets one of those keys |
+
+Pin a Service to a Spot pool by the pool's `label`, or by `kubernetes.azure.com/scalesetpriority: spot` when the pool has no `label`:
+
+```yaml
+services:
+  worker:
+    nodeSelectorLabels:
+      kubernetes.azure.com/scalesetpriority: spot
+```
+
+- A Service pinned to a `label` that a Regular pool and a Spot pool share can schedule on the Spot nodes. On Racks before 3.26.1 it ran only on the Regular pool.
+- On a Spot pool with `dedicated: true`, pin by `convox.io/label`. `kubernetes.azure.com/scalesetpriority` alone does not get a Service past the `dedicated-node` taint.
+- An agent that is not pinned does not run on Spot nodes. A Service on a Spot pool that reaches its agent at `$INSTANCE_IP` needs the agent pinned to the same pool.
+- Pods selected only by other keys, such as `kubernetes.io/arch`, get no Spot toleration and stay off Spot pools.
+
+A pinned workload gets the toleration at its next deploy or `convox apps params set`, not during the Rack update. After a downgrade below 3.26.1, running Pods keep the toleration, but the next deploy of a Service pinned only to Spot nodes cannot place its new Pods and rolls back after the deployment timeout.
 
 ## Using Node Pools with Services
 To target specific services to run on particular node pools, use the `nodeSelectorLabels` field in your `convox.yml` file:
@@ -214,6 +239,10 @@ Updating parameters... OK
 ```
 
 [`convox builds import-image`](/reference/cli/builds-import-image) copies the `linux/arm64` image from a multi-architecture source for an App with `BuildArch=arm64`. For Arm build pools, see [`additional_build_groups_config`](/configuration/rack-parameters/azure/additional_build_groups_config#arm-build-pools).
+
+## Kubernetes Version
+
+From Rack version 3.26.0, additional node pools run the Rack's Kubernetes version, the same as the default node pool. A pool upgrades when the Rack updates to a new Kubernetes version, and moves to a newer patch release of that version on the next Rack update or parameter change after AKS publishes it. On earlier Rack versions, a pool stays on the Kubernetes version it was created with.
 
 ## Additional Information
 When using dedicated node pools (with `dedicated: true`), only services with matching node selector labels will be scheduled on those nodes. This provides strong isolation for workloads with specific requirements.

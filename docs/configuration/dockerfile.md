@@ -79,6 +79,19 @@ Values for these variables will be read from the [Environment](/configuration/en
 ```
 You can also pass build arguments directly via the CLI using the `--build-args` flag (requires rack version 3.22.0+). See [Build Arguments](/reference/primitives/app/build#build-arguments) for the full range of options including Convox-managed build arguments.
 
+## Dockerfile Compatibility
+
+From Rack version 3.25.13, Builds use a newer Dockerfile frontend and a stricter `RUN` sandbox. These Dockerfiles build differently:
+
+| Dockerfile | From Rack version 3.25.13 | What to write instead |
+|:-----------|:--------------------------|:----------------------|
+| `COPY` or `ADD` with `--link`, `--chown=<name>` and `--chmod=<mode>` | Fails with `user and group names can't be resolved when used with --link, use numeric uid[:gid] instead` | A numeric owner such as `--chown=1000:1000`, or drop `--link` |
+| `--chown=<user>:` with nothing after the colon | The files get the user's primary group instead of group `0` | Name the group, for example `--chown=app:0` |
+| A global `ARG SOURCE_DATE_EPOCH=<default>` before the first `FROM` | Used as the build epoch. A value that is not an integer fails with `invalid SOURCE_DATE_EPOCH: <value>`, and an integer sets the image created time | Remove the default, or use an integer |
+| A `RUN` step that opens an `AF_ALG` socket (the kernel crypto API, used by libkcapi and the OpenSSL afalg engine) | Fails with `Operation not permitted` | Use a userspace crypto implementation in the build step |
+
+The first three rows apply to a Dockerfile without a `# syntax=` line, which builds with the frontend in the Rack. A Dockerfile with a `# syntax=` line builds with the frontend that line names on every Rack version, so those rows follow that frontend instead. The `AF_ALG` row applies to every Dockerfile. `convox build --external` builds with Docker on your own machine and is not affected.
+
 ## See Also
 
 - [Build Arguments](/reference/primitives/app/build#build-arguments) for CLI-based build arguments and Convox-managed args

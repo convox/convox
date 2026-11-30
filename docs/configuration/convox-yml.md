@@ -205,8 +205,8 @@ budget:
 | `monthlyCapUsd` | Monthly cap in USD. Reset on the first of each month. |
 | `alertThresholdPercent` | Percent of cap at which `app:budget:threshold` fires. Default 80. |
 | `atCapAction` | One of `alert-only`, `block-new-deploys`, `auto-shutdown`. |
-| `atCapWebhookUrl` | Optional webhook URL to notify when the cap fires. |
-| `pricingAdjustment` | Accepted but not read. Set the spend multiplier with `convox budget set --pricing-adjustment` or in the Console. |
+| `atCapWebhookUrl` | (auto-shutdown only) Optional label for your receiver. Convox sends no request to it; it is copied into the `:armed` and `:fired` event payloads as `webhook_url` (scheme and host only) and shown by `convox budget simulate-shutdown`. Builds of an `auto-shutdown` manifest without it fail on Racks before 3.26.1. Route budget events with a Rack [webhook](/configuration/webhooks) or a Console integration. |
+| `pricingAdjustment` | Accepted but not read. Set the spend multiplier with `convox budget set --pricing-adjustment` or in the Console. From Rack version 3.26.1 the build prints `WARNING: budget.pricingAdjustment in convox.yml is not read; set it with convox budget set --pricing-adjustment`. |
 | `notifyBeforeMinutes` | (auto-shutdown only) Minutes between `:armed` and `:fired`. |
 | `shutdownGracePeriod` | (auto-shutdown only) Pod terminationGracePeriod for shutdown. |
 | `recoveryMode` | (auto-shutdown only) `auto-on-reset` or `manual`. |

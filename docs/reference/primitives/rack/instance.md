@@ -54,6 +54,8 @@ On Kubernetes-based (v3) racks, `convox instances terminate` performs a safe, dr
 3. **Delete**: removes the Kubernetes node object
 4. **Terminate cloud VM**: on AWS, the underlying EC2 instance is terminated via `ec2:TerminateInstances`. On other v3 providers, only the Kubernetes node is removed and the cloud VM must be terminated through the provider's own tools
 
+On a Rack with `high_availability=false` (AWS, Azure and DigitalOcean), from Rack version 3.26.1, a Ready node that holds a single-replica router, internal router, Rack API or resolver pod is drained without interrupting that pod: the Rack starts a replacement on another node, and the old pod is evicted once the replacement runs, inside the same 5-minute deadline. The Rack starts a replacement only for a node older than five minutes, and only when another node can run the pod. Past the deadline the pod is force-deleted, as with any PDB-blocked eviction.
+
 **Per-provider cloud VM reclamation:**
 
 | Provider     | Cordon + Drain | K8s Node Deletion | Cloud VM Termination |

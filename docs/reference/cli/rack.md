@@ -1,6 +1,6 @@
 ---
 title: "rack"
-description: "The convox rack command shows rack info and manages rack operations including install, update, params, scale, access, Karpenter cleanup, and kubeconfig."
+description: "The convox rack command shows rack info and manages rack operations including install, update, params, scale, access, audit, Karpenter cleanup, and kubeconfig."
 slug: rack
 url: /reference/cli/rack
 ---
@@ -15,6 +15,7 @@ url: /reference/cli/rack
 | `convox rack ps` | List rack processes |
 | `convox rack ps --all` | List all rack processes including system |
 | `convox rack logs` | Get logs for the rack |
+| `convox rack audit` | Read the Rack API access record |
 | **Installation** | |
 | `convox rack install` | Install a new rack |
 | `convox rack uninstall` | Uninstall a rack |
@@ -134,6 +135,8 @@ WARNING: --tail needs rack version 3.25.12 or later; this rack prints every line
 
 With CLI 3.25.12 or later, a `--no-follow` read that ends before the end of its output prints what it received, then `ERROR: log stream ended before the end of output`, and exits 1. A complete read exits 0, so scripts can tell a complete read from a cut one.
 
+From Rack version 3.26.1, `convox rack logs` leaves out the Rack API access records, for every role. Read them with [`convox rack audit`](/reference/cli/rack#rack-audit).
+
 ### Examples
 ```bash
     $ convox rack logs
@@ -146,6 +149,86 @@ With CLI 3.25.12 or later, a `--no-follow` read that ends before the end of its 
     $ convox rack logs --filter AppList --tail 1 --since 1h --no-follow
     2026-01-15T13:38:04Z service/api/api-6b96cd84c4-w9qql id=f492a0dce931 ns=api at=AppList method="GET" path="/apps" response=200 elapsed=0.156
 ```
+
+## rack audit
+
+Read the Rack API access record. From Rack version 3.26.1, the Rack API writes one record for every request it receives to the Rack's system logs, and `convox rack audit` prints them, one line per record.
+
+### Usage
+```bash
+    convox rack audit [--since <duration>] [--follow] [--type <type>] [--actor <actor>] [--ip <address>] [--token <fingerprint>]
+```
+
+### Flags
+
+| Flag | Short | Description |
+|------|-------|-------------|
+| `--actor` | | Show only records with this exact actor |
+| `--follow` | | Keep streaming new records |
+| `--ip` | | Show only records whose `ip` or `peer` is this address |
+| `--rack` | `-r` | Rack name |
+| `--since` | | How far back to read, as a duration such as `30m`, `24h` or `168h` (default `24h`). Days (`7d`) are not accepted |
+| `--token` | | Show only records that used or created the access token with this fingerprint |
+| `--type` | | Show only records of this type: `api`, `exec`, `kubernetes` or `token` |
+
+### Examples
+```bash
+    $ convox rack audit --since 1h
+    2026-11-20T10:00:01Z exec 101 GET "/apps/myapp/processes/web-7cd6cc78dd-blvtn/exec" auth=password role=rwa actor="user@example.com" (claimed) ip=198.51.100.7 peer=10.0.3.4 command="bash"
+    2026-11-20T10:00:02Z token 200 POST "/system/jwt/token" auth=password role=rwa actor="rack-password" ip=198.51.100.7 peer=10.0.3.4 minted=ba9876543210 granted=admin hours=8760
+    2026-11-20T10:00:03Z api 200 GET "/apps" auth=jwt role=rwa actor="system-admin" token=ba9876543210 ip=198.51.100.7 peer=10.0.3.4
+
+    $ convox rack audit --token ba9876543210 --since 168h
+    2026-11-20T10:00:02Z token 200 POST "/system/jwt/token" auth=password role=rwa actor="rack-password" ip=198.51.100.7 peer=10.0.3.4 minted=ba9876543210 granted=admin hours=8760
+    2026-11-20T10:00:03Z api 200 GET "/apps" auth=jwt role=rwa actor="system-admin" token=ba9876543210 ip=198.51.100.7 peer=10.0.3.4
+```
+
+### Record Fields
+
+| Field | Meaning |
+|-------|---------|
+| Type | `token`: access token creation and signing key rotation. `exec`: `convox exec`, `convox run`, `convox instances ssh`, `convox resources console`, `convox proxy`, `convox resources proxy` and `convox cp`. `kubernetes`: calls through the Rack's Kubernetes API proxy, such as `kubectl` with a kubeconfig from `convox rack kubeconfig`. `api`: every other request |
+| Status | The HTTP status. `101` when an exec or other session opened. `-` for a Kubernetes proxy call that was let through |
+| `auth` | `password` (the Rack API password), `jwt` (an access token from `convox rack access`) or `none` |
+| `role` | `r`, `rw` or `rwa`: read, write or admin |
+| `actor` | For an access token, the token's fixed user: `system-read`, `system-write` or `system-admin`. For the Rack API password, the name the caller sent in the `X-Convox-Actor` header, else `rack-password`. The Console sends the user's email, and the CLI sends the value of `CONVOX_ACTOR` when it is set. `(claimed)` marks a name the Rack cannot verify |
+| `token` | The fingerprint of the access token used: the first 12 hex characters of its SHA-256 |
+| `ip`, `peer` | The caller's address and the direct source of the connection. See below |
+| `pid` | On a `convox run` record, the Process ID. An attached `convox run` records `sleep` as its command, and the exec record that follows, whose path carries the same Process ID, has the real command |
+| `command` | The full command of an exec, run or instance shell, up to 512 bytes |
+| `minted`, `granted`, `hours` | On a token creation: the new token's fingerprint, role and duration in hours. `--token <fingerprint>` shows the creation and every use |
+
+To find the fingerprint of a token you hold, for use with `--token`:
+
+```bash
+    $ printf %s "$TOKEN" | sha256sum | cut -c1-12
+    ba9876543210
+```
+
+`ip` is the caller's address only on AWS Racks with [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) set to `true` or [`router_type`](/configuration/rack-parameters/aws/router_type) set to `contour`. On other AWS Racks, and on GCP, Azure, DigitalOcean and metal Racks, it is a node or load balancer address, and the command prints this warning on stderr:
+
+```text
+WARNING: ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address
+```
+
+Requests made through the Console show the Console's address. `peer` is the direct source of the connection to the Rack API. A call from inside the cluster to the Rack API service shows the calling pod as `peer`, and its `ip` is whatever that caller sent.
+
+### Access and Retention
+
+| Item | Detail |
+|------|--------|
+| Who can run it | The Rack API password or an `admin` access token. `read` and `write` tokens are refused with `admin role required`. Through the Console, organization Administrators only; deploy keys are refused |
+| Version | Rack version 3.26.1 or later and CLI version 3.26.1 or later. An older Rack is refused with `convox rack audit needs rack version 3.26.1 or later` |
+| Where the records are | In the Rack's system logs: the `/convox/<rack>/system` CloudWatch log group on AWS, and the Rack's Elasticsearch on GCP, Azure, DigitalOcean and metal Racks. On local Racks the command returns nothing |
+| How long they are kept | As long as the system logs. On AWS a log group Convox creates keeps 7 days unless [`cloudwatch_retention_in_days`](/configuration/rack-parameters/aws/cloudwatch_retention_in_days) is set. With [`cloudwatch_disable`](/configuration/rack-parameters/aws/cloudwatch_disable) set to `true`, nothing is readable through the Rack |
+| History | Records start with the 3.26.1 Rack API. Earlier requests have no record |
+
+The admin-only rule applies to the Rack API. Anyone who can read the Rack's CloudWatch log group, its Elasticsearch, or a [`syslog`](/configuration/rack-parameters/aws/syslog) destination can read the records as well. The records are stored where the Rack itself can write. For a copy the Rack cannot alter, set [`eks_log_types`](/configuration/rack-parameters/aws/eks_log_types) to `audit,authenticator` and point `syslog` at a destination outside the Rack.
+
+Commands are recorded in full, so a secret typed on a command line ends up in the record.
+
+After a downgrade below 3.26.1, records still within retention appear in `convox rack logs` on the older Rack.
+
 ## rack install
 
 Install a new Rack
@@ -216,10 +299,35 @@ Updates a Rack to a new version.
 
     Outputs:
 
-    api = https://convox:password@api.dev.convox
+    api = https://convox:<redacted>@api.dev.convox
     provider = local
     OK
 ```
+
+### Update Checks
+
+The CLI refuses these updates before it starts them:
+
+| Update | Refused with |
+|--------|--------------|
+| An AWS Rack version jump that needs intermediate versions (CLI 3.26.1 or later) | `cannot update directly from <current> to <target>, the Terraform plan fails on that jump`, followed by the versions to update through |
+| A downgrade to an earlier minor version | `Downgrade from minor version is not supported for v3 rack. Contact the support.` |
+| A downgrade while `router_type=contour` is set | `cannot downgrade to <version> while router_type=contour is set.` |
+| A downgrade from 3.26.1 or later to an earlier version while `imds_http_hop_limit=1` and `imds_http_tokens=required` are set (CLI 3.26.1 or later) | `cannot downgrade to <version> while imds_http_hop_limit=1 and imds_http_tokens=required are set.` |
+
+For a refused version jump, update through the listed versions in order, starting each update after the previous one finishes. See [Required Intermediate Versions on AWS](/management/cli-rack-management#required-intermediate-versions-on-aws):
+
+```bash
+    $ convox rack update 3.26.1
+    ERROR: cannot update directly from 3.24.9 to 3.26.1, the Terraform plan fails on that jump
+      update to each version in order, starting each one after the previous update finishes: 3.25.12, 3.25.14, 3.26.1
+```
+
+### Terraform Output
+
+On a self-managed Rack, `convox rack install`, `convox rack update`, `convox rack params set` and `convox rack uninstall` print Terraform's output. With CLI 3.26.1 or later, generated passwords and stored credentials in that output are replaced with `<redacted>`: the Rack API password, the registry secret on DigitalOcean, metal and local Racks, `docker_hub_password`, and the DigitalOcean Spaces secret key and API token. Output produced with `TF_LOG` set is not masked. A Console-managed Rack gets the same masking in its update log once the Console runs CLI 3.26.1 or later.
+
+Output saved before the CLI update is not changed. To replace a password that is already in saved logs, rotate it with [rotate_api_password](/configuration/rack-parameters/aws/rotate_api_password). `convox rack kubeconfig` and the Rack's URL still carry the password.
 
 ## rack access credential
 
@@ -234,7 +342,7 @@ Generates rack access credential
 | Flag | Short | Description |
 |------|-------|-------------|
 | `role` | | Access role for the credential. Allowed roles are: `read`, `write`, and `admin`. Requesting an `admin` credential requires the caller to already hold the `admin` role. |
-| `duration-in-hours` | | TTL for the credential. |
+| `duration-in-hours` | | Lifetime of the credential in hours, from `1` to `8760`. |
 
 ### Examples
 ```bash
@@ -251,9 +359,15 @@ Generates rack access credential
 
 ```
 
+The output is a `RACK_URL` that carries the access token in place of the Rack API password. Requests made with it appear in [`convox rack audit`](/reference/cli/rack#rack-audit) under the token's fingerprint. Through the Console, `convox rack access` and `convox rack access key rotate` require the organization Administrator role.
+
 ## rack access key rotation
 
-Rotates the rack access key that is used for rack access credential. It will invalidate previous all the credential generated from ` convox rack access --role [role] --duration-in-hours [duration]`.
+Rotates the key that signs access credentials. Every credential created with `convox rack access` stops working once the Rack API restart that the command triggers finishes. The next Rack update restarts the Rack API once more.
+
+From Rack version 3.26.1, the command also replaces a signing key that was changed by hand, for example with `kubectl patch`. Earlier Racks fail in that case with `Apply failed with 1 conflict`.
+
+Rotating the signing key does not change the Rack API password. To replace the password, set [rotate_api_password](/configuration/rack-parameters/aws/rotate_api_password); a password rotation does not revoke access credentials, so after a leak run both.
 
 ### Usage
 ```bash
@@ -410,7 +524,7 @@ Set rack parameters
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--force` | `-f` | Override the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, and Arm `node_type` guards |
+| `--force` | `-f` | Override the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type`, and restricted instance metadata guards |
 
 ### Examples
 ```bash
@@ -481,8 +595,45 @@ The CLI validates parameters before sending them to the Rack. This catches commo
   WARNING: additional_node_groups_config type Standard_D4ps_v5 is an Arm machine type without dedicated: true. Pods with x86-only images can schedule on it and fail to start.
   WARNING: additional_build_groups_config type Standard_D4ps_v5 is an Arm machine type. Builds of apps without the BuildArch app parameter can run on it and produce Arm-only images.
   ```
+- **The router image** can be cleared by CLI 3.25.13 or later. [`nginx_image`](/configuration/rack-parameters/azure/nginx_image) is a managed parameter, so setting or clearing it needs `--force`. `convox rack params set nginx_image= --force` removes the stored value, and the router returns to the Convox default image on that update. A 3.25.12 CLI rejects the empty value with `param 'nginx_image' requires an explicit value (omit to keep current)`. When the stored `nginx_image` pins an ingress-nginx controller older than v1.13.9, v1.14.5 or v1.15.1, `convox rack update`, `convox rack params set` and `convox rack install` end with:
+  ```text
+  WARNING: nginx_image pins ingress-nginx controller v1.12.0, which is older than the patched v1.13.9, v1.14.5 and v1.15.1 releases. Rack updates keep this image until nginx_image is changed or cleared with 'convox rack params set nginx_image= --force'.
+  ```
+- **Password rotation** is checked by CLI 3.26.1 or later. [`rotate_api_password`](/configuration/rack-parameters/aws/rotate_api_password) accepts only `true`. Any other value is refused, also with `--force`:
+  ```text
+  ERROR: param 'rotate_api_password' only accepts true
+  ```
+- **Native multi-architecture builds** are checked on AWS by CLI 3.26.1 or later, and `--force` does not skip the checks. Setting [`karpenter_build_native_arch_enabled`](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled) to `true` is refused unless `karpenter_enabled` and `build_node_enabled` are `true`. While it is on, a `karpenter_build_instance_families` list without a family for each architecture the Rack's Karpenter pools run is refused:
+  ```text
+  ERROR: karpenter_build_native_arch_enabled=true requires karpenter_enabled=true and build_node_enabled=true
+  ERROR: karpenter_build_instance_families (c7g) has no amd64 family; with karpenter_build_native_arch_enabled=true the build pool needs a family for each architecture the rack runs
+  ```
+- **Restricted instance metadata** is checked on AWS by CLI 3.26.1 or later. Setting [`imds_http_hop_limit`](/configuration/rack-parameters/aws/imds_http_hop_limit) to `1` together with `imds_http_tokens=required` is refused until [`pod_identity_agent_enable`](/configuration/rack-parameters/aws/pod_identity_agent_enable) is `true` from an earlier call. Setting all three in one call is refused as well:
+  ```text
+  ERROR: imds_http_hop_limit=1 with imds_http_tokens=required requires pod_identity_agent_enable=true
+    to be set first, on rack version 3.26.1 or later. With those metadata options pods cannot
+    read node credentials, and the EBS and EFS volume controllers use EKS Pod Identity instead.
+    First run:
+      convox rack params set pod_identity_agent_enable=true
+    Wait for the update to complete, then set the metadata options. Use --force to override
+  ```
+  Turning the agent off is refused while those metadata options are set, and in the same call as any other parameter:
+  ```text
+  ERROR: pod_identity_agent_enable=false must be set in a call of its own, and not while
+    imds_http_hop_limit=1 with imds_http_tokens=required is set: the EBS and EFS volume
+    controllers take their AWS credentials from EKS Pod Identity. To turn it off, first run:
+      convox rack params set imds_http_hop_limit=3
+    Wait for the update to complete, then set pod_identity_agent_enable=false alone.
+    Use --force to override
+  ```
+- **App access to the Rack API** prints warnings with CLI 3.26.1 or later, and the change is applied. Setting [`app_rack_url_disable`](/configuration/rack-parameters/aws/app_rack_url_disable) to `true` prints the first line below. Setting [`router_user_snippets_disable`](/configuration/rack-parameters/aws/router_user_snippets_disable) to `true` prints the second, and also the third unless `app_rack_url_disable` is `true` in the same call or already stored:
+  ```text
+  WARNING: running app processes keep RACK_URL until each app's next deploy. Apps that call the rack API through RACK_URL lose access and need their own, set with 'convox env set'.
+  WARNING: apps already using -snippet ingress annotations keep them until their next deploy, which is then refused. Remove the annotations first.
+  WARNING: router_user_snippets_disable does not stop apps that call the rack API through RACK_URL. Set app_rack_url_disable=true as well.
+  ```
 
-Use `--force` to bypass the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, and Arm `node_type` guards. Install-only, empty-value, and type validators, including the `syslog`, `fluentd_memory` and Hyperdisk checks, cannot be overridden.
+Use `--force` to bypass the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type` and restricted instance metadata guards. Install-only, empty-value, and type validators, including the `syslog`, `fluentd_memory`, Hyperdisk, `rotate_api_password` and native multi-architecture build checks, cannot be overridden.
 
 > The `schedule_rack_scale_down` and `schedule_rack_scale_up` parameters must be set together.
 

@@ -60,5 +60,20 @@ services:
 - [additional_karpenter_nodepools_config](/configuration/rack-parameters/aws/additional_karpenter_nodepools_config): Put GPU instances on a dedicated Karpenter node pool rather than on `node_type`, which is Rack-wide and would place every Service on GPU hardware.
 - [additional_node_groups_config](/configuration/rack-parameters/aws/additional_node_groups_config): Put GPU instances on a dedicated EKS managed node group on a Rack that does not run Karpenter.
 
+## Downgrading
+Downgrading a Rack from version `3.25.13` or `3.25.14` to an earlier version, with `nvidia_device_plugin_enable=true` and [`nvidia_device_time_slicing_replicas`](/configuration/rack-parameters/aws/nvidia_device_time_slicing_replicas) at `0` or `1`, needs the device plugin turned off first. Otherwise the Rack update fails on the device plugin, and GPU workloads cannot get a GPU until the Rack is updated back to `3.25.13` or the plugin is disabled and enabled again.
+
+Turn the plugin off, downgrade, then turn it back on, waiting for each update to complete before the next command:
+```bash
+$ convox rack params set nvidia_device_plugin_enable=false -r rackName
+Updating parameters... OK
+$ convox rack update 3.25.12 -r rackName
+Updating to 3.25.12... OK
+$ convox rack params set nvidia_device_plugin_enable=true -r rackName
+Updating parameters... OK
+```
+
+With time slicing on (`nvidia_device_time_slicing_replicas` above `1`), the downgrade needs no extra step.
+
 ## Version Requirements
 This feature requires at least Convox rack version `3.21.0`.

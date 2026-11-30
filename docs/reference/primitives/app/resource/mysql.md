@@ -29,16 +29,23 @@ resources:
   database:
     type: mysql
     options:
-      version: "8.0"
+      version: "8.4"
       storage: 20
+      mem: 512
 ```
 
 | Attribute   | Type   | Default  | Description                              |
 | ----------- | ------ | -------- | ---------------------------------------- |
-| **version** | string | `5.7.23` | The MySQL Docker image tag               |
+| **version** | string | `8.4`    | The MySQL Docker image tag. The default applies when the Resource is created |
 | **storage** | int    | `10`     | The amount of persistent storage (in GB) |
+| **cpu**     | int    |          | CPU request and limit for the container, in millicores |
+| **mem**     | int    |          | Memory request and limit for the container, in MiB |
 
-> Specify a recent MySQL version for production use. The default `5.7.23` is the template fallback; most deployments should set an explicit version such as `8.0` or `8.4`.
+> On Rack version `3.26.0` or later, a new Resource without `version` runs `8.4`. An existing Resource keeps the version it runs, which is `5.7.23` for a Resource created with the earlier default. See [Containerized Versions](/reference/primitives/app/resource#containerized-versions) to move to a newer version.
+
+- MySQL 8.4 creates the root user with `caching_sha2_password`, where 5.7 used `mysql_native_password`. Clients without `caching_sha2_password` support, such as the Node `mysql` package, cannot connect; `mysql2` and current connectors can.
+- When `mem` is set, give MySQL 8.4 about `512`. At `256` or `384` it is killed for running out of memory during initialization.
+- `convox resources console`, `export` and `import` cannot connect to `5.7.23`, which offers only TLS 1.0 and 1.1. On an existing Resource still on `5.7.23`, set `version: "5.7"` first: the Resource moves to 5.7.44 on the same volume, and those commands then work.
 
 ## AWS RDS Managed MySQL Resources
 
@@ -73,9 +80,9 @@ services:
 
 | Attribute                     | Type    | Default          | Description                                                                                                   |
 | ----------------------------- | ------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| **class**                     | string  | **Required**     | The compute and memory capacity of the DB instance (e.g., `db.t3.micro`, `db.m5.large`)                     |
-| **version**                   | string  | **Required**     | The version of the database engine (e.g., `8.0`, `8.4`)                                                     |
-| **storage**                   | int     | `20`             | The amount of storage (in GB) to allocate for the DB instance                                                |
+| **class**                     | string  | **Required**     | The compute and memory capacity of the DB instance (e.g., `db.t3.micro`, `db.m5.large`). Required for a primary; a read replica defaults to the source's class |
+| **version**                   | string  | **Required**     | The version of the database engine (e.g., `8.0`, `8.4`). Not accepted on a read replica, which runs the source's version |
+| **storage**                   | int     | `20`             | The amount of storage (in GB) to allocate for the DB instance. A read replica defaults to the source's storage and cannot be smaller |
 | **encrypted**                 | boolean | `false`          | Whether to enable storage encryption. Immutable after creation                                                |
 | **deletionProtection**        | boolean | `false`          | Whether to enable deletion protection for the DB instance                                                    |
 | **durable**                   | boolean | `false`          | Whether to create a Multi-AZ DB instance for high availability                                               |
@@ -87,7 +94,7 @@ services:
 | **masterUserPassword**        | string  | Convox generated | The password for the master user. Set as an environment variable to avoid hardcoding                         |
 | **allowMajorVersionUpgrade**  | boolean | `true`           | Whether major version upgrades are allowed                                                                   |
 | **autoMinorVersionUpgrade**   | boolean | `true`           | Whether minor version upgrades are applied automatically                                                     |
-| **readSourceDB**              | string  |                  | The source database identifier for creating a read replica                                                   |
+| **readSourceDB**              | string  |                  | Makes this Resource a read replica of `#convox.resources.<name>` (an RDS Resource in the same App, Rack version `3.26.1` or later) or of an RDS instance identifier or ARN. See [Read Replicas](/reference/primitives/app/resource#read-replicas) |
 | **import**                    | string  |                  | The database identifier for importing an existing RDS instance. Requires `masterUserPassword`                |
 
 ## Command Line Interface
@@ -140,3 +147,5 @@ Exporting resource data... OK
 $ convox resources import database -f /tmp/db.sql
 Importing resource data... OK
 ```
+
+A file exported on a Rack before `3.26.0` starts with the line `mysqldump: [Warning] Using a password on the command line interface can be insecure.`, and importing it fails at that line. Delete the line before importing. Files exported on Rack version `3.26.0` or later import as they are.

@@ -1,6 +1,6 @@
 ---
 title: "nginx_additional_config"
-description: "The nginx_additional_config AWS rack parameter passes extra key-value pairs to the nginx ingress controller ConfigMap for fine-grained control over nginx behavior."
+description: "The nginx_additional_config AWS rack parameter passes extra key-value pairs to the nginx ingress controller ConfigMap of the Rack router."
 slug: nginx_additional_config
 url: /configuration/rack-parameters/aws/nginx_additional_config
 ---
@@ -38,17 +38,41 @@ $ convox rack params set nginx_additional_config= -r rackName
 Updating parameters... OK
 ```
 
+Each `convox rack params set` replaces the whole value, so include the keys already set when you add one.
+
+A value that contains spaces or semicolons needs shell quoting. For example, from Rack version `3.26.1` the router refuses requests with more than 1000 header lines, and an `http-snippet` raises that limit (see [Ingress Router](/configuration/ingress-router#request-header-limit)):
+
+```bash
+$ convox rack params set 'nginx_additional_config=http-snippet=max_headers 2000;' -r rackName
+Updating parameters... OK
+```
+
 ## Additional Information
 This parameter is available since Rack version `3.23.1`.
 
-The configuration pairs are merged into the `nginx-configuration` ConfigMap consumed by the nginx ingress controller. If a supplied key matches a setting Convox already manages (such as `proxy-body-size`), the supplied value takes precedence, so override managed keys with care.
+The configuration pairs are merged into the `nginx-configuration` ConfigMap consumed by the nginx ingress controller. If a supplied key matches a setting Convox already manages, the supplied value takes precedence, so override managed keys with care. Managed keys include:
 
-The entries apply to the public router only. The internal router reads a separate ConfigMap (`nginx-internal-configuration`) that does not receive these entries.
+| Key | Convox value | Effect |
+|:----|:-------------|:-------|
+| `proxy-body-size` | `0` | no limit on the request body size |
+| `worker-shutdown-timeout` | `540s` | from Rack version `3.26.1`, how long open connections have to finish after a router pod stops or the router reloads its configuration. A value above `580s` gives no extra time, because the router pod is stopped 600 seconds after it is told to stop. See [Ingress Router](/configuration/ingress-router#open-connections-when-a-router-pod-stops) |
+| `forwarded-for-proxy-protocol-header` | `proxy_protocol` | from Rack version `3.25.13`, keeps the PROXY protocol address as the client IP. See below |
+
+The entries apply to the public router only. The internal router reads a separate ConfigMap (`nginx-internal-configuration`) that does not receive these entries; it always uses `worker-shutdown-timeout` `540s`.
+
+### Forwarded Headers
+
+`use-forwarded-headers=true` makes the router trust the `X-Forwarded-Proto`, `X-Forwarded-Host` and `X-Forwarded-Port` headers a request carries, the usual setting behind a proxy or CDN that terminates TLS in front of the Rack. Without [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol), the request's `X-Forwarded-For` also decides the client IP. With `proxy_protocol=true`, the client IP stays the PROXY protocol source address and `X-Forwarded-For` is not used for it. See [proxy_protocol](/configuration/rack-parameters/aws/proxy_protocol#client-ip).
+
+Convox sets `forwarded-for-proxy-protocol-header` to `proxy_protocol`. The value is not a request header name: it tells nginx to take the client IP from the PROXY protocol header that the load balancer adds to each connection. A value for the key in `nginx_additional_config`, such as `forwarded-for-proxy-protocol-header=X-Forwarded-For-Proxy-Protocol`, replaces Convox's and gives ingress-nginx's own behavior when `proxy_protocol` and `use-forwarded-headers` are both on: when the PROXY address is inside `proxy-real-ip-cidr` (default `0.0.0.0/0`, so always), the client IP comes from the request's `X-Forwarded-For`, which a client can set, and a request without one shows as a node address. Set it only on a Rack behind a proxy that always sets `X-Forwarded-For`.
+
+From Rack version `3.25.13`, when a request carries an `X-Forwarded-Host` header and `use-forwarded-headers` is not set, the App also receives that client-supplied value in `X-Original-Forwarded-Host`.
 
 Refer to the [nginx ingress controller documentation](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/configmap/) for available configuration options.
 
 ## See Also
 - [router_type](/configuration/rack-parameters/aws/router_type)
+- [proxy_protocol](/configuration/rack-parameters/aws/proxy_protocol)
 - [Ingress Router](/configuration/ingress-router)
 - [ssl_ciphers](/configuration/rack-parameters/aws/ssl_ciphers)
 - [ssl_protocols](/configuration/rack-parameters/aws/ssl_protocols)

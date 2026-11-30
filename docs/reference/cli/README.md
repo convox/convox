@@ -23,7 +23,7 @@ For a quick overview of some commonly used commands, you may find this [blog pos
 | [budget cap](/reference/cli/budget-cap) | Operate on the `monthlyCapUsd` field of an app's budget (raise, show).                   |
 | [budget cap raise](/reference/cli/budget-cap-raise) | Raise the monthly cap on an app's budget; atomic with breaker-clear.         |
 | [budget reset](/reference/cli/budget-reset) | Acknowledge a cap breach and re-enable deploys; restores replicas after `:fired`.    |
-| [budget dismiss-recovery](/reference/cli/budget-dismiss-recovery) | Dismiss the sticky recovery banner shown after auto-shutdown restoration. |
+| [budget dismiss-recovery](/reference/cli/budget-dismiss-recovery) | Dismiss the RECOVERED banner shown after a detected auto-shutdown recovery. |
 | [build](/reference/cli/build)    | Create a build.                                                                                 |
 | [builds](/reference/cli/builds)  | List builds and manage build-specific operations such as cancelling, importing, or exporting builds. |
 | [certs](/reference/cli/certs)    | List, generate, import, and manage SSL certificates.                                            |

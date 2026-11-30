@@ -52,6 +52,7 @@ This blocks the downgrade, it does not wedge the Rack. The cluster keeps running
 ## Additional Information
 - GKE manages the NVIDIA device plugin and drivers for GPU node pools, so there is no `nvidia_device_plugin_enable` parameter on GCP.
 - The DCGM exporter pod schedules only on nodes carrying the `convox.io/gpu-vendor=nvidia` label, which the rack controller applies at runtime when a node's machine type is a GPU family (`g2-`, `a2-`, `a3-`, `a4-`, `a4x-`, `g4-`). If you have no GPU nodes, the exporter is created but no pods are scheduled.
+- `DCGM_FI_DEV_NVLINK_BANDWIDTH_TOTAL` is a gauge of the current NVLink throughput across all lanes, in MB/s. Query it directly and do not wrap it in `rate()`. Rack versions before `3.25.13` declare it a counter.
 - The dashboard ConfigMaps do nothing on their own. A Grafana you run yourself picks them up only if its dashboard sidecar watches `kube-system` for the `grafana_dashboard=1` label.
 - The Console GPU columns and the Console GPU dashboards are AWS-only for now. GCP racks do not deploy a Convox-managed Prometheus and do not wire `prometheus_url`; point your own Prometheus and Grafana at the exporter instead.
 

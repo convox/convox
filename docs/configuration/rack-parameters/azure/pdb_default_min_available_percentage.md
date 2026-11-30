@@ -27,3 +27,18 @@ Updating parameters... OK
 
 ## Additional Information
 The value is a percentage (0-100) that determines the `minAvailable` field in Pod Disruption Budgets. A value of `50` means at least 50% of pods must be available during voluntary disruptions. This is passed as the `PDB_DEFAULT_MIN_AVAILABLE_PERCENTAGE` environment variable to the Convox API.
+
+The value applies to Services that run two or more replicas. A Service with one replica gets a PDB that allows its pod to be evicted (`maxUnavailable: 1`), whatever this parameter is. On a Rack with [`high_availability=false`](/configuration/rack-parameters/azure/high_availability), from Rack version `3.26.1` the router and the Rack API always keep one pod available, whatever this parameter is, `0` included.
+
+## Node Drains
+When a node is drained, for example by a cluster upgrade or `convox instances terminate`, each Service's PDB decides what happens to its pods on that node:
+
+| Service | During a node drain |
+|:--------|:--------------------|
+| one replica | the pod is evicted and starts again on another node. The Service is unavailable until the new pod runs |
+| two or more replicas, PDB allows the eviction | from Rack version `3.26.1`, only the pod on the drained node is replaced. Before, every replica of the Service could be restarted |
+| two or more replicas, PDB refuses the eviction (for example, every replica runs on the drained node) | the Rack restarts the Service with a rolling update, so its pods start again on other nodes |
+
+## See Also
+- [high_availability](/configuration/rack-parameters/azure/high_availability)
+- [Instance](/reference/primitives/rack/instance#termination-behavior) for how `convox instances terminate` drains a node

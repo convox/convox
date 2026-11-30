@@ -26,7 +26,9 @@ Updating parameters... OK
 ```
 
 ## Additional Information
-Enabling KEDA installs the KEDA operator and its components in the cluster. Once enabled, services can use the `scale.keda` or `scale.autoscale` sections in their `convox.yml` to define autoscaling triggers.
+Enabling KEDA installs the KEDA operator and its components in the cluster. Once enabled, services can use the `scale.keda` or `scale.autoscale` sections in their `convox.yml` to define autoscaling triggers. Racks on version 3.25.13 or later install KEDA 2.21.0.
+
+From Rack version 3.26.1, the KEDA operator serves Prometheus metrics in-cluster on port 8080 of the `keda-operator` Service. See [Monitoring KEDA](/configuration/scaling/keda#monitoring-keda).
 
 The Console **Service > Scaling** page surfaces a status card describing KEDA state on the rack. Whether Range mode (min/max replica editing) is available depends on the service having any autoscaler at all (manifest-declared OR Console-driven). Native HPA backs CPU/memory autoscale on every rack regardless of `keda_enable`; KEDA only gates the event-driven trigger types (GPU utilization, queue depth, custom Prometheus, SQS, etc.).
 

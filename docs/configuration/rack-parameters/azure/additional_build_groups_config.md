@@ -10,7 +10,7 @@ url: /configuration/rack-parameters/azure/additional_build_groups_config
 ## Description
 The `additional_build_groups_config` parameter allows you to configure dedicated build node pools for your AKS cluster. Build node pools are automatically tainted with `dedicated=build:NoSchedule`, which keeps application Pods off them.
 
-Builds tolerate that taint, but nothing directs them to a build pool. A Build runs on a build pool when the App's [`BuildLabels`](/configuration/app-parameters/aws/BuildLabels) app parameter selects the pool's label. Without `BuildLabels`, a Build can run on the default node pool, on an additional node pool that has no taint, or on any build pool.
+Builds tolerate that taint, but nothing directs them to a build pool. A Build runs on a build pool when the App's [`BuildLabels`](/configuration/app-parameters/aws/BuildLabels) app parameter selects the pool's label. Without `BuildLabels`, a Build can run on the default node pool, on an additional node pool that has no taint, or on any build pool that is not a Spot pool. A Build reaches a Spot build pool only through `BuildLabels`, on Rack version 3.26.1 or later.
 
 ## Default Value
 The default value for `additional_build_groups_config` is an empty array.
@@ -41,6 +41,12 @@ Build node pools automatically get the following labels and taints:
 - Label: `convox-build: true`
 - Label: `convox.io/label: <label>` (defaults to `custom-build`)
 - Taint: `dedicated=build:NoSchedule`
+
+A pool with `capacity_type` `SPOT` or `Spot` also gets:
+- Label: `kubernetes.azure.com/scalesetpriority: spot`
+- Taint: `kubernetes.azure.com/scalesetpriority=spot:NoSchedule`
+
+From Rack version 3.26.1, a Build whose `BuildLabels` sets `convox.io/label` or `kubernetes.azure.com/scalesetpriority` tolerates the Spot taint. A Build without `BuildLabels`, or with `BuildLabels` on other keys only, stays off Spot build pools. See [Spot VM Considerations](/configuration/rack-parameters/azure/additional_node_groups_config#spot-vm-considerations).
 
 ## Setting Parameters
 
@@ -90,6 +96,10 @@ WARNING: additional_build_groups_config type Standard_D4ps_v5 is an Arm machine 
 ```
 
 To build one App natively on Arm without exposing other Apps' Builds to Arm nodes, point that App's `BuildLabels` at a dedicated Arm node pool instead; see [Arm Node Pools](/configuration/rack-parameters/azure/additional_node_groups_config#arm-node-pools).
+
+## Kubernetes Version
+
+From Rack version 3.26.0, build node pools run the Rack's Kubernetes version, the same as the default node pool. A pool upgrades when the Rack updates to a new Kubernetes version, and moves to a newer patch release of that version on the next Rack update or parameter change after AKS publishes it. On earlier Rack versions, a pool stays on the Kubernetes version it was created with.
 
 ## Additional Information
 For general-purpose node pools, see the [`additional_node_groups_config`](/configuration/rack-parameters/azure/additional_node_groups_config) parameter.

@@ -35,10 +35,14 @@ resources:
 
 | Attribute   | Type   | Default  | Description                              |
 | ----------- | ------ | -------- | ---------------------------------------- |
-| **version** | string | `10.6.0` | The MariaDB Docker image tag             |
+| **version** | string | `11.4`   | The MariaDB Docker image tag. The default applies when the Resource is created |
 | **storage** | int    | `10`     | The amount of persistent storage (in GB) |
+| **cpu**     | int    |          | CPU request and limit for the container, in millicores |
+| **mem**     | int    |          | Memory request and limit for the container, in MiB |
 
-> Specify a recent MariaDB version for production use. The default `10.6.0` is the template fallback; most deployments should set an explicit version such as `11.4` or `10.11`.
+> On Rack version `3.26.0` or later, a new Resource without `version` runs `11.4`. An existing Resource keeps the version it runs, which is `10.6.0` for a Resource created with the earlier default. See [Containerized Versions](/reference/primitives/app/resource#containerized-versions) to move to a newer version.
+
+MariaDB starts on data written by an older major version and upgrades it in place. After that, the older version can no longer open the data, so export it with [`convox resources export`](/reference/cli/resources#resources-export) before raising `version`.
 
 ## AWS RDS Managed MariaDB Resources
 
@@ -73,9 +77,9 @@ services:
 
 | Attribute                     | Type    | Default          | Description                                                                                                   |
 | ----------------------------- | ------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
-| **class**                     | string  | **Required**     | The compute and memory capacity of the DB instance (e.g., `db.t3.micro`, `db.m5.large`)                     |
-| **version**                   | string  | **Required**     | The version of the database engine (e.g., `10.11`, `10.6`)                                                  |
-| **storage**                   | int     | `20`             | The amount of storage (in GB) to allocate for the DB instance                                                |
+| **class**                     | string  | **Required**     | The compute and memory capacity of the DB instance (e.g., `db.t3.micro`, `db.m5.large`). Required for a primary; a read replica defaults to the source's class |
+| **version**                   | string  | **Required**     | The version of the database engine (e.g., `10.11`, `10.6`). Not accepted on a read replica, which runs the source's version |
+| **storage**                   | int     | `20`             | The amount of storage (in GB) to allocate for the DB instance. A read replica defaults to the source's storage and cannot be smaller |
 | **encrypted**                 | boolean | `false`          | Whether to enable storage encryption. Immutable after creation                                                |
 | **deletionProtection**        | boolean | `false`          | Whether to enable deletion protection for the DB instance                                                    |
 | **durable**                   | boolean | `false`          | Whether to create a Multi-AZ DB instance for high availability                                               |
@@ -87,7 +91,7 @@ services:
 | **masterUserPassword**        | string  | Convox generated | The password for the master user. Set as an environment variable to avoid hardcoding                         |
 | **allowMajorVersionUpgrade**  | boolean | `true`           | Whether major version upgrades are allowed                                                                   |
 | **autoMinorVersionUpgrade**   | boolean | `true`           | Whether minor version upgrades are applied automatically                                                     |
-| **readSourceDB**              | string  |                  | The source database identifier for creating a read replica                                                   |
+| **readSourceDB**              | string  |                  | Makes this Resource a read replica of `#convox.resources.<name>` (an RDS Resource in the same App, Rack version `3.26.1` or later) or of an RDS instance identifier or ARN. See [Read Replicas](/reference/primitives/app/resource#read-replicas) |
 | **import**                    | string  |                  | The database identifier for importing an existing RDS instance. Requires `masterUserPassword`                |
 
 ## Command Line Interface
@@ -140,3 +144,7 @@ Exporting resource data... OK
 $ convox resources import database -f /tmp/db.sql
 Importing resource data... OK
 ```
+
+Importing into an `rds-mariadb` Resource requires Rack version `3.26.0` or later; earlier Racks return `import not available for resources of type: rds-mariadb`.
+
+A file exported on a Rack before `3.26.0` starts with the line `mysqldump: [Warning] Using a password on the command line interface can be insecure.`, and importing it fails at that line. Delete the line before importing. Files exported on Rack version `3.26.0` or later import as they are.

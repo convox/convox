@@ -29,7 +29,7 @@ Start Minikube with the Docker driver, the insecure registry flag for your rack 
 ```bash
 minikube start \
   --driver=docker \
-  --kubernetes-version=v1.34.0 \
+  --kubernetes-version=v1.36.6 \
   --insecure-registry="registry.dev.localdev.convox.cloud" \
   --static-ip=192.168.212.2
 ```
@@ -38,7 +38,7 @@ Replace `dev` with your chosen rack name in the `--insecure-registry` flag.
 
 > The `--static-ip=192.168.212.2` is required because `*.localdev.convox.cloud` resolves to this address.
 
-> Check the [Convox releases](https://github.com/convox/convox/releases) page to find the Kubernetes version for the rack version you want to install.
+> Kubernetes `v1.36.6` requires Minikube `v1.39.0` or later. Check the [Convox releases](https://github.com/convox/convox/releases) page to find the Kubernetes version for the rack version you want to install.
 
 **Troubleshooting:**
 - If you get an error about IP `192.168.212.2`, run `docker network prune` and try again.
@@ -54,10 +54,10 @@ minikube addons enable ingress-dns
 ### 4. Install the rack
 
 ```bash
-convox rack install local dev -v 3.24.11
+convox rack install local dev -v 3.26.1
 ```
 
-Replace `3.24.11` with the latest version from the [releases page](https://github.com/convox/convox/releases).
+Replace `3.26.1` with the latest version from the [releases page](https://github.com/convox/convox/releases).
 
 ### 5. Verify the installation
 
@@ -72,7 +72,7 @@ Name      dev
 Provider  local
 Router    router.dev.localdev.convox.cloud
 Status    running
-Version   3.24.11
+Version   3.26.1
 ```
 
 ## Using the rack

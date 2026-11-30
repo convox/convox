@@ -30,8 +30,10 @@ events.
 | Console reset button | `rack-password` | `alice@example.com` (authenticated user) |
 | Console dismiss-recovery | `rack-password` | `alice@example.com` |
 | Console cap raise | `rack-password` | `alice@example.com` |
-| `convox budget reset` CLI | empty / system | unchanged (derives from CLI auth) |
+| `convox budget set`, `clear` and `reset` CLI | empty / system | derived from the CLI's authentication with CLI version 3.26.1 or later (see below) |
 | Automatic, rack-generated events | `system` | `system` (unchanged) |
+
+CLI version 3.26.1 or later sends no `ack_by`, so the Rack records the authenticated caller: the JWT user, the Console user's email for requests through the Console, or for rack-password requests the `X-Convox-Actor` header, which the CLI sets from `$CONVOX_ACTOR`, else `rack-password`. Older CLIs sent `$CONVOX_ACTOR`, `$USER` or `$USERNAME` as `ack_by`, and the Rack recorded that value. `--ack-by` still overrides the derived value and prints a deprecation warning.
 
 Events the rack generates on its own (for example when a budget arms, fires,
 expires, or is automatically restored) continue to set `actor = "system"`.
@@ -60,8 +62,7 @@ Receivers that fail-closed when the actor field does not match a known
 allowlist must update for the new cardinality. Either:
 
 - Move from a fixed-token allowlist to "any authenticated email" parsing.
-- Accept both the legacy `rack-password` (for racks not yet upgraded to
-  3.24.6) and the new email shape during the transition window.
+- Accept `rack-password` alongside email values. Racks send it for rack-password callers that do not set `$CONVOX_ACTOR`.
 - Treat the actor field as opaque and key on the event type for routing.
 
 Webhook receivers that derive identity from a different signal (e.g. the
@@ -73,8 +74,7 @@ can continue ignoring the actor field.
 Pre-3.24.6 racks that have not been upgraded continue to emit
 `actor = "rack-password"`. Cross-rack receivers (Slack/Discord webhooks,
 external SIEMs) handling events from a mix of rack versions should parse
-both shapes: the literal `"rack-password"` from older racks, and an email
-or `"system"` value from 3.24.6+ racks.
+both shapes: the literal `"rack-password"`, which Racks send for rack-password callers without `$CONVOX_ACTOR`, and an email, a `$CONVOX_ACTOR` value or `"system"`.
 
 ## See Also
 

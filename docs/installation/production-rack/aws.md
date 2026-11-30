@@ -48,7 +48,7 @@ The table below lists common install-time parameters; the complete reference is 
 | Name                     | Default                | Description                                                                                                    |
 | -------------------------|------------------------|----------------------------------------------------------------------------------------------------------------|
 | **access_log_retention_in_days**   |         7          | Passed to Fluentd for the nginx access log output, which goes to log group `/convox/<rack-name>/system`, stream `/nginx-access-logs`. It sets no retention on that log group; use [cloudwatch_retention_in_days](/configuration/rack-parameters/aws/cloudwatch_retention_in_days) for that |
-| **availability_zones**   |                        | Specify a list of AZ names (minimum 3) to override the random automatic selection from AWS                     |
+| **availability_zones**   |                        | Comma-separated list of AZ names. When unset, the Rack uses the region's first three standard AZs in alphabetical order (two with `high_availability=false`). List at least that many. See [availability_zones](/configuration/rack-parameters/aws/availability_zones) |
 | **build_node_enabled**   |     false              | Enable a dedicated build node |
 | **build_node_type**      | same as **node_type**  | Node type for the build node |
 | **build_node_min_count** |     0                  | Minimum number of build nodes to keep running |

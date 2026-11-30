@@ -13,7 +13,7 @@ The `pod_imds_block_enabled` parameter blocks App pod egress to the EC2 instance
 
 Blocking pod access to IMDS prevents a compromised workload from reading the node instance role credentials, a hardening step recommended by the AWS EKS Best Practices Guide and the CIS Amazon EKS Benchmark. Workloads then authenticate to AWS through their own identities instead of the node role. IRSA does not use IMDS, and the EKS Pod Identity endpoint (`169.254.170.23`) remains reachable, so both continue to work with the block in place.
 
-The Rack reconciles the policy every 2 minutes, so namespaces for newly created Apps are covered automatically. The block applies to Service and resource pods in App namespaces. One-off `convox build` and `convox run` pods are standalone pods, which the AWS VPC CNI does not enforce NetworkPolicy on, so they are not covered. Timer pods are Job-owned rather than Deployment-backed, and VPC CNI enforcement on Job-owned pods has not been verified, so treat Timers as not covered as well. System and Rack namespaces are exempt and retain IMDS access.
+From Rack version `3.25.14`, a new App's namespace gets the policy when the App is created. The Rack also reconciles the policy every 2 minutes, which covers existing namespaces and changes to the parameter. The block applies to the pods in App namespaces: Service and Resource pods, `convox run` pods, and builds that run in the App namespace. On a Rack with [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) set to `enforce`, builds run in a separate build namespace that this parameter does not cover; [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) blocks builds wherever they run. Timer pods are Job-owned rather than Deployment-backed, and VPC CNI enforcement on Job-owned pods has not been verified, so treat Timers as not covered as well. System and Rack namespaces are exempt and retain IMDS access.
 
 This parameter is available on AWS Racks only and requires Rack version `3.24.10` or later.
 
@@ -28,7 +28,7 @@ $ convox rack params set pod_imds_block_enabled=true -r rackName
 Updating parameters... OK
 ```
 
-Applying the change updates the VPC CNI addon configuration, which rolls the `aws-node` DaemonSet across the cluster and can take several minutes. App pods are not restarted.
+On a Rack where neither [network_policy_enable](/configuration/rack-parameters/aws/network_policy_enable) nor [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) is already `true`, applying the change updates the VPC CNI addon configuration, which rolls the `aws-node` DaemonSet across the cluster and can take several minutes. App pods are not restarted.
 
 Before enabling, review the following:
 
@@ -36,7 +36,7 @@ Before enabling, review the following:
 - Workloads that read the region from `169.254.169.254` should switch to the `AWS_REGION` environment variable. The availability zone and instance ID are not available as pod environment fields; workloads that need them should receive the values as environment variables set at deploy time, or read them from the node object through the Kubernetes API (the zone is a node label and the instance ID is part of the node provider ID).
 - Enabling this parameter activates the VPC CNI NetworkPolicy controller cluster-wide, so any NetworkPolicy objects previously applied by hand (and previously not enforced) become live at the same time. Review hand-applied policies before enabling.
 
-Setting the parameter back to `false` removes the policy from all App namespaces and reverts the CNI addon configuration, restoring prior behavior with no node replacement and no manual cleanup.
+Setting the parameter back to `false` removes the policy from all App namespaces, with no node replacement and no manual cleanup. VPC CNI network policy enforcement stays on, as described under [network_policy_enable](/configuration/rack-parameters/aws/network_policy_enable#disabling), so NetworkPolicy objects applied by hand stay enforced.
 
 ## Additional Information
 
@@ -45,6 +45,7 @@ Setting the parameter back to `false` removes the policy from all App namespaces
 
 ## See Also
 
+- [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) for blocking build pods wherever they run
 - [imds_http_tokens](/configuration/rack-parameters/aws/imds_http_tokens)
 - [pod_identity_agent_enable](/configuration/rack-parameters/aws/pod_identity_agent_enable)
 - [network_policy_enable](/configuration/rack-parameters/aws/network_policy_enable) for restricting inbound connections to App pods, which shares this parameter's VPC CNI addon configuration

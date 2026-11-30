@@ -55,7 +55,7 @@ The check covers format alone. Convox does not check that the AMI exists, that i
 The AWS build scripts at [`awslabs/amazon-eks-ami`](https://github.com/awslabs/amazon-eks-ami) take the driver version as a build variable. AWS documents the invocation as:
 
 ```bash
-$ make k8s=1.35 os_distro=al2023 enable_accelerator=nvidia nvidia_driver_major_version=595
+$ make k8s=1.36 os_distro=al2023 enable_accelerator=nvidia nvidia_driver_major_version=595
 ```
 
 Set `k8s` to your Rack's Kubernetes version, which `convox rack params -g versions` prints.
@@ -72,7 +72,7 @@ To move the pool onto a rebuilt AMI, set the new `ami_id`. Karpenter marks the e
 
 ### The AMI Does Not Follow k8s_version
 
-A Rack upgrade to a new Kubernetes minor leaves the pinned AMI where it is. Rebuild the AMI for the new minor and set the new id in the same maintenance window.
+A Rack upgrade to a new Kubernetes minor leaves the pinned AMI where it is, and its nodes keep that AMI's kubelet. Kubernetes supports a kubelet up to three minors older than the control plane, so on a Kubernetes `1.36` Rack (version `3.26.0` and later) an AMI built for `1.33` or later keeps working. Rebuild the AMI for the new minor and set the new id in the same maintenance window.
 
 ### disk Must Fit the AMI
 
