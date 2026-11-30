@@ -126,9 +126,17 @@ When you edit the `aws-auth` ConfigMap, proceed with caution, if you misconfigur
 
 > **Racks on 3.24.7+** can use [`eks_access_entries`](/configuration/rack-parameters/aws/eks_access_entries) to manage cluster access via the AWS API instead of the `aws-auth` ConfigMap. EKS Access Entries are AWS-managed, provide CloudTrail audit logging, and cannot be accidentally deleted through Kubernetes operations.
 
-### Console Rack Metrics
+## Console Rack Metrics
 
-You can visualize resource consumption for your rack nodes and workloads from the Console.
+The Console charts each Rack's CPU and memory utilization, as a percentage of the allocatable capacity across the Rack's nodes.
+
+| Provider | Rack charts |
+|----------|-------------|
+| AWS | Yes |
+| GCP, Azure | Rack version 3.26.1 or later |
+| Digital Ocean, metal, local | No |
+
+The Rack API keeps the last 3 hours of data. The history starts empty whenever the Rack API restarts, which every Rack update does, and fills again over the next 3 hours.
 
 ## See Also
 

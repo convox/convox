@@ -1,6 +1,6 @@
 ---
 title: "Limitations and Differences"
-description: "Limitations of Convox Cloud Machines from their managed, multi-tenant nature, across infrastructure, networking, storage, scaling, and compliance, with alternatives."
+description: "Limitations of Convox Cloud Machines across infrastructure, configuration, networking, storage, builds, and security, with the alternatives for each."
 slug: limitations
 url: /cloud/machines/limitations
 ---
@@ -94,6 +94,19 @@ Unlike self-hosted Racks, Cloud machines have limited configuration options:
 
 **Alternatives**: Choose the machine size that best fits your primary constraint.
 
+### Restricted Ingress Annotations
+
+**Limitation**: Some `ingressAnnotations` keys are refused, during the build and again at deploy. Canary routing is not available.
+
+| Annotation key | Error |
+|:---------------|:------|
+| `nginx.ingress.kubernetes.io/` followed by any `*-snippet` name (such as `configuration-snippet` or `server-snippet`), `canary`, `canary-*`, `auth-url` or `mirror-*` | `service <name>: ingress annotation <key> is not supported on this rack` |
+| Any key that is not a valid Kubernetes annotation key | `service <name>: ingressAnnotations key "<key>" is not a valid annotation key` |
+
+**Available**: Every other ingress-nginx annotation, for example `limit-rpm`, `proxy-body-size` and `enable-access-log`.
+
+**Alternatives**: Run an authentication proxy as its own Service instead of using `auth-url`.
+
 ## Networking Limitations
 
 ### No Custom Load Balancers
@@ -111,6 +124,12 @@ Unlike self-hosted Racks, Cloud machines have limited configuration options:
 - Automatic SSL via Let's Encrypt
 - Custom domains
 - Path-based routing via `convox.yml`
+
+### Certificates
+
+**Limitation**: [`certificate.id`](/reference/primitives/app/service#certificate) accepts only the id of a certificate created on the machine's Rack with `convox certs import` or `convox certs generate`, and Cloud machines have no `convox cloud certs` commands. A deploy that names any other id fails with `certificate <id> not found`.
+
+**Alternatives**: Leave `certificate.id` unset and use the automatic Let's Encrypt certificate for the Service's domains.
 
 ### Limited Network Policies
 
@@ -256,6 +275,16 @@ volumes:
 - Use multi-stage builds
 - Pre-build base images
 
+### Build Arguments
+
+**Limitation**: [Build arguments](/reference/primitives/app/build#build-arguments) behave differently from a self-hosted Rack.
+
+| Build argument | On Cloud machines |
+|:---------------|:------------------|
+| `--build-args NAME` with no value | Reads only the managed build arguments `BUILD_APP`, `BUILD_DEVELOPMENT`, `BUILD_GENERATION`, `BUILD_GIT_SHA`, `BUILD_ID`, `BUILD_MANIFEST` and `BUILD_RACK`. Any other bare name is ignored; an App environment variable with that name still reaches a matching `ARG` |
+| `--build-args KEY=VALUE` | The value is passed exactly as given, including `$` and `$(...)` |
+| `BUILD_AUTH` | Not available as a build argument |
+
 ### No Custom Build Nodes
 
 **Limitation**: Cannot provision dedicated or custom build infrastructure.
@@ -269,7 +298,7 @@ volumes:
 
 ### No Custom IAM Roles
 
-**Limitation**: Cannot attach custom IAM roles to services.
+**Limitation**: Cannot attach custom IAM roles to services. A Service that sets [`accessControl.awsPodIdentity`](/reference/primitives/app/service#accesscontrolawspodidentity) is refused at deploy with `service <name>: accessControl.awsPodIdentity is not supported on this rack`.
 
 **Impact**:
 - Cannot directly access AWS services with IAM authentication

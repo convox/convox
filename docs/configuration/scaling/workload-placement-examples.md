@@ -70,6 +70,8 @@ This example creates a cost-optimized infrastructure with dedicated node pools f
    ]
    ```
 
+   On Azure, the `batch-workers` Spot pool runs the pinned `worker` Service on Rack version 3.26.1 or later. Earlier Racks leave the Service's Pods Pending on the Spot taint.
+
    Build groups config (AWS):
    ```json
    [
@@ -95,6 +97,8 @@ This example creates a cost-optimized infrastructure with dedicated node pools f
      }
    ]
    ```
+
+   On Azure, Builds reach the `app-build` Spot pool through `BuildLabels` on Rack version 3.26.1 or later.
 
 2. **Application Configuration**:
    ```bash

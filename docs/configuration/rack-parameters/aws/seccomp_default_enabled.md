@@ -9,7 +9,7 @@ url: /configuration/rack-parameters/aws/seccomp_default_enabled
 
 ## Description
 
-The `seccomp_default_enabled` parameter applies the `RuntimeDefault` seccomp profile to the following Convox system deployments: `api`, `atom`, `resolver`, `metrics-server`, and `metrics-scraper`. When enabled, each of these deployments receives a pod-level `securityContext.seccompProfile.type = RuntimeDefault`, restricting its containers to the curated syscall allowlist maintained by the node container runtime (containerd) instead of running unconfined. This aligns the system pods with the CIS EKS Benchmark and the Kubernetes Pod Security Standards "Restricted" seccomp requirement.
+The `seccomp_default_enabled` parameter applies the `RuntimeDefault` seccomp profile to the following Convox system deployments: `api`, `atom`, `resolver`, and `metrics-server`. When enabled, each of these deployments receives a pod-level `securityContext.seccompProfile.type = RuntimeDefault`, restricting its containers to the curated syscall allowlist maintained by the node container runtime (containerd) instead of running unconfined. This aligns the system pods with the CIS EKS Benchmark and the Kubernetes Pod Security Standards "Restricted" seccomp requirement.
 
 App pods and Build processes are unaffected. Seccomp for App Services remains configurable per Service through `securityContext` in `convox.yml`, and Build containers keep their existing build-time security context regardless of this parameter.
 
@@ -26,7 +26,7 @@ $ convox rack params set seccomp_default_enabled=true -r rackName
 Updating parameters... OK
 ```
 
-Toggling the parameter in either direction performs a rolling restart of the five affected system deployments. App pods are not restarted and no nodes are replaced.
+Toggling the parameter in either direction performs a rolling restart of the four affected system deployments. App pods are not restarted and no nodes are replaced.
 
 To return to the default behavior:
 

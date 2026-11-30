@@ -152,6 +152,7 @@ The following environment variables are automatically set by Convox.
 | **BUILD_DESCRIPTION** | Description of the currently-promoted [Build](/reference/primitives/app/build)           |
 | **PORT**              | The value of the **port:** attribute for this [Service](/reference/primitives/app/service) |
 | **RACK**              | The name of the [Rack](/reference/primitives/rack)                                       |
+| **RACK_URL**          | URL of the Rack API from inside the cluster, including the Rack API password. Not set when [app_rack_url_disable](/configuration/rack-parameters/aws/app_rack_url_disable) is `true` (Rack version 3.26.1 or later). A `RACK_URL` set with `convox env set` takes precedence |
 | **RELEASE**           | ID of the currently-promoted [Release](/reference/primitives/app/release)                |
 | **SERVICE**           | Name of the [Service](/reference/primitives/app/service)                                 |
 

@@ -60,6 +60,14 @@ services:
 
 > It is permissible to use a self-signed certificate between the Rack load balancer and your App.
 
+### Restricting Access
+
+The `whitelist` Rack parameter limits which client addresses can reach the Rack's router load balancer. It takes a comma-separated list of IPv4 CIDR ranges and defaults to `0.0.0.0/0`. The router also serves the Rack API, so `convox rack params set` refuses a value that omits `0.0.0.0/0` unless `--force` is passed; see [Parameter Validation](/reference/cli/rack#parameter-validation). On AWS, `whitelist` no longer restricts the router load balancer once [`nlb_security_group`](/configuration/rack-parameters/aws/nlb_security_group) is set.
+
+From Rack version 3.26.0 each range is applied in network form, so `10.1.2.3/16` is applied as `10.1.0.0/16`. Both forms cover the same addresses. A value stored with host bits by an older CLI still shows that way in `convox rack params`, while the router applies its network form. Setting `whitelist` again with `convox rack params set` or from the Console stores the network form.
+
+A `whitelist` on a custom [Balancer](/reference/primitives/app/balancer) in `convox.yml` is applied in network form the same way from Rack version 3.26.0.
+
 ## Difference Between `port` and `ports`
 
 - **`port:`** Defines the main port and protocol for the service. It is publicly accessible and typically uses HTTPS. Health checks are performed over this port.

@@ -27,7 +27,7 @@ When Karpenter is enabled, your Rack's node provisioning is split into three tie
 
 Karpenter replaces Cluster Autoscaler for workload and build node scaling. System nodes always remain as EKS managed node groups to protect the Karpenter controller's own availability. System pods are pinned to system nodes via `nodeSelector` when Karpenter is enabled.
 
-**Karpenter version:** `1.13.1` (pinned, not user-configurable)
+**Karpenter version:** `1.14.3` from Rack version `3.25.13` (pinned, not user-configurable)
 
 ### Why Karpenter Over Cluster Autoscaler
 
@@ -107,6 +107,28 @@ System nodes only need to run core Rack services (API server, router, resolver, 
 
 Size the system nodes with `node_type` and [`karpenter_system_node_min_count_per_az`](/configuration/rack-parameters/aws/karpenter_system_node_min_count_per_az) together.
 
+### Subnet Selection
+
+Karpenter launches workload, build and additional NodePool nodes in the subnets that carry the Rack's `karpenter.sh/discovery` tag, which [`karpenter_auth_mode`](/configuration/rack-parameters/aws/karpenter_auth_mode) applies.
+
+| Rack | Subnets Karpenter uses |
+|:-----|:-----------------------|
+| [`private=false`](/configuration/rack-parameters/aws/private) | The public subnets, and any subnets given in [`private_subnets_ids`](/configuration/rack-parameters/aws/private_subnets_ids) |
+| `private=true` | The private subnets only, from Rack version `3.26.1`. Earlier versions tag the public subnets as well, so Karpenter could launch a node in a public subnet |
+
+On a `private=true` Rack installed with its own `private_subnets_ids` and [`public_subnets_ids`](/configuration/rack-parameters/aws/public_subnets_ids), from `3.26.1`:
+
+| Case | Behavior |
+|:-----|:---------|
+| A zone has a public subnet but no private subnet | Karpenter does not launch nodes in that zone. `private_subnets_ids` is set at install only, so the zones are fixed then |
+| A zone's private subnet runs out of addresses | Launches in that zone fail until addresses free up. Karpenter does not fall back to the public subnet. Use larger private subnets |
+
+Updating such a Rack to `3.26.1` replaces the nodes in public subnets with nodes in private subnets within minutes, paced by the NodePool disruption budget and held by any [`karpenter_disruption_block_schedule`](/configuration/rack-parameters/aws/karpenter_disruption_block_schedule) window. A node whose Pods are held to a zone with no private subnet, such as a containerized database Resource on its EBS volume, is left in place. When [`karpenter_node_expiry`](/configuration/rack-parameters/aws/karpenter_node_expiry) deletes that node, its Pods stay Pending because no node can launch in that zone, so move those workloads out of the zone before the node expires. With `karpenter_node_expiry=Never` the node stays in the public subnet.
+
+On a `private=true` Rack, a subnet listed in both `public_subnets_ids` and `private_subnets_ids` loses its discovery tag in the update to `3.26.1`, and Karpenter stops using it. The next Rack update or `convox rack params set` adds the tag back, including a `convox rack params set` that sets a parameter to its current value, so run one after updating such a Rack.
+
+Downgrading below `3.26.1` tags the public subnets again. Nodes already in private subnets stay there.
+
 ## Enablement Parameters
 
 | Parameter | Type | Default | Description |
@@ -122,7 +144,7 @@ These parameters control how Karpenter provisions nodes for your application Ser
 
 | Parameter | Type | Default | Validation | Description |
 |-----------|------|---------|------------|-------------|
-| `karpenter_instance_families` | string | _(all families)_ | `^[a-z0-9]+(,[a-z0-9]+)*$` | Comma-separated EC2 instance families (e.g., `c5,m6i,r5`). All general-purpose families if unset. |
+| `karpenter_instance_families` | string | _(all families)_ | `^[a-z0-9]+(,[a-z0-9]+)*$` | Comma-separated EC2 instance families (e.g., `c5,m6i,r5`). Any family if unset. |
 | `karpenter_instance_sizes` | string | _(all sizes)_ | `^[a-z0-9]+(,[a-z0-9]+)*$` | Comma-separated instance sizes (e.g., `large,xlarge,2xlarge`). All sizes if unset. |
 | `karpenter_arch` | string | _(auto-detect)_ | `amd64`, `arm64`, or `amd64,arm64` | CPU architecture. Unset = auto-detect from `node_type`. Cannot be cleared once set. |
 | `karpenter_capacity_types` | string | `on-demand` | `on-demand`, `spot`, or `on-demand,spot` | EC2 purchasing model. When both are set, Karpenter optimizes for cost and falls back to on-demand when spot is unavailable. |
@@ -152,9 +174,9 @@ On a Rack with `karpenter_enabled=true`, `karpenter_arch` also determines what a
 | A single value (`amd64` or `arm64`) | One image for that architecture, for Builds on the workload and build pools. |
 | `amd64,arm64` | A multi-architecture image index that runs on either architecture. |
 
-From Rack version `3.25.9` the Rack pins Builds to `karpenter_arch` when `node_type`, or [`build_node_type`](/configuration/rack-parameters/aws/build_node_type) with [`build_node_enabled=true`](/configuration/rack-parameters/aws/build_node_enabled), is the other architecture. A pinned Build that runs on a node of the other architecture is built under emulation, which is slower than a native Build. Node groups added with [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) or [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) are not counted: when they are a Rack's only nodes of the other architecture, Builds are not pinned, and a Build that runs on one of them produces an image for that node's architecture.
+From Rack version `3.25.9` the Rack pins Builds to `karpenter_arch` when `node_type`, or [`build_node_type`](/configuration/rack-parameters/aws/build_node_type) with [`build_node_enabled=true`](/configuration/rack-parameters/aws/build_node_enabled), is the other architecture. A pinned Build that runs on a node of the other architecture is built under emulation, which is slower than a native Build. From Rack version `3.26.1`, [`karpenter_build_native_arch_enabled`](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled) builds each architecture on a build node of that architecture instead. Node groups added with [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) or [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) are not counted: when they are a Rack's only nodes of the other architecture, Builds are not pinned, and a Build that runs on one of them produces an image for that node's architecture.
 
-With `build_node_enabled=true` the build pod runs in the build pool, whose architecture follows `build_node_type`, falling back to `node_type`, and does not follow `karpenter_arch`. Setting `karpenter_arch=arm64` by hand on a Rack whose `node_type` is x86 therefore moves the workload pool to arm64 and leaves the build pool on amd64. From Rack version `3.25.9` those Builds are pinned and still produce arm64 images, under emulation. Set `build_node_type` to a Graviton type in the same change to keep Builds native. Before `3.25.9` every new Build on such a Rack produced an image the workload pool could not run, and Processes failed with an exec format error. A Rack that inherits both from `node_type` is always consistent. With the default `build_node_enabled=false` there is no build pool, build pods run on workload nodes, and `build_node_type` has no effect.
+With `build_node_enabled=true` the build pod runs in the build pool, whose architecture follows `build_node_type`, falling back to `node_type`, and does not follow `karpenter_arch`. Setting `karpenter_arch=arm64` by hand on a Rack whose `node_type` is x86 therefore moves the workload pool to arm64 and leaves the build pool on amd64. From Rack version `3.25.9` those Builds are pinned and still produce arm64 images, under emulation. To keep Builds native, set `build_node_type` to a Graviton type in the same change, or, from Rack version `3.26.1`, set [`karpenter_build_native_arch_enabled=true`](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled), which adds the workload architecture to the build pool. Before `3.25.9` every new Build on such a Rack produced an image the workload pool could not run, and Processes failed with an exec format error. A Rack that inherits both from `node_type` is always consistent. With the default `build_node_enabled=false` there is no build pool, build pods run on workload nodes, and `build_node_type` has no effect.
 
 [`convox builds import-image`](/reference/cli/builds-import-image) copies the image from the Rack API, which runs on system nodes that follow `node_type`. From `3.25.9`, whenever the Rack pins Builds, an import copies every platform the source image publishes, so the image runs on the workload pool whatever `node_type` is. A source image published for a single platform is copied as it is. Before `3.25.9` an import copied only the `node_type` architecture unless the Rack was building multi-architecture images. From Rack version `3.25.12`, on a Rack that neither pins Builds nor builds multi-architecture images, an App with [`BuildArch`](/configuration/app-parameters/aws/BuildArch) imports that platform; on a Rack that does either, `BuildArch` does not change what an import copies.
 
@@ -165,7 +187,7 @@ From `3.25.9`, on a Rack that pins Builds, these configurations build for `karpe
 | Configuration | From `3.25.9` | What to do |
 |---------------|---------------|------------|
 | A Service placed on an [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) group of the build node's architecture, on a Rack whose build node differs from `karpenter_arch` | Its Builds target `karpenter_arch`, not the node group's architecture | Set [`BuildArch`](/configuration/app-parameters/aws/BuildArch) on the App to the node group's architecture |
-| A Build routed with [`BuildLabels`](/configuration/app-parameters/aws/BuildLabels), or to an [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) node of the other architecture | Built for `karpenter_arch` | Set `BuildArch` on an App that needs another architecture |
+| A Build routed with [`BuildLabels`](/configuration/app-parameters/aws/BuildLabels), or to an [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) node of the other architecture | Built for `karpenter_arch`, under emulation | Set `BuildArch` on an App that needs another architecture. Without `BuildLabels`, [`karpenter_build_native_arch_enabled`](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled) places the Build on a build node of `karpenter_arch` instead |
 | A [`karpenter_config`](#karpenter_config-workload-nodepool-override) override of the NodePool `requirements` | The override is not read when choosing the build architecture | Set `karpenter_arch` to the architecture the override selects |
 
 Imported images carry every platform on a Rack that pins Builds, so none of the three affects `convox builds import-image`. Existing images are not rebuilt: an App picks up the change on its next Build or import. Downgrading below `3.25.9` restores the earlier behavior, and images built on `3.25.9` keep running.
@@ -211,6 +233,8 @@ This renders as a required node affinity on the service's deployment, timers, an
 | [`karpenter_disruption_block_schedule`](/configuration/rack-parameters/aws/karpenter_disruption_block_schedule) | string | _(none)_ | Five-field cron firing at most once a day, or `@hourly`, `@daily`, `@midnight`, `@weekly` | Opens a recurring window in which Karpenter will not replace nodes for drift or consolidation. Available from Rack version `3.25.6`. |
 | [`karpenter_disruption_block_duration`](/configuration/rack-parameters/aws/karpenter_disruption_block_duration) | string | _(none)_ | `8h`, `90m` or `8h30m`, shorter than the schedule's firing gap | How long the window stays open. Available from Rack version `3.25.6`. |
 
+From Rack version `3.25.13`, Karpenter considers nodes for consolidation in a different order under every policy, and it no longer moves Pods onto a node that is still inside its `consolidateAfter` window. A long `karpenter_consolidate_after` on a busy Rack consolidates less than it did before. At the `30s` default the difference is negligible.
+
 A Rack update that carries a new Karpenter chart version can change the NodePool drift hash, which makes Karpenter replace the existing nodes once, gradually. That replacement is graceful and bounded by `karpenter_disruption_budget_nodes`, so lower it before the update if you want a slower roll.
 
 Drift also fires with no Rack update at all. On the default `al2023@latest` alias, each AL2023 AMI AWS publishes drifts every pool and rolls its nodes, so a fleet can replace itself overnight. Set [`karpenter_ami_alias`](/configuration/rack-parameters/aws/karpenter_ami_alias) to decide when that happens. See [Telling Drift From Expiry](/configuration/rack-parameters/aws/karpenter_node_expiry#telling-drift-from-expiry) for which of the two replaced a set of nodes.
@@ -251,8 +275,9 @@ These parameters control the dedicated build NodePool. The build NodePool is onl
 
 | Parameter | Type | Default | Validation | Description |
 |-----------|------|---------|------------|-------------|
-| `karpenter_build_instance_families` | string | _(workload families)_ | `^[a-z0-9]+(,[a-z0-9]+)*$` | Instance families for build nodes. Falls back to workload families if unset. |
-| `karpenter_build_instance_sizes` | string | _(workload sizes)_ | `^[a-z0-9]+(,[a-z0-9]+)*$` | Instance sizes for build nodes. Falls back to workload sizes if unset. |
+| `karpenter_build_instance_families` | string | _(all families)_ | `^[a-z0-9]+(,[a-z0-9]+)*$` | Instance families for build nodes. Any family if unset; the workload families are not inherited. |
+| `karpenter_build_instance_sizes` | string | _(all sizes)_ | `^[a-z0-9]+(,[a-z0-9]+)*$` | Instance sizes for build nodes. Any size if unset; the workload sizes are not inherited. |
+| [`karpenter_build_native_arch_enabled`](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled) | bool | `false` | `true`, `false` | Builds each image architecture on a build node of that architecture instead of under emulation. Available from Rack version `3.26.1`. |
 | `karpenter_build_capacity_types` | string | `on-demand` | `on-demand`, `spot`, or `on-demand,spot` | Purchasing model for build nodes. |
 | `karpenter_build_cpu_limit` | number | `32` | > 0 | Maximum total vCPUs for the build NodePool. |
 | `karpenter_build_memory_limit_gb` | number | `256` | > 0 | Maximum total memory (GiB) for the build NodePool. |
@@ -270,11 +295,11 @@ When Karpenter is enabled and `build_node_enabled=true`:
 - Karpenter's build NodePool provisions nodes on-demand when build pods are scheduled
 - Build nodes have a `dedicated=build:NoSchedule` taint, so only build pods run on them
 - Build nodes scale back to zero after the last build completes. Two parameters govern the turndown: `karpenter_build_consolidate_after` (default `60s`) sets **when** empty build nodes are reclaimed, and [`karpenter_build_disruption_budget_nodes`](/configuration/rack-parameters/aws/karpenter_build_disruption_budget_nodes) (default `100%`) sets **how many** go at once
-- Architecture is auto-detected from `build_node_type`
+- Architecture is auto-detected from `build_node_type`. With [`karpenter_build_native_arch_enabled=true`](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled), the pool also allows each architecture the Rack's Karpenter pools run, so most Builds run each image architecture on a node of that architecture. The parameter page lists the exceptions
 - Build nodes can run under a dedicated least-privilege IAM role by setting [`build_node_minimal_role_enabled`](/configuration/rack-parameters/aws/build_node_minimal_role_enabled), and their IMDS options can be set independently of workload nodes with `karpenter_build_imds_tokens` and `karpenter_build_imds_hop_limit`
 - The existing `build_node_min_count` parameter does not apply when Karpenter manages builds
 
-Keep `karpenter_build_instance_families` consistent with the build architecture: restricting build nodes to families of the other architecture (for example `c7g` while `build_node_type` is amd64) leaves no instance type satisfying both constraints, and builds cannot schedule. As of `3.25.3`, `convox rack params set` rejects that combination instead of letting it through, with `karpenter_build_instance_families (c7g) has no family matching the build_node_type architecture (amd64); Karpenter could not provision any matching node`. The same check applies to `karpenter_instance_families` against `karpenter_arch`, and it only runs when `karpenter_enabled=true`. Clear the restriction with `convox rack params set karpenter_build_instance_families=`.
+Keep `karpenter_build_instance_families` consistent with the build architecture: restricting build nodes to families of the other architecture (for example `c7g` while `build_node_type` is amd64) leaves no instance type satisfying both constraints, and builds cannot schedule. As of `3.25.3`, `convox rack params set` rejects that combination instead of letting it through, with `karpenter_build_instance_families (c7g) has no family matching the build_node_type architecture (amd64); Karpenter could not provision any matching node`. The same check applies to `karpenter_instance_families` against `karpenter_arch`, and it only runs when `karpenter_enabled=true`. With `karpenter_build_native_arch_enabled=true`, the list must also include a family for each architecture the Rack's Karpenter pools run. Clear the restriction with `convox rack params set karpenter_build_instance_families=`.
 
 ## Advanced Configuration
 
@@ -347,13 +372,15 @@ Individual `karpenter_*` parameters build the defaults. `karpenter_config` overr
 
 Setting either `ec2NodeClass.userData` or `ec2NodeClass.amiSelectorTerms` suppresses [`kubelet_registry_pull_qps`](/configuration/rack-parameters/aws/kubelet_registry_pull_qps), [`kubelet_registry_burst`](/configuration/rack-parameters/aws/kubelet_registry_burst) and [`fast_image_pull_enable`](/configuration/rack-parameters/aws/fast_image_pull_enable) on the workload pool, each on its own, because both replace the generated NodeConfig. The build and additional pools do not read `karpenter_config` at all and keep those settings.
 
+`nodePool.disruption.consolidationPolicy` accepts Karpenter's `Balanced` policy on Rack version `3.25.13` or later. `karpenter_config` is the only way to set it: [`karpenter_consolidation_enabled`](/configuration/rack-parameters/aws/karpenter_consolidation_enabled) selects `WhenEmptyOrUnderutilized` or `WhenEmpty`, and pools in `additional_karpenter_nodepools_config` accept only those two. Before downgrading a Rack below `3.25.13`, set the policy back to `WhenEmpty` or `WhenEmptyOrUnderutilized`, because the earlier Karpenter version does not accept `Balanced`.
+
 **Protected fields** (managed by Convox, cannot be overridden):
 
 | Field | Reason |
 |-------|--------|
 | `ec2NodeClass.role` | IAM role managed by Convox |
 | `ec2NodeClass.instanceProfile` | IAM instance profile managed by Convox |
-| `ec2NodeClass.subnetSelectorTerms` | Subnet discovery tags managed by Convox |
+| `ec2NodeClass.subnetSelectorTerms` | Subnet discovery tags managed by Convox. See [Subnet Selection](#subnet-selection) |
 | `ec2NodeClass.securityGroupSelectorTerms` | Security group discovery tags managed by Convox |
 | `nodePool.template.spec.nodeClassRef` | Must reference Convox-managed EC2NodeClass |
 | `nodePool.template.metadata.labels["convox.io/nodepool"]` | Reserved Convox label |
@@ -595,7 +622,7 @@ When `karpenter_enabled=true`:
   - Rack API server and the atom controller
   - Router, public and internal. On a [`router_type=contour`](/configuration/rack-parameters/aws/router_type) Rack both the Contour control plane and the Envoy data plane are pinned
   - Resolver
-  - Metrics server and metrics scraper
+  - Metrics server
   - Cluster Autoscaler (if running)
   - Karpenter controller
   - CoreDNS
@@ -658,6 +685,7 @@ This cordons, drains, and deletes any remaining Karpenter-labeled nodes, termina
 - **AWS only.** Karpenter parameters are rejected for GCP, Azure, DigitalOcean, and other providers.
 - **Rack name length.** Racks with Karpenter enabled are limited to 26-character names (due to derived AWS resource names like `{name}-karpenter-nodes`).
 - **BYOVPC shared VPCs.** If multiple Racks share a VPC (BYOVPC into another Rack's VPC), only one may enable Karpenter due to `karpenter.sh/discovery` tag collision on shared subnets and security groups.
+- **Private Racks use private subnets only.** From Rack version `3.26.1`, Karpenter nodes on a `private=true` Rack launch only in zones with a private subnet. See [Subnet Selection](#subnet-selection).
 - **`karpenter_auth_mode` is one-way.** Cannot be reverted once enabled (matching AWS EKS behavior for access config migration).
 - **Additional node groups must be `dedicated=true`.** Required when enabling Karpenter to prevent scheduling overlap between CAS and Karpenter.
 
@@ -666,6 +694,7 @@ This cordons, drains, and deletes any remaining Karpenter-labeled nodes, termina
 - [Workload Placement](/configuration/scaling/workload-placement) for node group-based placement with Cluster Autoscaler
 - [Autoscaling](/configuration/scaling/autoscaling) for horizontal pod autoscaling and GPU scaling
 - [build_node_enabled](/configuration/rack-parameters/aws/build_node_enabled) for enabling the dedicated build node
+- [karpenter_build_native_arch_enabled](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled) for building each architecture on a build node of that architecture
 - [additional_node_groups_config](/configuration/rack-parameters/aws/additional_node_groups_config) for custom EKS managed node groups
 - [node_type](/configuration/rack-parameters/aws/node_type) for primary node instance type
 - [node_disk](/configuration/rack-parameters/aws/node_disk) for primary node disk size

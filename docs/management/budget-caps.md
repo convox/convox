@@ -59,11 +59,23 @@ The at-cap action set with `--at-cap-action` selects what happens when an app's 
 
 The cap check and the shutdown both run on the 10-minute accumulator tick: the countdown starts at the first tick that sees spend at or above the cap, and services scale to zero at the first tick at or after the end of `notifyBeforeMinutes`. From Rack version `3.25.10`, if that tick runs more than an hour after the countdown ended, for example after a long Rack API outage, the countdown is cancelled with `cancel_reason` `countdown-lapsed` instead of firing, and the next tick that still sees spend at or above the cap starts a new countdown with a new `:armed` event.
 
-When you choose `auto-shutdown`, the CLI prints a warning reminding you to configure your at-cap webhook and to validate the configuration first:
+When you choose `auto-shutdown`, the CLI prints a warning reminding you to route budget events to your team and to validate the configuration first. With CLI version 3.26.1 or later it reads:
 
 ```bash
 $ convox budget set myapp --monthly-cap 500 --at-cap-action auto-shutdown
+WARNING: auto-shutdown will scale eligible services to 0 replicas at cap breach. Make sure a Rack webhook or a Console integration receives app:budget:auto-shutdown events so your team is paged on :armed. Run 'convox budget simulate-shutdown <app>' to validate the configuration.
+NOTE: services with KEDA idleReplicaCount: 0 will return to KEDA-driven scaling at restore and may scale back to 0 if triggers are inactive. This is the user's KEDA config working as intended.
+Setting budget for myapp... OK
 ```
+
+Budget events reach receivers through Rack [webhooks](/configuration/webhooks) and, on Racks managed through the Console, Console integrations such as Slack and Discord. Add a Rack webhook with:
+
+```bash
+$ convox rack resources create webhook Url=https://hooks.example.com/budget
+Creating resource... OK, webhook-1a2b3c
+```
+
+The `atCapWebhookUrl` key in the [convox.yml budget block](/configuration/convox-yml#budget) is not a receiver: Convox sends no request to it. From Rack version 3.26.1 it is optional with `auto-shutdown`.
 
 Run `convox budget simulate-shutdown myapp` to preview which services would be scaled to zero, and in what order, without actually shutting anything down. The preview sends an `app:budget:auto-shutdown:simulated` event to the Rack's webhooks, and its per-service cost is month-to-date spend divided by the hours since the month started, not the current rate.
 
@@ -71,7 +83,7 @@ Run `convox budget simulate-shutdown myapp` to preview which services would be s
 
 - Use `alert-only` while you are still learning what an app costs. You get the threshold alert and the at-cap event without any runtime impact.
 - Use `block-new-deploys` to stop new deploys from adding more cost without touching what is already running. Good for non-production apps that should not grow further this month.
-- Use `auto-shutdown` for apps where stopping the spend matters more than staying up. Pair it with a configured webhook so your team is paged on the `:armed` event before services scale down.
+- Use `auto-shutdown` for apps where stopping the spend matters more than staying up. Pair it with a Rack webhook or a Console integration that receives `app:budget:auto-shutdown` events, so your team is paged on the `:armed` event before services scale down.
 
 ## Raising or recovering a cap
 
@@ -86,11 +98,15 @@ Raising monthly cap for myapp... OK
 
 The breaker clears only when the new cap is above both the previous cap and current spend. A cap below current spend is saved anyway: the CLI prints a warning that the cap will trip on the next accumulator tick, and blocked deploys stay blocked. Use `convox cost --app myapp` to confirm current spend before raising.
 
-Auto-shutdown never blocks deploys. After it has fired, raising the cap does **not** restart the services it scaled to zero. The shutdown stays active, with those Services at zero, until you run `convox budget reset` (see below), at any time after the raise, or scale them back up yourself. With `recoveryMode: manual`, the shutdown expires at the month rollover, and after that `convox budget reset` no longer restores the Services.
+Auto-shutdown never blocks deploys. After it has fired, raising the cap does **not** restart the services it scaled to zero. The shutdown stays active, with those Services at zero, until you run `convox budget reset` (see below), at any time after the raise. With `recoveryMode: manual`, the shutdown expires at the month rollover, and after that `convox budget reset` no longer restores the Services.
+
+Scaling the Services back up yourself also ends the shutdown when none of them uses KEDA. `convox scale <service> --count N` works on a Service without KEDA during a shutdown, and once every stopped Service is back up, the next accumulator tick records the recovery. A KEDA Service the shutdown stopped cannot be scaled back up while the shutdown is in force: `convox scale` returns `cannot scale service <service>: a budget auto-shutdown is pending or in force for app <app>. Run 'convox budget reset <app>' to release it, then scale again`. An App with a KEDA Service among the stopped ones is released only by `convox budget reset`, or by expiry with `recoveryMode: manual`.
+
+From Rack version 3.26.1, a deploy during a shutdown leaves KEDA Services at zero. A KEDA Service paused with `convox scale <service> --count 0`, before or during the shutdown, stays paused after `convox budget reset`; resume it with `convox scale`. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
 
 ## Reset and force-clear cooldown
 
-`convox budget reset` acknowledges a cap breach and re-enables deploys. After auto-shutdown has fired, the plain reset also restarts services that were scaled to zero. The cap value itself is unchanged.
+`convox budget reset` acknowledges a cap breach and re-enables deploys. After auto-shutdown has fired, the plain reset also restarts Services that were scaled to zero, in either `recoveryMode`, except a KEDA Service paused with `convox scale <service> --count 0`, which stays paused. A Service without KEDA returns to the replica count it had when the shutdown was armed, including one set to 0 with `convox scale` during the shutdown. The cap value itself is unchanged.
 
 ```bash
 $ convox budget reset myapp
@@ -114,11 +130,13 @@ Reset does not change month-to-date spend. The Console's **Reset Period** button
 
 ## Block-new-deploys recovery
 
-When the at-cap action is `block-new-deploys` and the cap is reached, deploys, `convox scale` and `convox run` are rejected with an over-cap error similar to:
+When the at-cap action is `block-new-deploys` and the cap is reached, deploys, `convox scale` and `convox run` are rejected with an over-cap error:
 
 ```text
-budget cap exceeded for app myapp: spent $268.42 of $250.00 cap this month
+budget cap exceeded for app myapp: spent $268.42 of $250.00 cap this month; recovery options: (1) `convox budget reset myapp` to acknowledge and re-enable deploys, (2) `convox budget cap raise --monthly-cap-usd <higher> myapp` to raise the cap (alias for `budget set --monthly-cap`), or (3) wait for month rollover (caps reset automatically on the 1st)
 ```
+
+From Rack version 3.26.1, `convox apps params set`, `convox apps lock` and `convox apps unlock` save the change and return OK while deploys are blocked; deploys and promotes of another Release are still refused. Each of them re-renders the App, which returns a Service without KEDA that is at 0 replicas to its `scale.min`. A KEDA Service paused with `convox scale <service> --count 0` stays paused.
 
 To recover:
 
@@ -128,16 +146,24 @@ To recover:
 
 ## What you see when a cap is hit
 
-The `convox ps` `STATUS` column and the `convox services` `BUDGET` column both show a per-service sub-state token when an app's budget cap is breached or arming. The vocabulary is the same on both surfaces:
+With CLI version 3.26.1 or later (`sudo convox update`), against any Rack with budgets, `convox ps`, `convox services` and `convox scale` show a per-service token while an app's breaker is tripped or an auto-shutdown is armed or has fired:
+
+| Surface | Where the token appears |
+|---------|-------------------------|
+| `convox ps` | appended to `STATUS`, for example `running at-cap` |
+| `convox services` | a `BUDGET` column, with `-` for a Service that has no token |
+| `convox scale` | appended to `STATUS` after the `COLD` hint or `paused`, for example `paused at-cap-keda` |
 
 | Token | Meaning |
 |-------|---------|
-| `armed-Nm` | Auto-shutdown countdown is active; `N` minutes remain until services scale to zero (e.g. `armed-25m`). |
-| `at-cap-keda` | Service has been scaled to zero by auto-shutdown (KEDA-managed services). |
-| `at-cap-auto` | Service has been scaled to zero by auto-shutdown (deployment-only services). |
-| `at-cap` | Cap is breached with `atCapAction: block-new-deploys`; no scale-to-zero, deploys are rejected. |
+| `armed-Nm` | Auto-shutdown countdown is active; `N` minutes remain until services scale to zero (e.g. `armed-25m`). Every Service in the shutdown plan shows the same `N`. |
+| `at-cap-keda` | KEDA Service scaled to zero by auto-shutdown. |
+| `at-cap-auto` | Service without KEDA scaled to zero by auto-shutdown. |
+| `at-cap` | The breaker is tripped: deploys are rejected under `atCapAction: block-new-deploys`, or the breaker is still tripped after the action was changed. Shown on every Service without another token. No scale-to-zero. |
 
-Raising the cap above both the previous cap and current spend clears the `at-cap` token and cancels an armed countdown. After auto-shutdown has fired, the tokens clear only when `convox budget reset`, or scaling the Services back up yourself, recovers them.
+Exempt Services (listed in `neverAutoShutdown`, agent and stateful) and Services whose scale-down failed get no auto-shutdown token. A Service at zero has no processes, so `convox ps` shows `at-cap-keda` or `at-cap-auto` only while the pods are still terminating; use `convox services` or `convox scale` after the shutdown fires.
+
+Raising the cap above both the previous cap and current spend clears the `at-cap` token and cancels an armed countdown. After auto-shutdown has fired, the tokens clear on `convox budget reset`, on a recovery the accumulator detects after the Services were scaled back up by hand, and when a `recoveryMode: manual` shutdown expires.
 
 ## Authorization
 
@@ -188,7 +214,15 @@ The breakdown surfaces in `convox cost`, the Console budget panel, and the auto-
 
 ## Audit actor
 
-Every budget mutation emits an audit event with an `actor` field identifying who triggered the action. From 3.24.6 onward, when the request supplies an acknowledging identity (the Console passes the authenticated admin's email, and the CLI derives it from your authenticated identity), the rack records that value as the `actor`. When no such value is supplied, the rack falls back to the caller derived from the request credentials (typically `rack-password` for basic-auth clients), preserving pre-3.24.6 behavior.
+Every budget mutation emits an audit event with an `actor` field identifying who triggered the action. The Rack records the authenticated caller:
+
+| Caller | Recorded `actor` |
+|--------|------------------|
+| JWT token | the token's user |
+| Console, directly or through a CLI logged in to the Console | the Console user's email |
+| Rack password | the value of `$CONVOX_ACTOR`, which the CLI sends as the `X-Convox-Actor` header, else `rack-password` |
+
+CLI version 3.26.1 or later sends no `ack_by` with `convox budget set`, `clear` and `reset`, so the Rack's own derivation applies. Older CLIs sent `$CONVOX_ACTOR`, `$USER` or `$USERNAME` as `ack_by`, and the Rack recorded that value instead. `--ack-by` still overrides the actor and prints `WARNING: --ack-by is deprecated; without it the Rack records your authenticated identity.`
 
 Operator scripts and webhook receivers ingesting these events should follow the actor-shape guidance in [ack_by Derivation](/migration/ack-by-derivation).
 

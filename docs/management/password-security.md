@@ -30,6 +30,16 @@ As an alternative to password-based authentication, Convox Console supports sign
 
 If your organization requires stricter password policies than Convox enforces natively, using GitHub SSO can help satisfy those requirements indirectly.
 
+## Rack API Access Record
+
+From Rack version 3.26.1, the Rack API writes a record of every request it receives to the Rack's system logs: the credential used, the actor, the caller's address, and the command for an exec, run or shell. Read the records with [`convox rack audit`](/reference/cli/rack#rack-audit).
+
+Through the Rack API, only the Rack API password and `admin` access tokens can read the records. Through the Console, only organization Administrators can. Anyone who can read the Rack's system logs in CloudWatch or Elasticsearch, or a [`syslog`](/configuration/rack-parameters/aws/syslog) destination, can read them as well.
+
+The records are kept where the Rack itself can write. On AWS, for a copy the Rack cannot alter, set [`eks_log_types`](/configuration/rack-parameters/aws/eks_log_types) to `audit,authenticator` and point `syslog` at a destination outside the Rack.
+
+To replace the Rack API password, see [rotate_api_password](/configuration/rack-parameters/aws/rotate_api_password). A password rotation does not revoke access tokens; `convox rack access key rotate` does.
+
 ## Compliance Considerations
 
 For organizations undergoing compliance audits (e.g., SOC 2), the enforced password requirements align with common control frameworks:

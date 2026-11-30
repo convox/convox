@@ -36,11 +36,12 @@ Applying a change to this parameter creates a new launch template version, and E
 ## Additional Information
 - When instance metadata tags are enabled, EC2 only accepts tag keys containing letters, numbers, and the characters `+ - = . , _ : @`. Instance launches fail if a tag key contains spaces, `/`, or other unsupported characters. Verify the keys in the `tags` parameter and in any additional node group tags before enabling.
 - Tags are served through the same IMDS endpoint as other instance metadata, so the [imds_http_tokens](/configuration/rack-parameters/aws/imds_http_tokens) and [imds_http_hop_limit](/configuration/rack-parameters/aws/imds_http_hop_limit) settings apply to tag reads as well.
-- Any Process that can reach IMDS can read the exposed tags. If your tags carry information that App workloads should not see, leave this parameter disabled or block pod access to IMDS with [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled).
+- Any Process that can reach IMDS can read the exposed tags. If your tags carry information that App workloads should not see, leave this parameter disabled or block pod access to IMDS with [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled), and Build pod access with [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled).
 - On Racks with `high_availability=false`, this parameter cannot be changed in the same `convox rack params set` call that sets `karpenter_enabled=true`. Set it first, wait for the update to complete, then enable Karpenter.
 
 ## See Also
 - [imds_http_tokens](/configuration/rack-parameters/aws/imds_http_tokens)
 - [imds_http_hop_limit](/configuration/rack-parameters/aws/imds_http_hop_limit)
 - [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled)
+- [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled)
 - [tags](/configuration/rack-parameters/aws/tags)

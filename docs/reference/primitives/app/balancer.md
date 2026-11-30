@@ -20,11 +20,12 @@ balancers:
     service: mqtt
     ports:
       8883: 8883
+    whitelist:
+    - 192.168.0.0/16
 services:
   mqtt:
     ports:
       - 8883
-    whitelist: 192.168.0.0/16
 ```
 
 ### Attributes
@@ -35,7 +36,7 @@ services:
 | **awsLoadBalancerController** | no | Provision this balancer through the AWS Load Balancer Controller, which allows TCP and UDP ports on the same balancer. TCP and UDP on different port numbers requires Rack version 3.25.5 or later. `protocol: TCP_UDP`, which serves both protocols on one port number, requires Rack version 3.25.6 or later. AWS Racks only. The attribute cannot be enabled on a balancer that already has a load balancer, and removing it from a balancer that has one replaces the load balancer, so the balancer gets a new address. On Rack version 3.25.6 a balancer serving both protocols on one port number must be created that way and its ports cannot be changed afterwards; from Rack version 3.25.7 its ports can be changed. See [Load Balancers](/configuration/load-balancers) |
 | **ports**      | **yes**  | A map of ports in the format **listen:forward** where **listen** is the port that the balancer will listen on and **forward** is the port that the traffic will be forwarded to on the [Service](/reference/primitives/app/service). A port can also take a long form that sets `protocol:` (`TCP`, `UDP` or `TCP_UDP`) and `port:` for the target. `TCP_UDP` requires `awsLoadBalancerController: true` and must set a target port. Every other entry sets its target too: the value in the short form, `port:` in the long form |
 | **service**    | **yes**  | The name of the service that will receive the traffic                                                           |
-| **whitelist**  | no       | A list of CIDR ranges from which to limit inbound traffic to this balancer                                      |
+| **whitelist**  | no       | A list of CIDR ranges from which to limit inbound traffic to this balancer. From Rack version 3.26.0 each range is applied in network form, so `10.1.2.3/16` is applied as `10.1.0.0/16`. Both forms cover the same addresses, and the balancer's Kubernetes Service lists the network form |
 
 ## Command Line Interface
 

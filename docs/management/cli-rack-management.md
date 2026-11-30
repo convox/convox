@@ -11,7 +11,7 @@ url: /management/cli-rack-management
 ### Updating to the latest version
 ```bash
     $ convox rack update
-    Updating rack... OK
+    Updating... OK
 ```
 
 ### Why step-wise updates are required
@@ -26,12 +26,30 @@ Always update to the **latest patch version** of each minor version. Fixes are a
 
 For example, a rack on version `3.22.1` should update directly to the latest `3.23.x` patch release, not to `3.23.0`. Check the [release history](/reference/releases) to find the latest patch for each minor version.
 
+On AWS, a few updates need an intermediate version first. See [Required Intermediate Versions on AWS](/management/cli-rack-management#required-intermediate-versions-on-aws).
+
 _Note on Versioning: In the `major.minor.patch` format, `minor` versions indicate updates for significant dependencies like Kubernetes, while `patch` versions introduce feature additions or bug fixes._
+
+### Required Intermediate Versions on AWS
+
+On an AWS Rack, these updates go through intermediate versions. A direct update can fail at the Terraform plan with `Error: Cycle`: nothing is applied, the Rack keeps running its current version, and every retry fails the same way. Update through the listed versions in order, waiting for each update to finish before starting the next:
+
+| Rack on | Updating to | Update through, in order |
+|---------|-------------|--------------------------|
+| `3.24.0` to `3.24.5` | `3.25.13` or a later `3.25.x` | `3.24.11`, `3.25.12` |
+| `3.24.0` to `3.24.5` | `3.26.0` or later | `3.24.11`, `3.25.12`, `3.25.14` |
+| `3.24.6` to `3.24.11` | `3.25.13` or a later `3.25.x` | `3.25.12` |
+| `3.24.6` to `3.24.11` | `3.26.0` or later | `3.25.12`, `3.25.14` |
+| `3.25.0` to `3.25.13` | `3.26.0` or later | `3.25.14` |
+
+For example, a Rack on `3.24.9` going to `3.26.1` updates to `3.25.12`, then `3.25.14`, then `3.26.1`.
+
+With CLI version `3.26.1` or later (run [`sudo convox update`](/reference/cli/update)), `convox rack update` refuses a direct jump on an AWS Rack and prints the versions to update through, whatever the Rack version. See [rack update](/reference/cli/rack#update-checks) for the message. `convox rack update` with no version stays within the current minor version and is not affected. GCP, Azure, DigitalOcean, metal and local Racks are not affected.
 
 ### Updating to a specific version
 ```bash
     $ convox rack update 3.23.3
-    Updating rack... OK
+    Updating to 3.23.3... OK
 ```
 
 ### What happens during an update
@@ -44,13 +62,14 @@ Convox supports rolling a rack back to an earlier **patch** within the same mino
 
 ```bash
     $ convox rack update 3.24.6
-    Updating rack... OK
+    Updating to 3.24.6... OK
 ```
 
 A few guardrails apply:
 
 - **Minor-version downgrades are not supported.** Rolling a v3 rack back across a minor version (for example `3.24.x` to `3.23.x`) is blocked, because each minor version can change Kubernetes components or cluster configuration in ways that cannot be cleanly reversed. The CLI rejects it with `Downgrade from minor version is not supported for v3 rack`. If you need to recover from a bad minor update, contact Convox support: the team can often work out a manual recovery, but it is a hands-on operation, not a self-service rollback. Where possible, prefer rolling **forward** to a newer patch over downgrading.
-- **Switch off Contour before downgrading.** If `router_type=contour` is set, a downgrade is blocked with `cannot downgrade while router_type=contour is set`. Set `router_type=nginx` and let the rack finish updating before you downgrade.
+- **Switch off Contour before downgrading.** If `router_type=contour` is set, a downgrade is blocked with `cannot downgrade to <version> while router_type=contour is set.` Set `router_type=nginx` and let the Rack finish updating before you downgrade.
+- **Raise the instance metadata hop limit before downgrading below 3.26.1.** On an AWS Rack on `3.26.1` or later with `imds_http_hop_limit=1` and `imds_http_tokens=required`, CLI `3.26.1` or later blocks a downgrade below `3.26.1` with `cannot downgrade to <version> while imds_http_hop_limit=1 and imds_http_tokens=required are set.` Set [`imds_http_hop_limit`](/configuration/rack-parameters/aws/imds_http_hop_limit) to `3` and let the Rack finish updating before you downgrade.
 - **Parameters are reconciled automatically.** Any rack parameter the older version does not recognize is removed before the apply runs (see [Pre-Apply Reconciliation](#pre-apply-reconciliation) below). Re-apply those parameters after you update forward again.
 
 ### Pre-Apply Reconciliation
@@ -68,6 +87,8 @@ Convox runs a set of checks immediately before every `terraform apply`, whether 
 **Stranded Helm release clearing.** Starting with `3.25.3`, an apply that was killed while Helm was mid-operation no longer blocks every later apply. Convox deletes the pending revision of the affected Convox-owned release so the next apply can proceed. It runs on AWS Racks only, and a Rack whose Kubernetes API is reached through a private endpoint host is covered from `3.25.5`. See [Troubleshooting](/help/troubleshooting) for the releases it covers, the age threshold it applies, and the messages it prints.
 
 **Node group desired size.** Starting with `3.25.3`, raising `min_size` on an entry in `additional_node_groups_config` no longer fails when the pool has autoscaled below the new floor. Convox raises the pool's desired size to the new minimum and waits for the scale-up before the apply runs, which makes the update take longer when the increase is large. From `3.25.6` the same handling covers the build node group (`build_node_min_count`) and, on a Rack with `node_capacity_type=mixed`, the on-demand system node group (`min_on_demand_count`); those two are skipped when `karpenter_enabled` is `true`, while additional node groups are still covered. From `3.25.7` a Karpenter Rack's per-zone system node groups are covered as well, keyed on [karpenter_system_node_min_count_per_az](/configuration/rack-parameters/aws/karpenter_system_node_min_count_per_az). This runs on AWS Racks only.
+
+**After a failed apply.** With CLI version `3.26.1` or later, when `terraform apply` fails on an AWS Rack with an error on one of Convox's Helm charts, Convox deletes the pending revision that the failed run itself left on that chart before the command exits, so a rerun is not blocked by `another operation (install/upgrade/rollback) is in progress`. A pending revision that existed before the run is cleared only by the check before apply, once it is more than fifteen minutes old. The command still returns the apply's error. When the cluster cannot be reached after the failure, Convox retries for up to a minute, so the command can take that much longer to return. See [Troubleshooting](/help/troubleshooting#a-rack-update-keeps-failing-with-a-helm-another-operation-in-progress-error) for the lines it prints.
 
 **Which version matters.** These checks run in the `convox` CLI, not in the Rack's Terraform modules, so the version that counts is the CLI performing the update: your locally installed `convox` for a self-managed Rack, or the CLI bundled in the Convox Console for a Console-managed Rack. Updating the Rack to a newer version does not deliver them on its own.
 
@@ -93,7 +114,7 @@ Re-running the same command is safe and is the first thing to try, because the m
     ```bash
     $ convox rack -r <rack_name>
     ```
-6. **Update step-wise through minor versions.** A rack on `3.21.x` should update to the latest `3.22.x` before proceeding to `3.23.x`. Never skip minor versions.
+6. **Update step-wise through minor versions.** A rack on `3.21.x` should update to the latest `3.22.x` before proceeding to `3.23.x`. Never skip minor versions. On AWS, also go through the [required intermediate versions](/management/cli-rack-management#required-intermediate-versions-on-aws).
 
 ## Managing Parameters
 

@@ -44,6 +44,7 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [envoy_memory_request](/configuration/rack-parameters/aws/envoy_memory_request) | Sets the memory request for the Envoy data plane. Applies only when `router_type=contour`. |
 | [nginx_additional_config](/configuration/rack-parameters/aws/nginx_additional_config) | Passes additional key-value configuration pairs to the nginx ingress controller ConfigMap. |
 | [router_type](/configuration/rack-parameters/aws/router_type)                       | Selects the rack ingress router: `nginx` (default) or `contour` (Envoy). See [Ingress Router](/configuration/ingress-router). |
+| [router_user_snippets_disable](/configuration/rack-parameters/aws/router_user_snippets_disable) | Refuses deploys whose `ingressAnnotations` add nginx snippet annotations to the shared router. |
 
 ### Karpenter
 
@@ -62,6 +63,7 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [karpenter_build_instance_families](/configuration/rack-parameters/aws/karpenter_build_instance_families) | Instance families for Karpenter build nodes. See [Karpenter](/configuration/scaling/karpenter). |
 | [karpenter_build_instance_sizes](/configuration/rack-parameters/aws/karpenter_build_instance_sizes) | Instance sizes for Karpenter build nodes. See [Karpenter](/configuration/scaling/karpenter). |
 | [karpenter_build_memory_limit_gb](/configuration/rack-parameters/aws/karpenter_build_memory_limit_gb) | Maximum total memory for the Karpenter build NodePool. See [Karpenter](/configuration/scaling/karpenter). |
+| [karpenter_build_native_arch_enabled](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled) | Builds each image architecture on a Karpenter build node of that architecture instead of under emulation. See [Karpenter](/configuration/scaling/karpenter). |
 | [karpenter_build_node_labels](/configuration/rack-parameters/aws/karpenter_build_node_labels) | Custom labels for Karpenter build nodes. See [Karpenter](/configuration/scaling/karpenter). |
 | [karpenter_capacity_types](/configuration/rack-parameters/aws/karpenter_capacity_types) | EC2 purchasing model for Karpenter workload nodes. See [Karpenter](/configuration/scaling/karpenter). |
 | [karpenter_config](/configuration/rack-parameters/aws/karpenter_config)             | JSON override for the Karpenter workload NodePool. See [Karpenter](/configuration/scaling/karpenter). |
@@ -167,6 +169,8 @@ Parameters are grouped by category below. Every parameter links to its own refer
 
 | Parameter                            | Description                                                              |
 |:-------------------------------------|:-------------------------------------------------------------------------|
+| [app_rack_url_disable](/configuration/rack-parameters/aws/app_rack_url_disable) | Stops adding `RACK_URL`, which carries the Rack API password, to App Processes. |
+| [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) | Blocks Build pods from the EC2 instance metadata service (IMDS) wherever they run, without changing App pods. |
 | [cert_duration](/configuration/rack-parameters/aws/cert_duration)                   | Specifies the certificate renewal period.                              |
 | [convox_domain_tls_cert_disable](/configuration/rack-parameters/aws/convox_domain_tls_cert_disable) | Disables Convox domain TLS certificate generation for services. |
 | [ebs_volume_encryption_enabled](/configuration/rack-parameters/aws/ebs_volume_encryption_enabled) | Enables encryption for EBS volumes used by primary node disks. |
@@ -182,7 +186,8 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled) | Blocks App pod egress to the EC2 instance metadata service (IMDS) with a CNI-enforced NetworkPolicy in each App namespace. |
 | [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode)           | Selects how the Pod Security Standard set by `pod_security_standard` is applied to App namespaces: `warn`, `audit`, or `enforce`. |
 | [pod_security_standard](/configuration/rack-parameters/aws/pod_security_standard)   | Applies a Kubernetes Pod Security Standard, `baseline` or `restricted`, to every App namespace. |
-| [seccomp_default_enabled](/configuration/rack-parameters/aws/seccomp_default_enabled) | Applies the RuntimeDefault seccomp profile to the Convox system deployments (api, atom, resolver, metrics-server, metrics-scraper). |
+| [rotate_api_password](/configuration/rack-parameters/aws/rotate_api_password) | Generates a new Rack API password in a Rack update. One-shot; does not revoke access tokens. |
+| [seccomp_default_enabled](/configuration/rack-parameters/aws/seccomp_default_enabled) | Applies the RuntimeDefault seccomp profile to the Convox system deployments (api, atom, resolver, metrics-server). |
 | [ssl_ciphers](/configuration/rack-parameters/aws/ssl_ciphers)                       | Specifies the SSL ciphers to use for Nginx.                              |
 | [ssl_protocols](/configuration/rack-parameters/aws/ssl_protocols)                   | Specifies the SSL protocols to use for Nginx.                            |
 | [system_readonly_rootfs_enabled](/configuration/rack-parameters/aws/system_readonly_rootfs_enabled) | Runs the Convox system containers (api, atom, and resolver) with a read-only root filesystem, provisioning the writable scratch space they need. |

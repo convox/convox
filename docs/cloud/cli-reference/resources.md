@@ -60,6 +60,8 @@ $ convox cloud resources export database -a myapp -i production --file backup.sq
 Exporting resource data... OK
 ```
 
+With CLI 3.26.1 or later, when the database dump fails the command prints the dump tool's error, exits 1, and removes the `--file` output. Earlier CLIs print `OK` and exit 0 with the error text in the output. `--file` empties an existing file before the export starts, so write each backup to a new file name when the previous one must survive a failure.
+
 ### resources import
 
 Import data to a resource.

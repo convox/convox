@@ -16,7 +16,7 @@ KEDA (Kubernetes Event-Driven Autoscaling) extends Convox autoscaling with event
 - **Scale to zero**: Services can scale down to zero replicas when idle, eliminating compute costs for workloads that are not actively processing. When new events arrive (e.g. messages in a queue), KEDA spins up replicas automatically.
 - **Scale from external signals**: Instead of reacting to pod-level CPU or memory, KEDA scales based on external event sources: queue depth, cron schedules, Prometheus queries, or any of 60+ supported scalers. This means your services scale in response to actual demand signals rather than lagging resource utilization.
 
-Any scaler listed in the [KEDA Scalers documentation](https://keda.sh/docs/2.18/scalers/) can be configured via the `scale.keda.triggers` block in `convox.yml`.
+Any scaler listed in the [KEDA Scalers documentation](https://keda.sh/docs/2.21/scalers/) can be configured via the `scale.keda.triggers` block in `convox.yml`.
 
 ## Prerequisites
 
@@ -26,6 +26,8 @@ Enable KEDA on your rack:
 $ convox rack params set keda_enable=true -r rackName
 Updating parameters... OK
 ```
+
+Racks on version 3.25.13 or later install KEDA 2.21.0.
 
 ## Defining KEDA Triggers in convox.yml
 
@@ -51,27 +53,51 @@ services:
 
 The `count` range defines the minimum and maximum replicas. KEDA scales within this range based on trigger activity.
 
+A `scale.keda` block needs a `count` range. With a fixed count, or no count at all (the default is 1), KEDA does not scale the Service, and from Rack version 3.26.1 the build prints:
+
+```text
+WARNING: service "worker": scale.keda triggers are ignored because scale.count is fixed at 1; set a range such as 0-10 to let KEDA scale this service.
+```
+
 ### keda
 
 | Attribute | Type | Default | Description |
 | --------- | ---- | ------- | ----------- |
 | **triggers** | list | | **Required.** List of KEDA trigger definitions (see below) |
-| **pollingInterval** | number | 30 | How frequently KEDA checks the trigger source (seconds) |
-| **cooldownPeriod** | number | 300 | Time to wait after the last trigger activation before scaling down (seconds) |
+| **pollingInterval** | number | 30 | How often KEDA checks the triggers (seconds). It drives scaling only when the minimum count is 0 or `idleReplicaCount` is set; between the minimum and the maximum, the HPA that KEDA creates reads the trigger metrics on its own schedule |
+| **cooldownPeriod** | number | 300 | Time to wait after the last trigger activation before scaling back to zero or to `idleReplicaCount` (seconds). It has no effect when the minimum count is 1 or more and `idleReplicaCount` is not set |
 | **initialCooldownPeriod** | number | | Cooldown period before the first scale-down after deployment (seconds) |
-| **idleReplicaCount** | number | | Number of replicas when no triggers are active. Set to `0` to scale to zero |
+| **idleReplicaCount** | number | | Number of replicas when no triggers are active. Must be lower than the minimum count, and `0` when the minimum is 0 or 1. Set to `0` to scale to zero |
 | **advanced** | map | | Advanced KEDA ScaledObject configuration |
 | **fallback** | map | | Fallback behavior when metrics are unavailable |
 
 ### Trigger Definition
 
-Each trigger requires a `type` and a `metadata` map. The available trigger types and their metadata fields are defined in the [KEDA Scalers documentation](https://keda.sh/docs/2.18/scalers/).
+Each trigger requires a `type` and a `metadata` map. The available trigger types and their metadata fields are defined in the [KEDA Scalers documentation](https://keda.sh/docs/2.21/scalers/).
 
 | Attribute | Type | Description |
 | --------- | ---- | ----------- |
 | **type** | string | The KEDA scaler type (e.g. `aws-sqs-queue`, `prometheus`, `cron`) |
 | **metadata** | map | Scaler-specific configuration key-value pairs |
 | **authenticationRef** | map | Optional reference to a TriggerAuthentication resource |
+
+### Validation Rules
+
+From Rack version 3.25.13, KEDA checks each ScaledObject when Convox writes it. A `convox.yml` that breaks one of these rules fails at promote and the release rolls back, except where the build catches it first:
+
+| Field | Rule | Checked |
+|-------|------|---------|
+| `scale.keda.idleReplicaCount` | lower than the minimum count, and `0` when the minimum is 0 or 1 | at build from Rack version 3.26.1, on every provider; at promote on Racks 3.25.13 to 3.26.0 |
+| `scale.keda.pollingInterval`, `scale.autoscale.pollingInterval` | at least 1 | at promote, when the Service's ScaledObject is created |
+| `scale.keda.cooldownPeriod`, `scale.autoscale.cooldownPeriod`, `scale.keda.fallback.replicas`, `scale.keda.fallback.failureThreshold` | not negative | at promote |
+
+The build error for `idleReplicaCount` reads:
+
+```text
+service worker: scale.keda.idleReplicaCount must be lower than scale.min, and 0 when scale.min is 0 or 1
+```
+
+The build check applies to every Service with a count range and `scale.keda` triggers or a `scale.autoscale` block, including on Racks with `keda_enable=false`, where the value used to be ignored. Fix or remove the value before deploying to a Rack on version 3.26.1 or later.
 
 ## Examples
 
@@ -176,13 +202,65 @@ services:
 
 If KEDA fails to read metrics after 3 consecutive attempts, the service scales to the fallback replica count of 5.
 
+## Pausing a KEDA Service
+
+From Rack version 3.26.1, `convox scale <service> --count 0` pauses a Service that KEDA scales (`scale.keda`, or `scale.autoscale` with a count range). The Service goes to 0 replicas within seconds and stays there whatever its triggers report. Its minimum and maximum count are not changed.
+
+```bash
+$ convox scale worker --count 0
+Scaling worker...
+2026-01-15T14:30:00Z system/k8s/worker-6fb598f455 Deleted pod: worker-6fb598f455-crjm5
+OK
+
+$ convox scale worker
+SERVICE  DESIRED  RUNNING  CPU  MEMORY  GPU  MIN  MAX  STATUS
+worker   0        0        250  512     -    1    10   paused
+```
+
+`convox scale` shows `paused` in the STATUS column with CLI version 3.26.1 or later (`sudo convox update`), for a Service paused with `--count 0` and for a KEDA Service stopped by a [budget auto-shutdown](/management/budget-caps). A budget token follows it when there is one, for example `paused at-cap-keda`.
+
+What happens to a Service paused with `convox scale <service> --count 0`:
+
+| Action | Result |
+|--------|--------|
+| `convox scale <service> --count N` | resumes at N replicas; the minimum and maximum are both N until the next deploy |
+| `convox scale <service> --min A --max B`, with A of 1 or more | resumes, and KEDA scales between A and B |
+| A deploy of another Release (`convox deploy`, `convox releases promote`, `convox releases rollback`, `convox env set --promote`) | resumes once the Release is applied, and the Service follows its `convox.yml` scale again. A deploy refused before it is applied leaves the Service paused; a deploy that is applied and then rolls back has already resumed it |
+| A deploy while a Console scale override is on for the Service | stays paused |
+| `convox apps params set`, `convox apps lock`, `convox apps unlock`, promoting the Release that is already current | stays paused |
+| Console triggers enable or disable | resumes, because the ScaledObject is recreated |
+| `convox budget reset` | stays paused |
+
+A KEDA Service stopped by a budget auto-shutdown stays at 0 through a deploy and is restored by `convox budget reset`. See [Budget Caps](/management/budget-caps#reset-and-force-clear-cooldown).
+
+While a budget auto-shutdown is pending or in force for the App, `--count N` and `--min`/`--max` on a paused KEDA Service are refused:
+
+```bash
+$ convox scale worker --count 2
+Scaling worker... ERROR: cannot scale service worker: a budget auto-shutdown is pending or in force for app myapp. Run 'convox budget reset myapp' to release it, then scale again
+```
+
+`--count 0` is accepted during a shutdown, and a Service paused that way stays paused after `convox budget reset`. After a shutdown with `recoveryMode: manual` expires at the month rollover, `convox scale <service> --count N` resumes the Service.
+
+A Service that KEDA does not scale (a fixed `count`, or any Service on a Rack with `keda_enable=false`) is not paused: `--count 0` sets its replicas to 0 as before, and STATUS does not show `paused`.
+
+| Rack version | `convox scale <service> --count 0` on a KEDA Service |
+|--------------|-----------------------------------------------------|
+| 3.26.1 or later | pauses the Service |
+| 3.25.13 to 3.26.0 | refused with an error naming `maxReplicaCount`; the Service keeps running. The Console's Set count 0, and a Range with max 0, are refused the same way |
+| before 3.25.13 | accepted; an idle Service goes to 0 only until the KEDA operator restarts |
+
+A Service scaled with `--count 0` on a Rack before 3.25.13 stays at its current count after the Rack updates to 3.25.13 or later. A deploy, or `convox scale <service> --min A --max B`, makes it scale again.
+
+Before downgrading a Rack below 3.26.1, resume paused Services with `convox scale <service> --count N`. On 3.26.0 a paused Service stays at 0 and `convox scale` reports OK without resuming it; updating back to 3.26.1 and scaling again resumes it.
+
 ## AWS Authentication
 
 On AWS racks, KEDA automatically uses the rack's IAM role for authentication with AWS services (SQS, CloudWatch, etc.) via IRSA. No additional authentication configuration is required for AWS-native triggers.
 
 ## KEDA with Datadog Metrics
 
-KEDA supports a [Datadog scaler](https://keda.sh/docs/2.18/scalers/datadog/) that can drive autoscaling from Datadog queries. This is an alternative to the HPA-based [Datadog Metrics Autoscaling](/configuration/scaling/datadog-metrics) approach.
+KEDA supports a [Datadog scaler](https://keda.sh/docs/2.21/scalers/datadog/) that can drive autoscaling from Datadog queries. This is an alternative to the HPA-based [Datadog Metrics Autoscaling](/configuration/scaling/datadog-metrics) approach.
 
 To use the KEDA Datadog scaler:
 
@@ -210,11 +288,60 @@ services:
 
 When KEDA is configured for a service, Convox uses a KEDA ScaledObject instead of a native HPA. Any `scale.targets.external` entries for that service are not applied.
 
+## Monitoring KEDA
+
+From Rack version 3.26.1, the KEDA operator serves Prometheus metrics at:
+
+```text
+http://keda-operator.keda.svc.cluster.local:8080/metrics
+```
+
+| Item | Detail |
+|------|--------|
+| Protocol | plain HTTP, no authentication |
+| Reach | in-cluster only, through the `keda-operator` ClusterIP Service in the `keda` namespace, port `metrics`. Any pod in the cluster can read it. Convox adds no route to it from outside the cluster |
+| Discovery | the Service carries `prometheus.io/scrape: "true"`, `prometheus.io/port: "8080"` and `prometheus.io/path: "/metrics"`, so a scraper that discovers Services by these annotations, such as the Prometheus `kubernetes-service-endpoints` job, finds it without configuration |
+| Prometheus Operator | Convox creates no `ServiceMonitor` or `PodMonitor`. Add your own that selects the `keda-operator` Service, port `metrics` |
+
+Point scrapers at `keda-operator`. The `keda-operator-metrics-apiserver` Service does not serve these metrics.
+
+Metrics from KEDA 2.21.0:
+
+| Metric | Labels | Reports |
+|--------|--------|---------|
+| `keda_scaler_metrics_value` | `namespace`, `scaledObject`, `scaler`, `triggerIndex`, `metric`, `type` | the current value of each trigger's metric, the value the HPA sees |
+| `keda_scaler_active` | `namespace`, `scaledObject`, `scaler`, `triggerIndex`, `metric`, `type` | `1` while the trigger is active, `0` when not |
+| `keda_scaler_detail_errors_total` | `namespace`, `scaledObject`, `scaler`, `triggerIndex`, `metric`, `type` | errors per trigger |
+| `keda_scaled_object_errors_total` | `namespace`, `scaledObject` | errors per ScaledObject |
+| `keda_scaled_object_paused` | `namespace`, `scaledObject` | `1` while the ScaledObject is paused, which includes a [paused Service](#pausing-a-keda-service) |
+| `keda_internal_scale_loop_latency_seconds` | `namespace`, `type`, `resource` | how far the scaling loop runs behind its schedule, in seconds |
+
+On a Convox Rack, `scaledObject` is the Service name and `namespace` is `<rack>-<app>`.
+
+Updating a Rack with `keda_enable=true` to 3.26.1 restarts the KEDA operator once; Services keep their current process counts. A Rack below 3.26.1 does not serve the endpoint.
+
+## Scaler Changes in KEDA 2.19 to 2.21
+
+Rack version 3.25.13 updated KEDA from 2.18.3 to 2.21.0. A trigger that uses one of these removed fields fails until it is changed:
+
+| KEDA version | Trigger `type` | Removed | Use instead |
+|--------------|----------------|---------|-------------|
+| 2.19 | `stan` (NATS Streaming) | the scaler | `nats-jetstream` |
+| 2.20 | `gcp-pubsub` | `subscriptionSize` | `mode` and `value` |
+| 2.20 | `influxdb` | `authToken` in `metadata` | `authToken` from a TriggerAuthentication |
+| 2.20 | `huawei-cloudeye` | `minMetricValue` | `activationTargetMetricValue` |
+| 2.20 | `azure-data-explorer` | `clientSecretFromEnv` | `clientSecret` from a TriggerAuthentication |
+| 2.21 | `temporal` | `buildId`, `selectAllActive`, `selectUnversioned` | `workerDeploymentName` and `workerDeploymentBuildId` |
+
+From 2.21, `azure-pipelines` defaults `scaleOnInFlight` to `true`, so the queue length it reports includes assigned jobs that have not finished. A TriggerAuthentication of your own that uses Vault Kubernetes authentication works when the Vault role accepts the audience `vault` and the TriggerAuthentication omits `credential`; `boundServiceAccountToken` needs an audience setting in the KEDA chart values that Convox does not expose. See the [KEDA migration guide](https://keda.sh/docs/2.21/migration/) and the [KEDA changelog](https://github.com/kedacore/keda/blob/main/CHANGELOG.md) for the full list of changes.
+
 ## See Also
 
 - [Autoscaling](/configuration/scaling/autoscaling) for standard CPU/memory autoscaling
 - [Datadog Metrics Autoscaling](/configuration/scaling/datadog-metrics) for HPA-based Datadog scaling (without KEDA)
 - [VPA](/configuration/scaling/vpa) for automatic resource right-sizing
 - [keda_enable](/configuration/rack-parameters/aws/keda_enable) rack parameter
-- [KEDA Scalers documentation](https://keda.sh/docs/2.18/scalers/) for all available trigger types and configuration
+- [KEDA Scalers documentation](https://keda.sh/docs/2.21/scalers/) for all available trigger types and configuration
+- [scale](/reference/cli/scale) for the `convox scale` command, including pausing with `--count 0`
+- [Budget Caps](/management/budget-caps) for how auto-shutdown stops KEDA Services
 - [Autoscale Triggers Override](/console/autoscale-triggers) for Console-driven trigger management without convox.yml edits (3.24.6+)

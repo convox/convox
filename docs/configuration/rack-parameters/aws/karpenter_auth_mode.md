@@ -37,10 +37,10 @@ Updating parameters... OK
 ## Additional Information
 
 - **One-way migration.** Once set to `true`, this parameter cannot be set back to `false`. The CLI rejects the attempt with an error.
-- **Safe to leave enabled.** The access config migration and discovery tags have no cost or operational impact when Karpenter is not active. They simply keep the cluster ready for Karpenter to be enabled at any time.
+- **Safe to leave enabled.** The access config migration and discovery tags have no cost or operational impact when Karpenter is not active. They keep the cluster ready for Karpenter to be enabled at any time.
 - **What it changes:**
   - EKS cluster authentication mode set to `API_AND_CONFIG_MAP`
-  - `karpenter.sh/discovery` tags applied to public and private subnets
+  - `karpenter.sh/discovery` tags applied to the private subnets, and to the public subnets when [`private=false`](/configuration/rack-parameters/aws/private). Before Rack version `3.26.1` the public subnets of a `private=true` Rack were tagged as well. See [Subnet Selection](/configuration/scaling/karpenter#subnet-selection)
   - `karpenter.sh/discovery` tags applied to the cluster security group
   - System nodes receive the `convox.io/system-node=true` label
 

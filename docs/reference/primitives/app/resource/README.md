@@ -30,14 +30,14 @@ services:
 
 ### Containerized
 
-- `mariadb`
-- `memcached`
-- `mysql`
+- [`mariadb`](/reference/primitives/app/resource/mariadb)
+- [`memcached`](/reference/primitives/app/resource/memcached)
+- [`mysql`](/reference/primitives/app/resource/mysql)
 - [`postgis`](/reference/primitives/app/resource/postgis)
-- `postgres`
-- `redis`
+- [`postgres`](/reference/primitives/app/resource/postgres)
+- [`redis`](/reference/primitives/app/resource/redis)
 
-> Containerized Resource images are pulled as-is from upstream and carry no architecture selection. Three of the current default images have no arm64 variant: `memcached:1.4.34`, `mysql:5.7.23`, and `postgis/postgis:10-3.2`. If your Rack has workload nodes that can be arm64, set an explicit `version` or `image` on those Resources so the container has an image it can run.
+> Containerized Resource images are pulled as-is from upstream and carry no architecture selection. Among the default images, only `postgis/postgis` has no arm64 variant, for any tag, so on a Rack whose workload nodes can be arm64 a `postgis` Resource can stay Pending with an image pull error (`no match for platform in manifest`). Existing Resources still on the earlier defaults `memcached:1.4.34` or `mysql:5.7.23` have no arm64 variant either. On those Resources, set a `version` or `image` that publishes arm64.
 
 ### AWS Managed (RDS/ElastiCache)
 
@@ -50,6 +50,50 @@ services:
 See [AWS RDS Managed Database Resources](#aws-rds-managed-database-resources) and [AWS ElastiCache Redis and Memcached Resources](#aws-elasticache-redis-and-memcached-resources) below for configuration details.
 
 A deploy that adds an AWS managed Resource waits for the instance to become available before it updates the App's Services, which commonly takes 10 to 15 minutes, and the App shows `updating` throughout. An existing Resource that is not available at promote time holds the deploy only for a short lookup. From Rack version `3.25.10`, [`convox apps cancel`](/reference/cli/apps#apps-cancel) works during the wait.
+
+## Containerized Versions
+
+A containerized Resource runs the upstream Docker Hub image at the tag set in `options.version`. When `version` is not set, a new Resource gets the default for its type:
+
+| Type | Image | Default from Rack version `3.26.0` | Default before `3.26.0` |
+|------|-------|-------------------------------------|-------------------------|
+| `mariadb` | `mariadb` | `11.4` | `10.6.0` |
+| `memcached` | `memcached` | `1.6` | `1.4.34` |
+| `mysql` | `mysql` | `8.4` | `5.7.23` |
+| `postgis` | `postgis/postgis` | `16-3.6` | `10-3.2` |
+| `postgres` | `postgres` | `16-trixie` | `10.5` |
+| `redis` | `redis` | `8` | `4.0.10` |
+
+The default applies only when the Resource is created. An existing Resource without `version` keeps the version it runs: updating the Rack does not change it, and removing `version` from an existing Resource keeps the running version instead of moving to the default. Updating a Rack to `3.26.0` restarts no Resource.
+
+To move an existing Resource to a newer version, set `version`. Postgres and PostGIS do not open data written by an older major version (Postgres 16 refuses a 10.x data directory), and MySQL 8.4 does not open data written by 5.7. In those cases, export the data with [`convox resources export`](/reference/cli/resources#resources-export), add a new Resource on the new version, and load the data with [`convox resources import`](/reference/cli/resources#resources-import). MariaDB starts on data written by an older major version and upgrades it in place, after which the older version can no longer open it.
+
+On Rack version `3.26.0` or later, a deploy fails with this error when Convox cannot tell which version wrote a `postgres`, `postgis`, `mysql` or `mariadb` Resource's data:
+
+```text
+resource main has existing data but its running version is unknown, set options.version in convox.yml
+```
+
+Nothing is applied when this error appears. Set `version` and deploy again:
+
+| Cause | Set `version` to |
+|-------|------------------|
+| `type` changed between `postgres` and `postgis` | a tag of the new type at the major version that wrote the data, such as `10-3.2` for 10.5 data now typed `postgis` |
+| `image` removed from the Resource | a tag of the Resource's type at the major version the custom image ran |
+| the Resource's Deployment was deleted outside Convox while its volume remained | the version the Resource ran |
+
+## Containerized Data and Availability Zones
+
+Containerized `postgres`, `postgis`, `mysql` and `mariadb` Resources keep their data on a block volume: EBS on AWS, a zonal disk on GCP and Azure. The volume is created in the zone of the node the Resource first runs on, and it can attach only to nodes in that zone. If the Rack no longer has a node in that zone, the Resource stays Pending.
+
+This happens after any Rack change that leaves no node in the volume's zone. On AWS, one such change is setting [`karpenter_enabled`](/configuration/rack-parameters/aws/karpenter_enabled) to `false` on a Rack with `high_availability=false`: Karpenter nodes run in every zone of the Rack's subnets, and the managed node group runs in one. Before such a change, run `convox resources export` for each containerized database.
+
+To recover a Resource that is stuck Pending:
+
+1. Give the Rack a node in the volume's zone again, for example by undoing the change. The Resource starts with its data.
+2. If the data is exported or disposable, remove the Resource from `convox.yml` and deploy, which deletes the volume and its data. Then add the Resource back, deploy, and load the export with `convox resources import`.
+
+Moving an EBS volume to another zone takes an EBS snapshot and restore in AWS, outside Convox.
 
 ## Linking
 
@@ -129,6 +173,7 @@ Note:
 
 1. Always include the image tag when specifying a custom image. If no tag is provided, the `latest` tag will be used. Ensure that the specified image has a `latest` tag or provide a specific tag to avoid errors.
 2. The image field takes precedence over the version field. If both are specified, the version field will be ignored.
+3. Removing `image` from a `postgres`, `postgis`, `mysql` or `mariadb` Resource that already has data fails the deploy until `version` is set. See [Containerized Versions](#containerized-versions).
 
 Example:
 
@@ -224,7 +269,13 @@ For detailed configuration options and defaults for each type of AWS RDS resourc
 
 ### Advisory
 
-If an application is deleted, it will delete its created RDS databases. We advise enabling `deletionProtection` for any production or critical databases to avoid any accidental removal. If a database is imported, the database will not be removed if the application is deleted and it will need to be manually deleted.
+If an application is deleted, it will delete its created RDS databases. We advise enabling `deletionProtection` for any production or critical databases to avoid any accidental removal; with it set, the database and its groups are left in place. If a database is imported, the database will not be removed if the application is deleted and it will need to be manually deleted.
+
+On Rack version `3.26.1` or later, deleting the App or removing an RDS Resource from `convox.yml` also deletes the security group and DB subnet group Convox created for the database, after the database is gone. The App shows `deleting` until the database and both groups are deleted, and [`convox apps delete`](/reference/cli/apps#apps-delete) waits up to 35 minutes for that, then prints `ERROR: timeout` while the delete continues. The delete typically takes 15 to 30 minutes, and longer for a large database because of its final snapshot. A subnet group named with the `dbSubnetGroupName` option and a security group supplied with `vpcSecurityGroups` are never deleted. If something outside the Resource still uses one of the groups, such as a promoted read replica that was kept or a security group rule that references the group, the Rack retries for 6 hours, then finishes the delete and leaves that group in place.
+
+Re-adding a Resource with the same name while its delete is still running fails the deploy with `resource <name> is still being deleted, promote again once it is gone`. Deploy again after the delete finishes.
+
+Racks before `3.26.1` left these groups behind on every delete, and `3.26.1` does not remove the ones already left. Delete them by hand once nothing uses them. Their names start with `db-sg-` and `db-subg-`.
 
 ## RDS Features
 
@@ -253,13 +304,27 @@ services:
       - dbrr
 ```
 
+`readSourceDB` takes one of two forms:
+
+| Form | Source |
+|------|--------|
+| `#convox.resources.<name>` | an RDS Resource in the same App. Requires Rack version `3.26.1` or later |
+| an RDS instance identifier, or an instance ARN for a source in another region | an RDS instance outside the App. Also set `masterUserPassword` to the source's master password |
+
+The replica uses the source's instance class and storage, and for a source in the same App its security group, unless `class`, `storage` or `vpcSecurityGroups` is set on the replica. A replica's `storage` cannot be smaller than the source's. The replica always runs the source's engine version: setting `version`, `encrypted`, `backupRetentionPeriod`, `preferredBackupWindow`, `preferredMaintenanceWindow` or `allowMajorVersionUpgrade` on a replica fails its creation with `param '<name>' is not allowed or supported`, such as `param 'EngineVersion' is not allowed or supported` for `version`.
+
+The source needs automated backups: `backupRetentionPeriod` of `1` or more, which is the default.
+
+Add the source in one deploy and the replica in a later one. When both are added in the same deploy, that deploy fails with `InvalidDBInstanceState` because the source is still being created. Deploy again once the source has finished creating, commonly 10 to 15 minutes later.
+
 **Immutable Attributes for Read Replicas**:
+- `readSourceDB`, including a switch between an RDS identifier and the `#convox.resources.<name>` form
 - Engine version
 - Storage type
 - Storage encryption
 - Storage volume
 
-To promote a read replica to an active primary DB, remove the `readSourceDB` option from the `convox.yml` and redeploy.
+To promote a read replica to an active primary DB, remove the `readSourceDB` option from the `convox.yml` and redeploy. Promotion cannot be undone: adding `readSourceDB` back to a promoted replica, or rolling back to a Release that still has it, is ignored. Removing the replica Resource from `convox.yml` deletes the replica instead of promoting it.
 
 Resource linking works the same with read replicas, meaning environment variables for both primary and read replica databases will be created based on their respective YAML names.
 
@@ -338,6 +403,8 @@ For detailed configuration options and examples for each type of AWS Elasticache
 - [Redis](/reference/primitives/app/resource/redis)
 - [Memcached](/reference/primitives/app/resource/memcached)
 
+Deleting the App or removing an ElastiCache Resource from `convox.yml` deletes the cache. On Rack version `3.26.1` or later it also deletes the security group and cache subnet group Convox created for it, with the same wait and rules as RDS (see [Advisory](#advisory)). An imported instance is not deleted, and a subnet group named with the `cacheSubnetGroupName` option or a security group supplied with `securityGroupIds` is never deleted. Groups left behind by Racks before `3.26.1` have names starting with `cache-sg-` and `cache-subg-`.
+
 ## Command Line Interface
 
 ### Listing Resources
@@ -364,7 +431,7 @@ postgres://username:password@host.name:port/database
 ### Launching a Console
 ```bash
 $ convox resources console main -a myapp
-psql (11.5 (Debian 11.5-1+deb10u1), server 10.5 (Debian 10.5-2.pgdg90+1))
+psql (16.2 (Debian 16.2-1.pgdg120+2), server 16.2)
 Type "help" for help.
 database=#
 ```

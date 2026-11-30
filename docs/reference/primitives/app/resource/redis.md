@@ -29,14 +29,16 @@ resources:
   cache:
     type: redis
     options:
-      version: "7.2"
+      version: "8"
 ```
 
 | Attribute   | Type   | Default  | Description                  |
 | ----------- | ------ | -------- | ---------------------------- |
-| **version** | string | `4.0.10` | The Redis Docker image tag   |
+| **version** | string | `8`      | The Redis Docker image tag. The default applies when the Resource is created |
+| **cpu**     | int    |          | CPU request and limit for the container, in millicores |
+| **mem**     | int    |          | Memory request and limit for the container, in MiB |
 
-> Specify a recent Redis version for production use. The default `4.0.10` is the template fallback; most deployments should set an explicit version such as `7.2`.
+> On Rack version `3.26.0` or later, a new Resource without `version` runs `8`. An existing Resource keeps the version it runs, which is `4.0.10` for a Resource created with the earlier default; set `version` to move it. See [Containerized Versions](/reference/primitives/app/resource#containerized-versions).
 
 ## AWS ElastiCache Managed Redis Resources
 
@@ -75,7 +77,9 @@ services:
 | **encrypted**               | boolean | `false`      | Whether to enable encryption at rest. Immutable after creation                                     |
 | **nodes**                   | int     |              | The number of cache clusters (read replicas) in the replication group                              |
 | **autoMinorVersionUpgrade** | boolean | `false`      | Whether to allow automatic minor version upgrades                                                  |
-| **import**                  | string  |              | The replication group identifier for importing an existing ElastiCache instance                     |
+| **import**                  | string  |              | The replication group identifier for importing an existing ElastiCache instance. An imported instance is not deleted when the App is deleted |
+
+Deleting the App or removing the Resource deletes the cache and, on Rack version `3.26.1` or later, the security group and cache subnet group Convox created for it. A subnet group named with the `cacheSubnetGroupName` option is never deleted. See [Advisory](/reference/primitives/app/resource#advisory) for the wait and the rules that apply.
 
 ## Command Line Interface
 

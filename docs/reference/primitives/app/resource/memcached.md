@@ -34,9 +34,11 @@ resources:
 
 | Attribute   | Type   | Default  | Description                      |
 | ----------- | ------ | -------- | -------------------------------- |
-| **version** | string | `1.4.34` | The Memcached Docker image tag   |
+| **version** | string | `1.6`    | The Memcached Docker image tag. The default applies when the Resource is created |
+| **cpu**     | int    |          | CPU request and limit for the container, in millicores |
+| **mem**     | int    |          | Memory request and limit for the container, in MiB |
 
-> Specify a recent Memcached version for production use. The default `1.4.34` is the template fallback; most deployments should set an explicit version such as `1.6`. The `1.4.34` image has no arm64 variant, so on a Rack whose workload nodes can be arm64 the Resource crash-loops with an exec format error. Set an explicit `version` or `image` on those Racks.
+> On Rack version `3.26.0` or later, a new Resource without `version` runs `1.6`. An existing Resource keeps the version it runs, which is `1.4.34` for a Resource created with the earlier default; set `version` to move it. See [Containerized Versions](/reference/primitives/app/resource#containerized-versions). The `1.4.34` image has no arm64 variant, so on a Rack whose workload nodes can be arm64 a Resource still on `1.4.34` crash-loops with an exec format error. Set `version: "1.6"` on those Resources.
 
 ## AWS ElastiCache Managed Memcached Resources
 
@@ -74,7 +76,9 @@ services:
 | **deletionProtection**      | boolean | `false`      | Whether to enable deletion protection. Managed by Convox (not an AWS feature). Prevents the resource from being removed if accidentally deleted from `convox.yml` |
 | **encrypted**               | boolean | `false`      | Whether to enable encryption at rest                                                                |
 | **autoMinorVersionUpgrade** | boolean | `false`      | Whether to allow automatic minor version upgrades                                                  |
-| **import**                  | string  |              | The cache cluster identifier for importing an existing ElastiCache instance                         |
+| **import**                  | string  |              | The cache cluster identifier for importing an existing ElastiCache instance. An imported instance is not deleted when the App is deleted |
+
+Deleting the App or removing the Resource deletes the cache cluster and, on Rack version `3.26.1` or later, the security group and cache subnet group Convox created for it. A subnet group named with the `cacheSubnetGroupName` option is never deleted. See [Advisory](/reference/primitives/app/resource#advisory) for the wait and the rules that apply.
 
 ## Command Line Interface
 

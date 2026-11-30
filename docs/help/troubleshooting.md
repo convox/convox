@@ -120,7 +120,7 @@ Every attempt at the same `convox rack update` or `convox rack params set` fails
 Error: another operation (install/upgrade/rollback) is in progress
 ```
 
-This happens when an earlier apply was killed while Helm was in the middle of an operation, for example an update that was cancelled or interrupted while it was running. The release is left in a pending state (`pending-install`, `pending-upgrade`, or `pending-rollback`) and Helm refuses to operate on it again, so retrying the identical command produces the identical error indefinitely.
+This happens when an earlier apply was killed or failed while Helm was in the middle of an operation, for example an update that was cancelled or interrupted while it was running. The release is left in a pending state (`pending-install`, `pending-upgrade`, or `pending-rollback`) and Helm refuses to operate on it again, so every retry fails the same way until that pending revision is removed.
 
 **Resolution:** re-run the same command with a `convox` binary that carries the check:
 
@@ -156,10 +156,38 @@ The scope of this recovery is deliberately narrow:
 - AWS Racks only. It does not run on GCP, Azure, Digital Ocean, Equinix Metal, or Local Racks.
 - Racks whose Kubernetes API is reached through a private endpoint host are covered from `3.25.5`. Earlier versions skip them.
 - Convox-owned releases only, matched on both release name and namespace: `aws-lbc`, `karpenter`, `karpenter-crd`, `keda`, `vpa`, `dcgm-exporter`, `nvidia-device-plugin`, `contour`, and `contour-internal`. Helm releases you installed yourself are never touched, and neither is a release that shares one of those names in a namespace Convox does not own.
-- Only releases that have been stranded for more than fifteen minutes, so an apply that is still working is never interrupted.
+- Only releases that have been stranded for more than fifteen minutes, so an apply that is still working is never interrupted. The clearing after a failed apply, below, is the one exception.
 - Only when the `convox` binary running the apply meets the version in the table above. For a self-managed Rack that is the CLI on your machine. For a Console-managed Rack it is the CLI bundled in the Console deploy, which means a Rack version update on its own does not deliver it. See [CLI Rack Management](/management/cli-rack-management) for the full version rule.
 
+### After a failed apply
+
+With `convox` 3.26.1 or later, when an apply fails with an error on one of the Convox-owned Helm releases above, Convox deletes the pending revision that the failed run itself created before the command exits, so the rerun is not blocked. A pending revision that was there before the run started is left to the fifteen-minute check. These lines print on stderr after Terraform's own output, on Racks with a public or a private endpoint:
+
+| Line | Meaning |
+|------|---------|
+| `NOTICE: cleared Helm release nvidia-device-plugin left pending-upgrade by the failed apply (revision 4)` | The failed run's own pending revision was removed. Rerun the command |
+| `NOTICE: retrying for up to 1m0s to clear Helm releases the failed apply may have left pending` | The first attempt to reach the cluster after the failure did not succeed. The command is still running and keeps retrying for up to a minute |
+| `NOTICE: could not clear Helm releases the failed apply may have left pending. A rerun can fail on them for up to 15 minutes.` | The cluster could not be reached for a minute after the failure. The check before apply clears such a revision once it is fifteen minutes old |
+| `WARNING: Helm release keda is pending-upgrade (revision 7) and under 15 minutes old, so it was not cleared. A rack update that changes it fails until then.` | A pending revision that was already there before this run started and is less than fifteen minutes old. It may belong to an update that is still running elsewhere, so Convox leaves it alone |
+
+The command still exits with the apply's error.
+
+From Rack version 3.26.1, when a Helm release fails during an update on AWS, the router and the Rack API are not updated in that run, so `convox rack` keeps reporting the previous version until a rerun passes.
+
 If a re-run fails the same way, open a [support ticket](/help/support) with the Rack logs.
+
+## A Rack update fails with Error: Cycle
+
+On an AWS Rack, an update from `3.24.x` straight to `3.25.13` or later, or from an earlier `3.25.x` straight to `3.26.0` or later, can fail at the Terraform plan with `Error: Cycle`. Nothing was applied, the Rack keeps running its current version, and retrying the same update fails the same way.
+
+**Resolution:** update through the versions listed in [Required Intermediate Versions on AWS](/management/cli-rack-management#required-intermediate-versions-on-aws), in order, starting each update after the previous one finishes. With `convox` 3.26.1 or later, `convox rack update` refuses the direct jump and prints the versions to go through:
+
+```text
+ERROR: cannot update directly from 3.24.9 to 3.26.1, the Terraform plan fails on that jump
+  update to each version in order, starting each one after the previous update finishes: 3.25.12, 3.25.14, 3.26.1
+```
+
+On a self-managed Rack that already failed a direct jump, the next `convox rack params set`, or `convox rack update` with no version, plans the same jump again. Run `convox rack update` with the first version in the list to clear it.
 
 ## Raising a node group minimum fails EKS validation
 

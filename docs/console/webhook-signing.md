@@ -25,27 +25,24 @@ Set the Rack parameter:
 $ convox rack params set webhook_signing_key=$(openssl rand -hex 32)
 ```
 
-The Rack uses the value as-is, so any string of sufficient entropy works. Convox
-recommends a 32-byte random hex string. Rotate by running the same command with
-a new value; receivers must update their copy of the key in lockstep, since
-old payloads cannot be re-signed.
+The key must be lowercase hex, at least 64 hex characters (32 bytes), such as the output of `openssl rand -hex 32`. The Rack validates the key when the Rack API starts; a placeholder, short, non-hex or low-entropy key is rejected, and the Rack logs a warning and sends webhooks unsigned. To change the key without rejected deliveries, follow [Key Rotation](#key-rotation).
 
 The CLI masks the value in `convox rack params` output as of 3.24.6. Older CLIs
 print the value plaintext to the TTY, so upgrade the CLI before running param
 introspection commands against 3.24.6 Racks. See the 3.24.6 release notes.
 
-The Console provides a key management interface under Rack > Settings with controls for generating, revealing, and rotating the signing key. See [Rack Settings](/console/rack-settings). Revealing the key requires the Admin role; non-admin users see a masked value only (see [Console RBAC](/management/rbac#admin-only-operations)).
+In the Console, the Webhook Signing section under Rack > Settings generates the first key, reveals the active keys, and rotates with the same overlap: **Rotate** adds a new key ahead of the current one, and **Finish rotation** keeps the key your receivers use and removes the others. See [Rack Settings](/console/rack-settings#webhook-signing). Revealing the key requires the Admin role; non-admin users see a masked value only (see [Console RBAC](/management/rbac#admin-only-operations)).
 
 ## Key Rotation
 
-A Rack supports up to 4 active signing keys at once, enabling zero-downtime key rotation:
+A Rack signs with up to 4 keys at once, which lets you rotate the key without rejected deliveries:
 
-1. Generate a new key and set it on the Rack.
-2. The Rack signs outbound webhooks with all active keys (multiple `v1=` segments in the header).
-3. Update your receivers to accept the new key.
-4. Remove the old key from the Rack once all receivers have been updated.
+1. Set the new key ahead of the current one: `convox rack params set webhook_signing_key="$NEW_KEY,$OLD_KEY"`.
+2. When the Rack update finishes, the Rack signs outbound webhooks with both keys (one `v1=` segment per key).
+3. Update your receivers to the new key.
+4. Remove the old key: `convox rack params set webhook_signing_key="$NEW_KEY"`.
 
-During the rotation window, receivers can verify against any of the listed `v1=` signatures. Setting more than 4 keys is rejected.
+During the rotation window, receivers can verify against any of the listed `v1=` signatures. Each change is a Rack update that restarts the Rack API, so a new key starts signing within minutes of the update completing. With more than 4 keys, the Rack rejects the whole value and sends webhooks unsigned.
 
 ### Downgrade Note
 
@@ -63,12 +60,7 @@ Convox-Signature: t=<unix-ts>,v1=<hex1>[,v1=<hex2>]
 ```
 
 - `t=<unix-ts>` is the UTC unix timestamp of dispatch (seconds since epoch).
-- `v1=<hex>` is a hex-encoded HMAC-SHA256 signature. The signed input is
-  `fmt.Sprintf("%d.%s", t, body)`, that is, the timestamp, a literal `.`, then
-  the raw response body bytes. Multiple `v1=` segments may appear when
-  the Rack is in the middle of a key rotation (one signature per active
-  key; up to 4 keys are supported per rotation, see "Rotation depth"
-  below). Receivers verify against ANY one of the listed `v1=` values.
+- `v1=<hex>` is a hex-encoded HMAC-SHA256 signature. The signed input is `fmt.Sprintf("%d.%s", t, body)`, that is, the timestamp, a literal `.`, then the raw request body bytes. Multiple `v1=` segments appear when the Rack is in the middle of a key rotation, one signature per active key (see [Key Rotation](#key-rotation)). Receivers verify against ANY one of the listed `v1=` values.
 
 Example header (an HTTP-handler event where `app:budget:reset` carries the
 JWT-derived `actor` from the operator who ran `convox budget reset`):

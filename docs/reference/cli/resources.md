@@ -50,6 +50,13 @@ Export data from a resource
 ```bash
     $ convox resources export database
 ```
+
+With CLI 3.26.1 or later, when the database dump fails the command prints the dump tool's error, exits 1, and removes the `--file` output. Earlier CLIs print `OK`, exit 0 and write the error text into the output, so update the CLI with `sudo convox update` before scripting backups.
+
+`--file` empties an existing file before the export starts, so a failed export does not leave the previous contents in place. Write each backup to a new file name when the previous one must survive a failure.
+
+The Rack runs `pg_dump` 16, so a `postgres` or `postgis` Resource on a Postgres version above 16 cannot be exported.
+
 ## resources import
 
 Import data to a resource

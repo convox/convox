@@ -49,7 +49,7 @@ $ convox rack install do <name> [param1=value1]...
 | **cert_duration** | **2160h**       | Certificate renewal period                                              |
 | **node_type**     | **s-2vcpu-4gb** | [Node instance type](https://slugs.do-api.dev/)                         |
 | **region**        | **nyc3**        | [Digital Ocean region](https://slugs.do-api.dev/)                       |
-| **registry_disk** | **50Gi**        | Registry disk size                                                      |
+| **registry_disk** | **50Gi**        | Size of the registry volume claim. Images are stored in Spaces. See [registry_disk](/configuration/rack-parameters/do/registry_disk) |
 | **syslog**        |                 | Forward logs to a syslog endpoint (e.g. **tcp+tls://example.org:1234**) |
 
 ## Post-Installation
@@ -66,6 +66,10 @@ Version   3.24.11
 ```
 
 Installation typically takes 10-20 minutes while DOKS provisions the cluster.
+
+## Rack Registry
+
+From Rack version 3.25.13 the Rack's built-in registry requires authentication. Convox supplies the credential to Builds, App Processes and `convox run`. To move images between Apps or Racks, use [`convox builds export`](/reference/cli/builds#builds-export) and [`convox builds import`](/reference/cli/builds#builds-import), or [`convox builds import-image`](/reference/cli/builds-import-image).
 
 ## See Also
 

@@ -190,7 +190,7 @@ services:
 
 | Attribute  | Type   | Default    | Description                                                   |
 | ---------- | ------ | ---------- | ------------------------------------------------------------- |
-| **awsPodIdentity** | map |  | The specification for IAM Role for AWS Pod Identity. This will only work if pod identity is enable on the rack. |
+| **awsPodIdentity** | map |  | The specification for IAM Role for AWS Pod Identity. AWS only. Requires [pod_identity_agent_enable](/configuration/rack-parameters/aws/pod_identity_agent_enable) set to `true` on the Rack. |
 
 ```yaml
 services:
@@ -208,9 +208,11 @@ services:
 
 | Attribute  | Type   | Default    | Description                                                   |
 | ---------- | ------ | ---------- | ------------------------------------------------------------- |
-| **policyArns** | list |  | The list of policy ARNs for the IAM role |
+| **policyArns** | list |  | The IAM policy ARNs to attach to the Service's IAM role, AWS managed (`arn:aws:iam::aws:policy/<name>`) or your own (`arn:aws:iam::<account>:policy/<path/name>`). From Rack version 3.26.1, any other value, such as a role ARN, a bare policy name or an empty entry, fails the promote with `service <name>: accessControl.awsPodIdentity.policyArns: "<value>" is not an IAM policy ARN` |
 
 > Pod identity must be enabled on rack before specifying this.
+
+The first Release that adds `awsPodIdentity` to a Service, or adds a [Timer](/reference/primitives/app/timer) that runs on such a Service, waits about 90 seconds before its rollout starts, while AWS propagates the pod identity association. The App shows `updating` during the wait, and the deploy output shows a line such as `Waiting 1m30s for pod identity association to propagate` (except on Racks with [app_cloudwatch_disable](/configuration/rack-parameters/aws/app_cloudwatch_disable) or [cloudwatch_disable](/configuration/rack-parameters/aws/cloudwatch_disable) set to `true`). Several new Services in one Release share one wait. Later Releases of the same Services do not wait, and neither does a change to `policyArns` on a Service that already has them. This applies to Rack version 3.26.1 or later; on earlier versions the promote request itself waits about 90 seconds for each new association, one after another.
 
 ### build
 
@@ -218,7 +220,7 @@ services:
 | ---------- | ------ | ---------- | ------------------------------------------------------------- |
 | **args**     | list   |            | Build arguments to pass during the build. See [Build Arguments](/reference/primitives/app/build#build-arguments) |
 | **manifest** | string | Dockerfile | The filename of the Dockerfile                                |
-| **path**     | string | .          | The path (relative to **convox.yml**) to build for this Service |
+| **path**     | string | .          | The path to build for this Service, relative to the root of the uploaded source directory (not to the directory of the file passed with `--manifest`). From Rack version 3.25.14 the path must stay inside the source directory; a path such as `../..` fails the Build with `build path is outside the source: <path>` |
 
 > Specifying **build** as a string will set the **path** and leave the other values as defaults.
 
@@ -280,7 +282,20 @@ Reserved annotation keys:
 - `nginx.ingress.kubernetes.io/ssl-redirect`
 - `nginx.ingress.kubernetes.io/whitelist-source-range`
 
+#### nginx Snippets
 
+An annotation whose key starts with `nginx.ingress.kubernetes.io/` and ends in `-snippet`, such as `configuration-snippet` or `auth-snippet`, adds raw nginx configuration to the router that every App on the Rack shares.
+
+- On a Rack with [router_user_snippets_disable](/configuration/rack-parameters/aws/router_user_snippets_disable) set to `true` (Rack version 3.26.1 or later), a deploy whose Services carry a snippet annotation is refused at promote with `service <name>: ingress annotation <key> is not allowed while router_user_snippets_disable=true`. The Build still runs, and `--force` does not bypass the check.
+- The refusal covers `convox deploy`, `convox releases promote`, `convox releases rollback`, `convox env set --promote` and `convox apps import`. An App that already runs snippets keeps them until its next deploy, which is then refused, so remove the annotations first. `convox apps params set`, `convox apps lock` and `convox apps unlock` keep working for such an App.
+
+> **`subs_filter` does not work in snippets.** From Rack version 3.25.13 the router has no substitutions module, so `subs_filter` and `subs_filter_types` are unknown directives.
+>
+> - A Rack update from 3.25.12 or earlier to 3.25.13 or later fails while any App uses `subs_filter`: the rollout wait times out, the new router pods crash-loop, and the previous router keeps serving every App. Remove the snippet, deploy the App, and run the update again.
+> - On Rack versions 3.25.13 through 3.26.0, a deploy with such a snippet succeeds, and the router then applies no Ingress change for any App on the Rack. An App deployed afterwards can answer 502 while `convox ps` shows it running. Removing the snippet restores routing.
+> - From Rack version 3.26.1, a deploy with such a snippet is refused at promote on the default router image with `service <name>: ingress annotation <key> uses subs_filter, which this rack's router does not support`. Apps that already run the directive keep running and must remove it before their next deploy.
+>
+> Racks that pin `nginx_image` to an upstream ingress-nginx controller earlier than v1.13.0 are not affected.
 
 ### initContainer
 
@@ -603,6 +618,8 @@ services:
 ```
 
 Convox uses the standard `topology.kubernetes.io/zone` node label and allows a maximum difference of one pod between eligible zones. It also asks the scheduler to keep the pods spread across nodes, with the same tolerance Kubernetes applies by default. The scheduler favors an even spread but still schedules a pod when it cannot meet that spread.
+
+From Rack version 3.25.14, each rollout's pods are balanced across zones on their own, without counting the pods of the version being replaced, so a rolling deploy ends with the new pods spread evenly when every zone has room. A `stateful` Service keeps counting every pod of the Service.
 
 The zone spread only has an effect when the Rack has eligible nodes in at least 2 zones and the Service runs at least 2 replicas. The setting does not create zones. Node selectors, node affinity and zonal storage can reduce the eligible zones. On Racks running [Karpenter](/configuration/scaling/karpenter), Karpenter may launch extra nodes to satisfy the spread and may keep them running instead of consolidating them away. On Racks using the Cluster Autoscaler, the setting spreads pods across nodes that already exist and does not pick which node group the autoscaler grows (see [Observing Cluster Autoscaler Scale-Ups](/configuration/scaling/autoscaling#observing-cluster-autoscaler-scale-ups)).
 

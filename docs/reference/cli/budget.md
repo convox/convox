@@ -73,7 +73,7 @@ Set or update the app's budget config: the monthly cap, alert threshold, at-cap 
     Setting budget for myapp... OK
 ```
 
-When the App has no budget yet, `--alert-at` defaults to `80` and `--at-cap-action` to `alert-only`. On a later call, a flag you leave out keeps its stored value, with CLI `3.25.10` or later; earlier CLIs reset the omitted threshold and action to those defaults whenever `--monthly-cap` is passed. `--alert-at` and `--at-cap-action` need `--monthly-cap` on the same command.
+Pass `--monthly-cap`, `--pricing-adjustment`, or both. When the App has no budget yet, `--alert-at` defaults to `80` and `--at-cap-action` to `alert-only`. On a later call, a flag you leave out keeps its stored value, with CLI `3.25.10` or later; earlier CLIs reset the omitted threshold and action to those defaults whenever `--monthly-cap` is passed. `--alert-at` and `--at-cap-action` need `--monthly-cap` on the same command.
 
 ### Prerequisite: cost tracking must be enabled
 
@@ -85,7 +85,18 @@ $ convox rack params set cost_tracking_enable=true
 $ convox budget set myapp --monthly-cap 500 --at-cap-action auto-shutdown
 ```
 
-Updates that touch only `--pricing-adjustment` are not gated. See [Cost tracking prerequisite](/management/budget-caps#prerequisite-cost-tracking-must-be-enabled) for the full rationale and supported-provider scope. Recovery operations (`budget clear`, `budget reset`) remain available regardless of cost-tracking state.
+Updates that touch only `--pricing-adjustment` are not gated. See [Pricing adjustment without a cap](#pricing-adjustment-without-a-cap) below, and see [Cost tracking prerequisite](/management/budget-caps#prerequisite-cost-tracking-must-be-enabled) for the full rationale and supported-provider scope. Recovery operations (`budget clear`, `budget reset`) remain available regardless of cost-tracking state.
+
+### Pricing adjustment without a cap
+
+From Rack version 3.26.1, `--pricing-adjustment` works on an App with no budget, without `--monthly-cap`. It needs the Admin role and takes a value from `0.1` to `1.5`:
+
+```bash
+$ convox budget set myapp --pricing-adjustment 0.7
+Setting budget for myapp... OK
+```
+
+The adjustment applies to the App's spend from the next accumulator tick and appears as `pricing-adjustment` in `convox cost --app myapp --format json`. `convox budget show` still prints `no budget configured for myapp`. The first cap set later keeps the adjustment unless the same command sets a new one, and `convox budget clear` removes it. After a downgrade to 3.26.0, an App with only a pricing adjustment is charged at `1.0` until the Rack is updated again; set a cap as well if the adjustment must survive a downgrade.
 
 ## budget clear
 
@@ -103,7 +114,7 @@ Remove the budget config for an app. The app continues running with no cap, no t
 
 ## budget reset
 
-Acknowledge a cap breach and re-enable deploys. Clears the breaker and, when run after an auto-shutdown, restarts the services that were scaled down. Preserves the flap-prevention cooldown by default; `--force-clear-cooldown` additionally clears the 24-hour cooldown so the next cap fire is not suppressed.
+Acknowledge a cap breach and re-enable deploys. Clears the breaker and, when run after an auto-shutdown, restarts the services that were scaled down, in either `recoveryMode`. A KEDA Service paused with `convox scale <service> --count 0` stays paused. Preserves the flap-prevention cooldown by default; `--force-clear-cooldown` additionally clears the 24-hour cooldown so the next cap fire is not suppressed.
 
 The command asks for confirmation first and refuses to prompt when stdin is not a terminal. Pass `-f` or `--force` to skip the prompt, for example in a script.
 
@@ -175,14 +186,14 @@ Dry-run an auto-shutdown plan without modifying the app. Use it to rehearse whic
     Estimated savings: $0.60/hr
 
     Webhook payload sent (dry_run=true):
-      See app:budget:auto-shutdown:simulated event in your atCapWebhookUrl webhook delivery and rack log aggregation
+      See app:budget:auto-shutdown:simulated event in your Rack webhook deliveries and rack log aggregation
 
     Status: SIMULATION COMPLETE. No changes made.
 ```
 
 ## budget dismiss-recovery
 
-Dismiss the sticky recovery banner that displays after an auto-shutdown recovers. Equivalent to clicking "Dismiss" in the Console banner.
+Dismiss the RECOVERED banner that displays after the accumulator detects an auto-shutdown recovery, which happens when every service the shutdown stopped has been scaled back up by hand. Equivalent to clicking "Dismiss" in the Console banner. Without a dismiss, the banner clears at the next one or two accumulator ticks (10 to 20 minutes). A `convox budget reset` restores the services without showing a banner.
 
 ### Usage
 ```bash

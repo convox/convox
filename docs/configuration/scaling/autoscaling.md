@@ -97,7 +97,7 @@ services:
           threshold: 50
 ```
 
-Services at zero replicas show a `COLD` status indicator in `convox scale` output. The first request or trigger activation incurs a cold-start delay while a replica provisions.
+Services at zero replicas show a `COLD` status indicator in `convox scale` output. The first request or trigger activation incurs a cold-start delay while a replica provisions. A Service paused with `convox scale <service> --count 0` shows `paused` instead, is not reported as cold, and stays at zero whatever its triggers report. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
 
 ### GPU Inference Autoscaling
 
@@ -201,6 +201,8 @@ For raw KEDA trigger configuration (SQS, CloudWatch, Datadog, cron, and 60+ othe
     OK
 ```
 > Changes to `cpu`, `memory`, or `gpu` should be done in your `convox.yml`, and a new release of your app deployed.
+
+On a Service that KEDA scales (`scale.keda`, or `scale.autoscale` with a count range, on a Rack with `keda_enable=true`), `--count N` sets the minimum and maximum to N until the next deploy. From Rack version 3.26.1, `--count 0` pauses the Service instead and leaves its minimum and maximum unchanged. Resume it with `convox scale <service> --count N`, with `convox scale <service> --min A --max B` where A is 1 or more, or with a deploy. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
 
 ## Horizontal Autoscaling (HPA)
 
@@ -314,7 +316,7 @@ The service will scale based on CPU utilization while ensuring that each process
 
 If your cluster is not scaling down despite low resource usage, the Kubernetes Cluster Autoscaler may be blocked from removing nodes. Common causes:
 
-- **Restrictive PodDisruptionBudgets (PDBs)**: A PDB with `minAvailable: 1` on a service with one replica prevents that healthy pod from being evicted. Adjust with the [`pdb_default_min_available_percentage`](/configuration/rack-parameters/aws/pdb_default_min_available_percentage) rack parameter. Unhealthy pods (CrashLoopBackOff, Error) do not block eviction. Convox PDBs use `unhealthyPodEvictionPolicy: AlwaysAllow` so that stuck pods cannot prevent node scale-down. To opt a specific service out of the Convox-managed PDB entirely, set the `convox.com/pdb-disabled=true` annotation on the service (see [Disabling PDB for a Service](#disabling-pdb-for-a-service) below).
+- **Restrictive PodDisruptionBudgets (PDBs)**: Each app Service gets a PDB whose `minAvailable` comes from the [`pdb_default_min_available_percentage`](/configuration/rack-parameters/aws/pdb_default_min_available_percentage) rack parameter, `50` percent by default. A high percentage on a Service with few replicas can leave no pod that may be evicted. From Rack version 3.25.0, a Service with one replica gets `maxUnavailable: 1` instead, so its PDB does not block a drain. Unhealthy pods (CrashLoopBackOff, Error) do not block eviction. Convox PDBs use `unhealthyPodEvictionPolicy: AlwaysAllow` so that stuck pods cannot prevent node scale-down. To opt a specific service out of the Convox-managed PDB entirely, set the `convox.com/pdb-disabled=true` annotation on the service (see [Disabling PDB for a Service](#disabling-pdb-for-a-service) below).
 - **System pods**: Pods in the `kube-system` namespace may have rules preventing eviction.
 - **Pods without a controller**: Pods not managed by a Deployment or ReplicaSet will not be evicted.
 - **Pods with local storage**: Pods using `hostPath` or `emptyDir` volumes cannot be moved.
@@ -333,6 +335,14 @@ $ kubectl get pdb -A
 ```
 
 A PDB with `ALLOWED DISRUPTIONS` of `0` will block evictions on that node.
+
+From Rack version 3.26.1, a Rack with [`high_availability=false`](/configuration/rack-parameters/aws/high_availability) runs its router, internal router, API and resolver as one pod each with a PDB of `minAvailable: 1` in the `<rack>-system` namespace, so the autoscaler does not remove the node that holds them. `kubectl get pdb -A` lists them with `MIN AVAILABLE` of `1` and `ALLOWED DISRUPTIONS` of `0`, and the autoscaler log names those pods as blocking scale-down. `pdb_default_min_available_percentage` does not change these PDBs.
+
+| Provider | System PDBs on a `high_availability=false` Rack |
+|----------|------------------------------------------------|
+| AWS | `ingress-nginx`, `ingress-nginx-internal` (when [`internal_router=true`](/configuration/rack-parameters/aws/internal_router)), `api`, `resolver` |
+| Azure | `ingress-nginx`, `api` |
+| DigitalOcean | `ingress-nginx`, `api`, `resolver` |
 
 ### Disabling PDB for a Service
 

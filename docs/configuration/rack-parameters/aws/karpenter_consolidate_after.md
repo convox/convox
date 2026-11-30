@@ -26,6 +26,7 @@ Updating parameters... OK
 
 - **Validation:** Must be a duration like `30s`, `5m`, or `1h` (regex: `^\d+[smh]$`).
 - A longer delay reduces churn from brief load dips. A shorter delay reclaims unused capacity faster.
+- From Rack version `3.25.13`, Karpenter does not move Pods onto a node that is still inside this delay, and it considers nodes for consolidation in a different order. A long delay on a busy Rack consolidates less than it did on earlier versions. At the `30s` default the difference is negligible.
 - Build nodes have a separate consolidation delay via [`karpenter_build_consolidate_after`](/configuration/rack-parameters/aws/karpenter_build_consolidate_after).
 
 ## See Also

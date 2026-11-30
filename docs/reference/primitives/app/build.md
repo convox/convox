@@ -10,6 +10,8 @@ A Build is a compiled version of the code for each [Service](/reference/primitiv
 
 The Rack builds the image for each Service from its Dockerfile with BuildKit. `convox build --external` builds it with Docker on your own machine instead; see [External Builds](/reference/cli/build#external-builds).
 
+Builds created on Rack version 3.25.13 and later push App images with OCI media types: `application/vnd.oci.image.manifest.v1+json`, and an OCI image index for multi-architecture Builds. Running Apps and image pulls are unaffected.
+
 ## Build Definition
 
 You can define the location to build for each [Service](/reference/primitives/app/service) in [`convox.yml`](/configuration/convox-yml).
@@ -23,6 +25,8 @@ services:
       path: ./web
       manifest: Dockerfile.production
 ```
+
+`path` is resolved from the root of the source directory. From Rack version 3.25.14 it must stay inside that directory: a `path` such as `../shared` fails the Build with `build path is outside the source: ../shared`.
 
 ## Command Line Interface
 
@@ -114,7 +118,7 @@ Starting from version 3.22.0, Convox provides the following managed build argume
 | Argument | Description |
 |----------|-------------|
 | `BUILD_APP` | The application name |
-| `BUILD_AUTH` | Docker registry authentication credentials (contains sensitive data) |
+| `BUILD_AUTH` | Docker registry authentication credentials (contains sensitive data). Not available on Convox Cloud |
 | `BUILD_DEVELOPMENT` | Development environment flag |
 | `BUILD_GENERATION` | Build generation identifier |
 | `BUILD_ID` | Unique build identifier |
@@ -133,6 +137,8 @@ Combine Convox-managed arguments with custom build arguments:
 ```bash
     $ convox build --build-args "BUILD_APP" --build-args "FOO=BAR" --build-args "VERSION=1.2.3"
 ```
+
+On Convox Cloud, `--build-args NAME` without a value reads only the managed arguments above other than `BUILD_AUTH`. Any other bare name is ignored, and an App environment variable with that name still reaches a matching `ARG`. Values given as `NAME=VALUE` are passed exactly as typed, including `$` and `$(...)`. See [Convox Cloud limitations](/cloud/machines/limitations#build-arguments).
 
 ### Dockerfile Configuration
 

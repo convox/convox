@@ -14,6 +14,7 @@ The following parameters are available for configuring your Convox rack on Digit
 
 | Parameter                            | Description                                                              |
 |:-------------------------------------|:-------------------------------------------------------------------------|
+| [app_rack_url_disable](/configuration/rack-parameters/do/app_rack_url_disable) | Stops adding `RACK_URL`, which carries the Rack API password, to App Processes. |
 | [cert_duration](/configuration/rack-parameters/do/cert_duration)         | Certificate renewal period.                                               |
 | [docker_hub_password](/configuration/rack-parameters/do/docker_hub_password) | Docker Hub access token for authenticated image pulls. |
 | [docker_hub_username](/configuration/rack-parameters/do/docker_hub_username) | Docker Hub username for authenticated image pulls. |
@@ -23,7 +24,9 @@ The following parameters are available for configuring your Convox rack on Digit
 | [node_type](/configuration/rack-parameters/do/node_type)                 | Specifies the node instance type.                                         |
 | [region](/configuration/rack-parameters/do/region)                       | Specifies the Digital Ocean region for the rack.                          |
 | [registry_disk](/configuration/rack-parameters/do/registry_disk)         | Specifies the size of the registry disk.                                  |
+| [rotate_api_password](/configuration/rack-parameters/do/rotate_api_password) | Generates a new Rack API password in a Rack update. One-shot; does not revoke access tokens. |
 | [router_log_redact_params](/configuration/rack-parameters/do/router_log_redact_params) | Masks query parameter values in router access and error logs, for every parameter (`all`) or a list of names. |
+| [router_user_snippets_disable](/configuration/rack-parameters/do/router_user_snippets_disable) | Refuses deploys whose `ingressAnnotations` add nginx snippet annotations to the shared router. |
 | [syslog](/configuration/rack-parameters/do/syslog)                       | Specifies the endpoint to forward logs to a syslog server.                |
 | [syslog_tls_verify](/configuration/rack-parameters/do/syslog_tls_verify) | Verifies the certificate of a `tcp+tls` syslog endpoint against public certificate authorities. |
 | [terraform_update_timeout](/configuration/rack-parameters/do/terraform_update_timeout) | Controls how long Terraform waits for cluster update operations to complete. |

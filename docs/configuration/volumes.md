@@ -1,6 +1,6 @@
 ---
 title: "Volumes"
-description: "Convox supports several volume types for persistent and temporary data, including Azure Files NFS shares with ReadWriteOnce, ReadOnlyMany, and ReadWriteMany."
+description: "Convox volume types for persistent and temporary data: per-replica disks, Azure Files, Google Cloud Filestore and AWS EFS shared NFS volumes, and emptyDir."
 slug: volumes
 url: /configuration/volumes
 ---
@@ -104,13 +104,13 @@ Downgrading a rack below 3.25.4 leaves the StatefulSet and every claim untouched
 
 > Azure only. Requires the [azure_files_enable](/configuration/rack-parameters/azure/azure_files_enable) rack parameter.
 
-Azure Files provides a scalable, persistent NFS storage solution that allows multiple Convox services to access the same file system simultaneously. Azure Files volumes use a Premium FileStorage account with the NFS protocol for high-performance shared storage.
+Azure Files provides scalable, persistent NFS storage that every Process of a Service can share. Azure Files volumes use a Premium FileStorage account with the NFS protocol for high-performance shared storage. Each `azureFiles` volume is a separate share for its Service: two Services that declare the same `id` get two separate shares.
 
 ### Supported Access Modes
 
-- **ReadWriteOnce (RWO)**: Single-service write operations. Each service has dedicated write access to its own files.
-- **ReadOnlyMany (ROM)**: Multiple-service read operations. Suitable for distributing read-only content like model weights or configuration files across services.
-- **ReadWriteMany (RWM)**: Multi-service read/write operations. Useful for shared file access among multiple services.
+- **ReadWriteOnce (RWO)**: Read-write access from a single node.
+- **ReadOnlyMany (ROM)**: Many nodes can mount the volume. Suitable for distributing read-only content like model weights or configuration files across a Service's Processes.
+- **ReadWriteMany (RWM)**: Read-write access from many nodes. Useful for files that every Process of the Service reads and writes.
 
 ### Enabling Azure Files Volumes
 
@@ -148,6 +148,8 @@ services:
 - **azureFiles.mountPath**: Defines the mount point for the volume inside the service.
 - **azureFiles.shareSize**: (Optional) The size of the NFS share. Defaults to 100Gi. Azure Premium Files has a minimum share size of 100GiB.
 
+> Never change `accessMode` on an existing volume. The deploy deletes and recreates the claim, which deletes the share and its data once the running Processes release it. To change the mode, add a volume with a new `id`, copy the data, then remove the old volume.
+
 ### Best Practices and Use Cases for Azure Files Volumes
 
 Azure Files volumes are ideal for:
@@ -159,20 +161,23 @@ Azure Files volumes are ideal for:
 
 ## Google Cloud Filestore Volumes
 
-> GCP only. Requires the [filestore_enable](/configuration/rack-parameters/gcp/filestore_enable) rack parameter.
+> GCP only. Requires Rack version 3.26.1 or later and the [filestore_enable](/configuration/rack-parameters/gcp/filestore_enable) rack parameter.
 
-Google Cloud Filestore provides managed NFS storage that multiple Convox services can access simultaneously. Each `gcpFilestore` volume provisions its own Filestore instance through the GKE Filestore CSI driver, connected to the rack's VPC.
+Google Cloud Filestore provides managed NFS storage that every Process of a Service can share. Each `gcpFilestore` volume provisions its own basic HDD Filestore instance for its Service through the GKE Filestore CSI driver, connected to the Rack's VPC. Two Services that declare the same `id` get two separate instances.
+
+On a Rack older than 3.26.1, the `gcpFilestore` key is ignored without an error and no volume is created.
 
 ### Supported Access Modes
 
-- **ReadWriteOnce (RWO)**: Single-service write operations.
-- **ReadOnlyMany (ROM)**: Multiple-service read operations. Suitable for distributing read-only content like model weights.
-- **ReadWriteMany (RWM)**: Multi-service read/write operations. Useful for shared file access among multiple services.
+- **ReadWriteOnce (RWO)**: Read-write access from a single node.
+- **ReadOnlyMany (ROM)**: Read access from many nodes. Every container of the Service mounts the volume read-only. See [Populating a Read-Only Volume](#populating-a-read-only-volume).
+- **ReadWriteMany (RWM)**: Read-write access from many nodes. Useful for files that every Process of the Service reads and writes.
 
 ### Enabling Filestore Volumes
 
 ```bash
-convox rack params set filestore_enable=true -r rackName
+$ convox rack params set filestore_enable=true -r rackName
+Updating parameters... OK
 ```
 
 ### Configuring Filestore Volumes in convox.yml
@@ -187,27 +192,68 @@ services:
           id: "shared-data"
           accessMode: ReadWriteMany
           mountPath: "/mnt/data/"
-      - gcpFilestore:
-          id: "models"
-          accessMode: ReadOnlyMany
-          mountPath: "/mnt/models/"
           capacity: "2Ti"
 ```
 
-- **gcpFilestore.id**: A unique identifier for the volume.
-- **gcpFilestore.accessMode**: Specifies ReadWriteMany, ReadOnlyMany, or ReadWriteOnce.
-- **gcpFilestore.mountPath**: Defines the mount point for the volume inside the service.
-- **gcpFilestore.capacity**: (Optional) The size of the Filestore instance. Defaults to 1Ti, the minimum for the basic HDD tier.
+| Option | Required | Description |
+|--------|----------|-------------|
+| `id` | yes | Lowercase letters, digits and `-`, starting with a letter. Unique among the Service's `gcpFilestore` volumes. The Service name and the `id` together must be 52 characters or fewer |
+| `accessMode` | yes | `ReadWriteMany`, `ReadOnlyMany` or `ReadWriteOnce`. `ReadOnlyMany` mounts the volume read-only |
+| `mountPath` | yes | An absolute path with no `.` or `..` segments |
+| `capacity` | no | The size of the Filestore instance as a Kubernetes quantity, such as `2Ti`. Defaults to `1Ti`, the minimum for the basic HDD tier |
+
+An invalid `gcpFilestore` entry fails the build. A deploy with a `gcpFilestore` volume to a Rack without `filestore_enable=true` fails with `gcpFilestore volumes require the filestore_enable rack parameter`.
+
+To mount the volumes in a one-off Process, run [`convox run <service> --use-service-volume`](/reference/cli/run#service-volume-support). A plain `convox run` does not mount them.
+
+### Populating a Read-Only Volume
+
+A new `ReadOnlyMany` volume is an empty instance, and every container of the Service mounts it read-only. To fill it, add an [`initContainer`](/reference/primitives/app/service#initcontainer) entry for the same `id` with a writable `accessMode`. The init container mounts the volume read-write and runs before each Process starts:
+
+```yaml
+services:
+  inference:
+    build: .
+    port: 8000
+    initContainer:
+      command: bin/sync-models /models
+      volumeOptions:
+        - gcpFilestore:
+            id: "models"
+            accessMode: ReadWriteMany
+            mountPath: "/models"
+    volumeOptions:
+      - gcpFilestore:
+          id: "models"
+          accessMode: ReadOnlyMany
+          mountPath: "/mnt/models"
+```
+
+An `initContainer` entry must name an `id` the Service declares under `volumeOptions`. The init container runs the Service's image unless `initContainer.image` is set.
+
+### Changing a Volume
+
+- `capacity` can be raised, not lowered.
+- Changing `id` creates a new instance and deletes the old one with its data.
+- Never change `accessMode` on an existing volume. The deploy deletes and recreates the claim, which deletes the instance and its data once the running Processes release it. To change the mode, add a volume with a new `id`, copy the data, then remove the old volume.
 
 ### Cost and Lifecycle
 
-Every `gcpFilestore` volume is a separately billed basic HDD Filestore instance, sized to at least 1TiB. Volumes are deleted along with their data when the service or app that owns them is removed.
+Every `gcpFilestore` volume is a separately billed basic HDD Filestore instance of at least 1TiB. See [Filestore pricing](https://cloud.google.com/filestore/pricing).
 
-Remove all `gcpFilestore` volumes before setting `filestore_enable=false`. Disabling the parameter removes the CSI driver and StorageClass, so existing volumes can no longer be mounted.
+The first deploy that adds a volume waits several minutes while the instance is created. A Service with a short [`deployment.progressDeadline`](/reference/primitives/app/service#deployment) can fail that deploy.
+
+A volume is deleted along with its data when its entry is removed from `convox.yml` and the App is deployed, and when the Service or App that owns it is removed.
+
+Remove all `gcpFilestore` volumes before setting `filestore_enable=false`. Setting it to `false` removes the `filestore-rwx` StorageClass, and any deploy that still has a `gcpFilestore` volume fails. The CSI driver and the Filestore API stay enabled, so volumes that are already mounted keep working, and removing a volume still deletes its instance.
+
+`convox rack uninstall` does not delete Filestore instances: the CSI driver creates them, not the Rack, and GKE keeps them when the cluster is deleted. Before uninstalling, delete the Apps or their `gcpFilestore` volumes, and wait until the instances no longer appear in `gcloud filestore instances list`. Otherwise the instances keep billing, and their network peering can stop the uninstall when it deletes the Rack's network.
+
+Downgrading a Rack below 3.26.1 removes `filestore_enable` and the StorageClass; the driver and existing volumes stay. The next deploy of an App with `gcpFilestore` volumes on the older Rack deletes those volumes and their data, because the older Rack does not recognize the key.
 
 ### Limitations
 
-NFS file locks work, but a lock released by one node can take up to about 30 seconds to pass to a process waiting on another node. The rack's VPC has no firewall rule that lets Filestore notify nodes when a lock is free, so waiting clients poll for it instead.
+NFS file locks work, but a lock released by one node can take up to about 30 seconds to pass to a process waiting on another node. The Rack's VPC has no firewall rule that lets Filestore notify nodes when a lock is free, so waiting clients poll for it instead. For the same reason, NFS clients are not notified after a Filestore server restart or maintenance event, and they do not reclaim their locks.
 
 ## AWS EFS Volumes
 
@@ -217,9 +263,9 @@ AWS EFS (Elastic File System) provides a scalable, persistent storage solution t
 
 ### Supported Access Modes
 
-- **ReadWriteOnce (RWO)**: Single-service write operations. Each service has dedicated write access to its own files.
-- **ReadOnlyMany (ROM)**: Multiple-service read operations. Suitable for distributing read-only content like configuration files across services.
-- **ReadWriteMany (RWM)**: Multi-service read/write operations. Useful for shared file access among multiple services.
+- **ReadWriteOnce (RWO)**: Read-write access from a single node.
+- **ReadOnlyMany (ROM)**: Many nodes can mount the volume. Suitable for distributing read-only content like configuration files across a Service's Processes.
+- **ReadWriteMany (RWM)**: Read-write access from many nodes. Useful for files that every Process of the Service reads and writes.
 
 ### Enabling AWS EFS Volumes
 
@@ -260,6 +306,8 @@ services:
 - **awsEfs.mountPath**: Defines the mount point for the volume inside the service.
 - **awsEfs.volumeHandle**: (Optional) Specifies an existing EFS access point handle (format: `fs-id::fsap-id`). Use this to mount a pre-existing EFS access point instead of dynamically provisioning one.
 
+> Never change `accessMode` on an existing volume. The deploy deletes and recreates the volume's claim. To change the mode, add a volume with a new `id`, copy the data, then remove the old volume.
+
 ### AWS EFS Storage Classes
 
 You can specify a custom storage class for your EFS volumes. This provides greater flexibility for defining AWS storage behaviors and allows custom storage policies for specific workloads.
@@ -281,7 +329,7 @@ services:
 
 - **awsEfs.storageClass**: (Optional) Specifies the AWS EFS storage class to use for the volume. This allows you to apply custom storage policies and integrate with your organization's storage management requirements.
 
-The Rack creates four EFS storage classes: `efs-sc`, `efs-sc-775`, `efs-sc-777` and `efs-sc-base`. A name outside that set produces a claim that never binds.
+A volume without `volumeHandle` is provisioned from one of three EFS storage classes: `efs-sc` (the default), `efs-sc-775` and `efs-sc-777`. Any other name produces a claim that never binds. That includes `efs-sc-base`, which the Rack also creates but reserves for its own use.
 
 ### Best Practices and Use Cases for AWS EFS Volumes
 

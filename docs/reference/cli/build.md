@@ -25,7 +25,7 @@ Create a build
 | `--external` | | bool | Use external build |
 | `--force` | | bool | Reduce the environment drop guard message to a one-line notice, and bypass the guard when `CONVOX_ENV_DROP_GUARD=strict`. Requires CLI version 3.25.1+ |
 | `--id` | | bool | Output only the build ID |
-| `--manifest` | `-m` | string | Path to an alternate manifest file |
+| `--manifest` | `-m` | string | Path to an alternate manifest file, relative to the source directory. A leading `/` also resolves inside the source directory. From Rack version 3.25.14 a path outside the source directory fails with `invalid manifest: <path>`; `--external` builds are not checked |
 | `--no-cache` | | bool | Build without the layer cache. Requires rack version 3.25.11+; earlier racks build with the cache. With `--external` it applies to the local build on any rack version |
 | `--wildcard-domain` | | bool | Use wildcard domain for the build |
 

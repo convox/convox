@@ -23,11 +23,7 @@ List services for an app
     web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000
 ```
 
-When the app's budget cap has been breached (3.24.6+), `convox services`
-adds a `BUDGET` column showing the per-service sub-state (`armed-Nm`,
-`at-cap-keda`, `at-cap-auto`, `at-cap`). See [`convox ps`](/reference/cli/ps)
-for the full value reference and [Budget Caps](/management/budget-caps)
-for recovery flows.
+While the app's budget breaker is tripped or an auto-shutdown is armed or has fired, `convox services` adds a `BUDGET` column showing the per-service sub-state (`armed-Nm`, `at-cap-keda`, `at-cap-auto`, `at-cap`), and `-` for a Service without one, with CLI version 3.26.1 or later (`sudo convox update`). See [What you see when a cap is hit](/management/budget-caps#what-you-see-when-a-cap-is-hit) for the value reference and recovery flows.
 
 ## services restart
 

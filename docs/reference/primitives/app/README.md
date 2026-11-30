@@ -47,11 +47,12 @@ services:
 ### Getting information about an App
 ```bash
     $ convox apps info myapp
-    Name    myapp
-    Status  running
-    Locked  false
-    Release RABCDEFGHI
-    Router  router.0a1b2c3d4e5f.convox.cloud
+    Name        myapp
+    Status      running
+    Generation  3
+    Locked      false
+    Release     RABCDEFGHI
+    Router      router.0a1b2c3d4e5f.convox.cloud
 ```
 ### Listing Apps
 ```bash
@@ -67,12 +68,14 @@ services:
 ### Getting logs for an App
 ```bash
     $ convox logs -a myapp
-    2026-01-15T14:30:00 service/web/web-zyxwv Starting myapp on port 5000
+    2026-01-15T14:30:00Z service/web/web-7cd6cc78dd-zyxwv Starting myapp on port 5000
 ```
 ### Cancelling a deployment that is in progress
 ```bash
     $ convox apps cancel myapp
-    Cancelling deployment of myapp... OK
+    Cancelling deployment of myapp...
+    Rewriting last active release...
+    OK
 ```
 ### Preventing accidental deletion of an App
 ```bash
@@ -91,6 +94,9 @@ services:
     Exporting resource database... OK
     Packaging export... OK
 ```
+
+Resource data is exported from V3 Racks and Cloud machines only. With CLI 3.26.1 or later, an export from a V2 Rack prints `WARNING: resource data is not exported from V2 racks` and writes the archive without it. See [apps export](/reference/cli/apps#apps-export).
+
 ### Importing an App
 ```bash
     $ convox apps import myapp2 -f /tmp/myapp.tgz

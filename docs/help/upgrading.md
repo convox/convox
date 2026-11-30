@@ -24,7 +24,7 @@ If you need to do a clean reinstall:
 
 ## ECS (Generation 2 Racks) -> EKS/GCP/Azure/Digital Ocean (Generation 3 Racks)
 
-- To retain your Apps when moving to your new Kubernetes-based Rack, you should [export](/reference/cli/apps#apps-export) them all first. This will create a local archive of all pertinent data for each app you export.
+- To retain your Apps when moving to your new Kubernetes-based Rack, you should [export](/reference/cli/apps#apps-export) them all first. Each archive holds the App, its environment and its current Build. Resource data, such as databases and caches, is not exported from a V2 Rack, so move it to the new Rack separately.
 - Deprecate your existing CLI version: `sudo mv /usr/local/bin/convox /usr/local/bin/convox-old`
 - [Install](/installation/cli) the new CLI
 - [Install](/installation/production-rack) a new Kubernetes-based Rack

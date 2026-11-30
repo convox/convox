@@ -24,30 +24,35 @@ The default value for `webhook_signing_key` is `""` (empty string). Empty value 
 - **Rotation testing**: Rotating this parameter during a maintenance window lets you exercise your receiver's HMAC-verification path with a known-bad signature (the OLD secret) and a known-good signature (the NEW secret) to validate end-to-end.
 
 ## Setting Parameters
-The recommended secret is a 256-bit random value rendered as 64 hex characters. Generate one with:
+The key must be lowercase hex, at least 64 hex characters (32 bytes). Generate one with:
 ```bash
 $ openssl rand -hex 32
-0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef
+a3f8c2e19b7d4e605c1f8a2d7e9b3c640d5a8f172c6e9b48d1f7a3e584b0c9f2
 ```
 
 To set:
 ```bash
-$ convox rack params set webhook_signing_key=0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef -r rackName
+$ convox rack params set webhook_signing_key=a3f8c2e19b7d4e605c1f8a2d7e9b3c640d5a8f172c6e9b48d1f7a3e584b0c9f2 -r rackName
 Updating parameters... OK
 ```
 
-`webhook_signing_key` cannot be cleared once set. Once HMAC signing is enabled at 3.24.6, it stays enabled at this rack version; downstream receivers that have already adopted signature verification would otherwise silently start rejecting unsigned payloads. To revert to unsigned mode, downgrade the rack to a pre-3.24.6 release (the variable is removed by Terraform on the older module).
+`webhook_signing_key` cannot be cleared once set. `convox rack params set` refuses an empty value:
+```bash
+$ convox rack params set webhook_signing_key= -r rackName
+ERROR: param 'webhook_signing_key' requires an explicit value (omit to keep current)
+```
 
 To rotate to a new secret without disabling signing, set a comma-separated pair (`newkey,oldkey`) so receivers continue to verify against either segment during the rotation window:
 ```bash
 $ convox rack params set webhook_signing_key="$NEW_KEY,$OLD_KEY" -r rackName
 Updating parameters... OK
 ```
-Then update receivers to the new key and run `convox rack params set webhook_signing_key="$NEW_KEY"` to retire the old segment.
+Then update receivers to the new key and run `convox rack params set webhook_signing_key="$NEW_KEY"` to retire the old segment. Up to 4 comma-separated keys are supported during rotation.
 
 ## Additional Information
 - The value is treated as sensitive: stored as a Kubernetes Secret (not a ConfigMap), never logged in plaintext, and hashed before emission to telemetry.
-- Rotation is safe at any time. The rack re-reads the secret on each delivery, so a rotation takes effect on the next webhook event. Plan rotations to follow a "set new secret on receiver, rotate rack secret, observe verification success" sequence so no deliveries are lost.
+- Changing the key triggers a rolling restart of the Rack API, so a rotation takes effect within minutes of the parameter update completing. Rotate with the two-key overlap above so no deliveries are rejected.
+- The Rack validates the key at startup. Placeholder values (such as all zeros or repeated patterns), keys shorter than 64 hex characters, uppercase or non-hex characters, low-entropy values, and more than 4 keys are rejected. A rejected key does not break webhook delivery; the Rack logs a warning and continues delivering webhooks unsigned, so verify your receiver observes the `Convox-Signature` header after setting the parameter.
 - The signature is computed over the Unix timestamp, a literal `.`, then the raw request body. The header value `t=<unix-ts>,v1=<hex1>[,v1=<hex2>]` packs the timestamp and one or more hex-encoded HMAC-SHA256 outputs into a single header line; multiple `v1=` segments support zero-downtime key rotation.
 - Signing applies to every outbound webhook the rack sends, including budget, release lifecycle, and scale-override events.
 - If your receiver does not yet support HMAC verification, leaving this parameter unset preserves the pre-3.24.6 behavior (no signature header). The parameter is purely opt-in.

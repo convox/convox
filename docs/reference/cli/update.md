@@ -26,6 +26,8 @@ For detailed information about updating racks, see the [Rack Management](/manage
 
 When updating across minor versions, update one minor version at a time. For example, to go from 3.21.x to 3.23.x, first update to the latest 3.22.x release, then to 3.23.x. Patch version updates within the same minor version can be applied directly.
 
+On AWS, some updates from 3.24.x and 3.25.x need intermediate versions, such as 3.25.14 before any 3.26.x version. See [Required Intermediate Versions on AWS](/management/cli-rack-management#required-intermediate-versions-on-aws). From CLI version 3.26.1, `convox rack update` refuses those direct jumps and prints the versions to update through.
+
 Check your current version with `convox version`. See the [version](/reference/cli/version) command reference.
 
 ## See Also

@@ -12,7 +12,7 @@ The following parameters are available for configuring your Convox applications 
 
 | Parameter | Description |
 |:---------|:------------|
-| [BuildArch](/configuration/app-parameters/aws/BuildArch) | Pins the App's built image to a CPU architecture (amd64 or arm64), and directs the build pod to a matching build node when dedicated build nodes are enabled. Requires a Rack running 3.25.3 or later |
+| [BuildArch](/configuration/app-parameters/aws/BuildArch) | Pins the App's built image to a CPU architecture (amd64 or arm64), and directs the build pod to a matching build node when dedicated build nodes are enabled. Requires a Rack running 3.25.3 or later. On a Karpenter Rack, [`karpenter_build_native_arch_enabled`](/configuration/rack-parameters/aws/karpenter_build_native_arch_enabled) (Rack 3.26.1 or later) adds the architectures of the Rack's Karpenter pools to the build pool, so a build for one of them does not stay Pending |
 | [BuildLabels](/configuration/app-parameters/aws/BuildLabels) | Specifies Kubernetes node selector labels for build pods |
 | [BuildCpu](/configuration/app-parameters/aws/BuildCpu) | Sets the CPU request for build pods in millicores |
 | [BuildMem](/configuration/app-parameters/aws/BuildMem) | Sets the memory request for build pods in megabytes |

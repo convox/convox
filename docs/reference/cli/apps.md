@@ -67,6 +67,9 @@ Delete an app
     $ convox apps delete myapp
     Deleting myapp... OK
 ```
+
+On an AWS Rack at version 3.26.1 or later, an App with RDS or ElastiCache Resources stays `deleting` until those instances, and the security and subnet groups Convox created for them, are deleted. This typically takes 15 to 30 minutes. The command waits up to 35 minutes and then prints `ERROR: timeout`; the delete continues, and the App disappears from `convox apps` when it finishes. Running the command again is safe and waits again. The App's name can be used for a new App only after the delete finishes. See [Advisory](/reference/primitives/app/resource#advisory) for which groups are kept.
+
 ## apps export
 
 Export an app
@@ -90,6 +93,12 @@ Export an app
     Exporting resource database... OK
     Packaging export... OK
 ```
+
+With CLI 3.26.1 or later:
+
+- If a Resource's data cannot be exported, the command stops with the dump tool's error and exits 1 before packaging. With `--file`, the file is left empty, and an archive that was already at that path is overwritten.
+- Resource data is exported from V3 Racks and Cloud machines only. For a V2 App with Resources, the command prints `WARNING: resource data is not exported from V2 racks` and writes the archive with the App, its environment and its Build. Earlier CLIs fail on a V2 App that has Resources.
+
 ## apps import
 
 Import an app

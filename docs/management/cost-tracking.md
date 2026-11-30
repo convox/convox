@@ -48,7 +48,7 @@ The accumulator ticks every 10 minutes. On each tick, a running pod is charged f
 
 The one-hour limit applies from Rack version `3.25.10` to any gap between ticks, such as the first tick after cost tracking is turned back on or a long Rack API outage, so spend for the rest of the gap is not counted.
 
-The App's pricing adjustment, set with `convox budget set --pricing-adjustment` or in the Console, multiplies every tick's charge. A value of `1.10` records 10% more spend than the table price would; `0.95` records 5% less. Use it to align Convox's estimate with the contract pricing your finance team sees, or to add a buffer for cap headroom. The `pricingAdjustment` key in `convox.yml` is not read.
+The App's pricing adjustment, set with `convox budget set --pricing-adjustment` or in the Console, multiplies every tick's charge. From Rack version 3.26.1 it can be set without a monthly cap; `convox cost --format json` then shows it as `pricing-adjustment`, while `convox budget show` still reports no budget configured. A value of `1.10` records 10% more spend than the table price would; `0.95` records 5% less. Use it to align Convox's estimate with the contract pricing your finance team sees, or to add a buffer for cap headroom. The `pricingAdjustment` key in `convox.yml` is not read.
 
 ## Per-variant cost breakdown
 
