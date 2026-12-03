@@ -186,6 +186,7 @@ func TestRescheduleSkipsPodsThatCannotBlockADrain(t *testing.T) {
 	const node = "node1"
 	const ns = "rack1-app1"
 	const annotation = "convox.com/triggered-reschedule-for-node"
+	const previous = node + "/hash-previous"
 
 	pod := func(namespace, name string, labels map[string]string, phase ac.PodPhase, terminating bool) *ac.Pod {
 		p := &ac.Pod{
@@ -200,10 +201,10 @@ func TestRescheduleSkipsPodsThatCannotBlockADrain(t *testing.T) {
 		return p
 	}
 	web := func(name string, phase ac.PodPhase, terminating bool) *ac.Pod {
-		return pod(ns, name, map[string]string{"app": "app1", "service": "web", "system": "convox"}, phase, terminating)
+		return pod(ns, name, map[string]string{"app": "app1", "service": "web", "system": "convox", "pod-template-hash": "hash-current"}, phase, terminating)
 	}
 	autoscaler := func(terminating bool) *ac.Pod {
-		return pod("kube-system", "cluster-autoscaler-1", map[string]string{"app": "cluster-autoscaler"}, ac.PodRunning, terminating)
+		return pod("kube-system", "cluster-autoscaler-1", map[string]string{"app": "cluster-autoscaler", "pod-template-hash": "hash-current"}, ac.PodRunning, terminating)
 	}
 
 	tests := []struct {
@@ -231,9 +232,14 @@ func TestRescheduleSkipsPodsThatCannotBlockADrain(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			deployment := func(namespace, name string) *appsv1.Deployment {
+				d := &appsv1.Deployment{ObjectMeta: am.ObjectMeta{Namespace: namespace, Name: name}}
+				d.Spec.Template.Annotations = map[string]string{annotation: previous}
+				return d
+			}
 			client := fake.NewSimpleClientset(
-				&appsv1.Deployment{ObjectMeta: am.ObjectMeta{Namespace: ns, Name: "web"}},
-				&appsv1.Deployment{ObjectMeta: am.ObjectMeta{Namespace: "kube-system", Name: "cluster-autoscaler"}},
+				deployment(ns, "web"),
+				deployment("kube-system", "cluster-autoscaler"),
 				&policyv1.PodDisruptionBudget{
 					ObjectMeta: am.ObjectMeta{Namespace: ns, Name: "web", Labels: map[string]string{"app": "app1", "service": "web", "system": "convox"}},
 					Status:     policyv1.PodDisruptionBudgetStatus{DisruptionsAllowed: tt.allowed},
@@ -246,10 +252,22 @@ func TestRescheduleSkipsPodsThatCannotBlockADrain(t *testing.T) {
 
 			newGpuTestController(client, &gpuTestEngine{}).findAndRescheduleDeploymentWithOneReplica(node)
 
+			var selectors []string
+			for _, a := range client.Actions() {
+				if l, ok := a.(k8stesting.ListAction); ok && l.GetResource().Resource == "pods" {
+					selectors = append(selectors, l.GetListRestrictions().Fields.String())
+				}
+			}
+			require.Equal(t, []string{"spec.nodeName=" + node}, selectors)
+
 			rolled := func(namespace, name string) bool {
 				d, err := client.AppsV1().Deployments(namespace).Get(context.TODO(), name, am.GetOptions{})
 				require.NoError(t, err)
-				return d.Spec.Template.Annotations[annotation] == node
+				if d.Spec.Template.Annotations[annotation] == previous {
+					return false
+				}
+				require.Equal(t, node+"/hash-current", d.Spec.Template.Annotations[annotation])
+				return true
 			}
 			require.Equal(t, tt.webRolls, rolled(ns, "web"))
 			require.Equal(t, tt.autoscalerRolls, rolled("kube-system", "cluster-autoscaler"))
