@@ -174,6 +174,8 @@ resource "kubernetes_deployment" "api" {
           "convox.com/secret-checksum-prometheus-url"      = sha256(var.prometheus_url)
           "convox.com/secret-checksum-docker-hub-password" = sha256(var.docker_hub_password)
           "convox.com/secret-checksum-api-password"        = sha256(random_string.password.result)
+          # empty placeholder: Terraform 0.13 applies ignore_changes only to keys in the config
+          "convox.com/triggered-reschedule-for-node" = ""
         })
 
         labels = merge(var.labels, {
@@ -481,6 +483,10 @@ resource "kubernetes_deployment" "api" {
     kubernetes_secret_v1.docker_hub_password,
     kubernetes_secret_v1.api_password,
   ]
+
+  lifecycle {
+    ignore_changes = [spec[0].template[0].metadata[0].annotations["convox.com/triggered-reschedule-for-node"]]
+  }
 }
 
 resource "kubernetes_service" "api" {

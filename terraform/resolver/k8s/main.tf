@@ -95,6 +95,8 @@ resource "kubernetes_deployment" "resolver" {
       metadata {
         annotations = merge(var.annotations, {
           "convox.com/internal-router" = tostring(var.internal_router)
+          # empty placeholder: Terraform 0.13 applies ignore_changes only to keys in the config
+          "convox.com/triggered-reschedule-for-node" = ""
         })
 
         labels = {
@@ -212,6 +214,10 @@ resource "kubernetes_deployment" "resolver" {
         }
       }
     }
+  }
+
+  lifecycle {
+    ignore_changes = [spec[0].template[0].metadata[0].annotations["convox.com/triggered-reschedule-for-node"]]
   }
 }
 

@@ -372,7 +372,9 @@ resource "kubernetes_deployment" "autoscaler" {
 
         annotations = {
           "prometheus.io/scrape" : "true",
-          "prometheus.io/port" : "8085"
+          "prometheus.io/port" : "8085",
+          # empty placeholder: Terraform 0.13 applies ignore_changes only to keys in the config
+          "convox.com/triggered-reschedule-for-node" : ""
         }
       }
 
@@ -427,6 +429,10 @@ resource "kubernetes_deployment" "autoscaler" {
         }
       }
     }
+  }
+
+  lifecycle {
+    ignore_changes = [spec[0].template[0].metadata[0].annotations["convox.com/triggered-reschedule-for-node"]]
   }
 }
 
