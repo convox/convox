@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sort"
 	"sync"
 	"time"
 
@@ -28,6 +29,7 @@ type DeploymentFilter struct {
 	Ns      string
 	App     string
 	Service string
+	Value   string
 }
 
 type NodeController struct {
@@ -211,22 +213,38 @@ func (c *NodeController) findAndRescheduleDeploymentWithOneReplica(node string) 
 			return
 		}
 
+		pods := podList.Items
+		sort.Slice(pods, func(i, j int) bool {
+			if !pods[i].CreationTimestamp.Equal(&pods[j].CreationTimestamp) {
+				return pods[i].CreationTimestamp.Before(&pods[j].CreationTimestamp)
+			}
+			return pods[i].Name < pods[j].Name
+		})
+
 		labelsMap := map[string]DeploymentFilter{}
+		autoscalers := map[string]string{}
 		labelsToCheck := []string{
 			"app", "service", "system",
 		}
-		for i := range podList.Items {
-			pod := &podList.Items[i]
+		for i := range pods {
+			pod := &pods[i]
 
 			if pod.DeletionTimestamp != nil || pod.Status.Phase == ac.PodSucceeded || pod.Status.Phase == ac.PodFailed {
 				continue
 			}
 
-			if pod.Labels["app"] == "cluster-autoscaler" {
-				c.triggerDeploymentReschedule("cluster-autoscaler", pod.Namespace, node)
+			hash, ok := pod.Labels["pod-template-hash"]
+			if !ok {
+				continue
 			}
 
-			key := pod.Name
+			value := fmt.Sprintf("%s/%s", node, hash)
+
+			if _, seen := autoscalers[pod.Namespace]; pod.Labels["app"] == "cluster-autoscaler" && !seen {
+				autoscalers[pod.Namespace] = value
+			}
+
+			key := pod.Namespace
 			for _, lb := range labelsToCheck {
 				v, has := pod.Labels[lb]
 				if !has {
@@ -237,12 +255,19 @@ func (c *NodeController) findAndRescheduleDeploymentWithOneReplica(node string) 
 				key = fmt.Sprintf("%s#$#%s", key, v)
 			}
 
-			if key != "" {
+			if _, seen := labelsMap[key]; key != "" && !seen {
 				labelsMap[key] = DeploymentFilter{
 					Ns:      pod.Namespace,
 					App:     pod.Labels["app"],
 					Service: pod.Labels["service"],
+					Value:   value,
 				}
+			}
+		}
+
+		for ns, value := range autoscalers {
+			if err := c.triggerDeploymentReschedule("cluster-autoscaler", ns, value); err != nil {
+				_ = c.logger.Errorf("failed to trigger deployment reschedule: %s", err)
 			}
 		}
 
@@ -259,7 +284,7 @@ func (c *NodeController) findAndRescheduleDeploymentWithOneReplica(node string) 
 				if d.Status.DisruptionsAllowed == 0 {
 					c.logger.Logf("Found a deployment blocking draing node %s/%s", d.Namespace, d.Name)
 					// pdb has the same name as its workload, which is not always a deployment
-					if err := c.triggerDeploymentReschedule(d.Name, d.Namespace, node); err != nil {
+					if err := c.triggerDeploymentReschedule(d.Name, d.Namespace, v.Value); err != nil {
 						c.logger.Errorf("failed to trigger deployment reschedule: %s", err)
 					}
 				}
@@ -273,7 +298,7 @@ func (c *NodeController) findAndRescheduleDeploymentWithOneReplica(node string) 
 	}
 }
 
-func (c *NodeController) triggerDeploymentReschedule(name, ns, node string) error {
+func (c *NodeController) triggerDeploymentReschedule(name, ns, value string) error {
 	if _, err := c.provider.Cluster.AppsV1().Deployments(ns).Get(context.TODO(), name, am.GetOptions{}); err != nil {
 		if kerr.IsNotFound(err) {
 			return nil
@@ -295,7 +320,7 @@ func (c *NodeController) triggerDeploymentReschedule(name, ns, node string) erro
 			Template: &corev1.PodTemplateSpecApplyConfiguration{
 				ObjectMetaApplyConfiguration: &amv1.ObjectMetaApplyConfiguration{
 					Annotations: map[string]string{
-						"convox.com/triggered-reschedule-for-node": node,
+						"convox.com/triggered-reschedule-for-node": value,
 					},
 				},
 			},
@@ -303,6 +328,7 @@ func (c *NodeController) triggerDeploymentReschedule(name, ns, node string) erro
 	}
 	_, err := c.provider.Cluster.AppsV1().Deployments(ns).Apply(context.TODO(), sObj, am.ApplyOptions{
 		FieldManager: "convox-system",
+		Force:        true,
 	})
 	return err
 }

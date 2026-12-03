@@ -267,6 +267,11 @@ resource "kubernetes_deployment" "ingress-nginx" {
 
     template {
       metadata {
+        annotations = {
+          # empty placeholder: Terraform 0.13 applies ignore_changes only to keys in the config
+          "convox.com/triggered-reschedule-for-node" = ""
+        }
+
         labels = {
           app            = "system"
           name           = "ingress-nginx"
@@ -426,7 +431,7 @@ resource "kubernetes_deployment" "ingress-nginx" {
   }
 
   lifecycle {
-    ignore_changes = [spec[0].replicas]
+    ignore_changes = [spec[0].replicas, spec[0].template[0].metadata[0].annotations["convox.com/triggered-reschedule-for-node"]]
   }
 }
 
@@ -491,7 +496,8 @@ resource "kubernetes_deployment" "ingress-nginx-internal" {
     template {
       metadata {
         annotations = {
-          "managed-by" = "convox"
+          "managed-by"                               = "convox"
+          "convox.com/triggered-reschedule-for-node" = ""
         }
 
         labels = {
@@ -656,7 +662,7 @@ resource "kubernetes_deployment" "ingress-nginx-internal" {
   }
 
   lifecycle {
-    ignore_changes = [spec[0].replicas]
+    ignore_changes = [spec[0].replicas, spec[0].template[0].metadata[0].annotations["convox.com/triggered-reschedule-for-node"]]
   }
 }
 
