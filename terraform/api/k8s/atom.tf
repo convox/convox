@@ -73,6 +73,10 @@ resource "kubernetes_deployment" "atom" {
 
     template {
       metadata {
+        annotations = {
+          # empty placeholder: Terraform 0.13 applies ignore_changes only to keys in the config
+          "convox.com/triggered-reschedule-for-node" = ""
+        }
 
         labels = {
           app     = "system"
@@ -165,4 +169,8 @@ resource "kubernetes_deployment" "atom" {
     }
   }
   depends_on = [kubernetes_resource_quota.gcp-critical-pods]
+
+  lifecycle {
+    ignore_changes = [spec[0].template[0].metadata[0].annotations["convox.com/triggered-reschedule-for-node"]]
+  }
 }
