@@ -1255,12 +1255,14 @@ func terraformCapture(dir string, capture io.Writer, args ...string) error {
 }
 
 var terraformBackendRetry = map[string]string{
-	"TF_HTTP_RETRY_MAX":      "10",
-	"TF_HTTP_RETRY_WAIT_MIN": "2",
-	"TF_HTTP_RETRY_WAIT_MAX": "15",
+	"TF_HTTP_RETRY_MAX":           "10",
+	"TF_HTTP_RETRY_WAIT_MIN":      "2",
+	"TF_HTTP_RETRY_WAIT_MAX":      "15",
+	"TF_REGISTRY_DISCOVERY_RETRY": "5",
+	"TF_REGISTRY_CLIENT_TIMEOUT":  "30",
 }
 
-// Terraform's default of two retries gives up on the state backend after three seconds.
+// Terraform's defaults give up on the state backend after three seconds and on the registry after two attempts.
 func terraformBackendRetryEnv() {
 	for k, v := range terraformBackendRetry {
 		if os.Getenv(k) == "" {
