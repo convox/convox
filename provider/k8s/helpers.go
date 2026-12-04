@@ -366,9 +366,37 @@ func RunUsingLeaderElection(ctx context.Context, ns, name string, cluster kubern
 		return err
 	}
 
-	go el.Run(ctx)
+	go func() {
+		el.Run(ctx)
+		eb.Shutdown()
+	}()
 
 	return nil
+}
+
+// campaign runs work for each term of leadership, and only starts campaigning again
+// once the previous term's work has returned.
+func campaign(name string, elect func(onStarted func(context.Context), onStopped func()) error, work func(context.Context)) {
+	for {
+		done := make(chan struct{})
+		stopped := make(chan struct{})
+
+		err := elect(func(ctx context.Context) {
+			defer close(done)
+			work(ctx)
+		}, func() {
+			close(stopped)
+		})
+		if err != nil {
+			fmt.Printf("ns=%s at=elect_error error=%q\n", name, err)
+			return
+		}
+
+		<-stopped
+		<-done
+
+		fmt.Printf("ns=%s at=lost_leadership\n", name)
+	}
 }
 
 func SerializeK8sObjToYaml(obj runtime.Object) ([]byte, error) {

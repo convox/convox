@@ -71,16 +71,7 @@ func (p *Provider) recordCostHistory(ctx context.Context, app string, lastTick, 
 	}
 
 	now = now.UTC()
-	start := now.Add(-budgetMaxPollInterval)
-	if lastTick.After(start) {
-		start = lastTick.UTC()
-	}
-	shares := map[string]float64{now.Format(costHistoryDayLayout): 1}
-	if midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC); start.Before(midnight) {
-		before := midnight.Sub(start).Seconds() / now.Sub(start).Seconds()
-		shares[start.Format(costHistoryDayLayout)] = before
-		shares[now.Format(costHistoryDayLayout)] = 1 - before
-	}
+	shares := costHistoryShares(lastTick, now)
 
 	services := make([]string, 0, len(perSvc))
 	for svc := range perSvc {
@@ -126,6 +117,21 @@ func (p *Provider) recordCostHistory(ctx context.Context, app string, lastTick, 
 	}
 }
 
+func costHistoryShares(lastTick, now time.Time) map[string]float64 {
+	now = now.UTC()
+	start := now.Add(-budgetMaxPollInterval)
+	if lastTick.After(start) {
+		start = lastTick.UTC()
+	}
+	shares := map[string]float64{now.Format(costHistoryDayLayout): 1}
+	if midnight := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, time.UTC); start.Before(midnight) {
+		before := midnight.Sub(start).Seconds() / now.Sub(start).Seconds()
+		shares[start.Format(costHistoryDayLayout)] = before
+		shares[now.Format(costHistoryDayLayout)] = 1 - before
+	}
+	return shares
+}
+
 func costHistoryOwnBucket(svc string) bool {
 	return svc == perServiceBucketBuild || svc == perServiceBucketUnattributed || svc == costHistoryOther
 }
@@ -154,7 +160,7 @@ func (p *Provider) writeCostHistory(ctx context.Context, app string, now time.Ti
 		}
 		add(days)
 
-		trimmed, err := trimCostHistory(days, costHistoryCutoff(now))
+		trimmed, err := trimCostHistory(days, costHistoryCutoff(now), costHistoryMaxBytes)
 		if err != nil {
 			return err
 		}
@@ -183,7 +189,7 @@ func (p *Provider) writeCostHistory(ctx context.Context, app string, now time.Ti
 }
 
 // trimCostHistory returns the number of days dropped for size, not for retention.
-func trimCostHistory(days map[string]costHistoryDay, cutoff string) (int, error) {
+func trimCostHistory[D any](days map[string]D, cutoff string, maxBytes int) (int, error) {
 	dates := make([]string, 0, len(days))
 	for date := range days {
 		if date < cutoff {
@@ -206,12 +212,49 @@ func trimCostHistory(days map[string]costHistoryDay, cutoff string) (int, error)
 	}
 
 	trimmed := 0
-	for ; trimmed < len(dates)-1 && size > costHistoryMaxBytes; trimmed++ {
+	for ; trimmed < len(dates)-1 && size > maxBytes; trimmed++ {
 		size -= sizes[trimmed]
 		delete(days, dates[trimmed])
 	}
 
 	return trimmed, nil
+}
+
+func costHistoryWindow[D any](days map[string]D, start, end string, now time.Time) (string, string, string, []string) {
+	cutoff := costHistoryCutoff(now)
+	kept := []string{}
+	for date := range days {
+		if date >= cutoff {
+			kept = append(kept, date)
+		}
+	}
+	sort.Strings(kept)
+
+	history := ""
+	if len(kept) > 0 {
+		history = kept[0]
+	}
+	if end == "" {
+		end = now.UTC().Format(costHistoryDayLayout)
+		if start > end {
+			end = start
+		}
+	}
+	if start == "" {
+		start = history
+		if start == "" || start > end {
+			start = end
+		}
+	}
+
+	dates := []string{}
+	for _, date := range kept {
+		if date >= start && date <= end {
+			dates = append(dates, date)
+		}
+	}
+
+	return start, end, history, dates
 }
 
 func (p *Provider) AppCostWithOptions(app string, opts structs.AppCostOptions) (*structs.AppCost, error) {
@@ -246,39 +289,11 @@ func (p *Provider) AppCostWithOptions(app string, opts structs.AppCostOptions) (
 		days, _ = parseCostHistory(cm)
 	}
 
-	now := time.Now().UTC()
-	cutoff := costHistoryCutoff(now)
-	dates := []string{}
-	for date := range days {
-		if date >= cutoff {
-			dates = append(dates, date)
-		}
-	}
-	sort.Strings(dates)
-
-	history := ""
-	if len(dates) > 0 {
-		history = dates[0]
-	}
-	if end == "" {
-		end = now.Format(costHistoryDayLayout)
-		if start > end {
-			end = start
-		}
-	}
-	if start == "" {
-		start = history
-		if start == "" || start > end {
-			start = end
-		}
-	}
+	start, end, history, dates := costHistoryWindow(days, start, end, time.Now().UTC())
 
 	var spend float64
 	perSvc := map[string]float64{}
 	for _, date := range dates {
-		if date < start || date > end {
-			continue
-		}
 		spend += days[date].SpendUsd
 		for svc, v := range days[date].Services {
 			perSvc[svc] += v

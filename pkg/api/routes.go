@@ -93,6 +93,7 @@ func (s *Server) setupRoutes(r stdapi.Router) {
 	r.Route("PUT", "/apps/{app}/services/{name}", s.ServiceUpdate)
 	r.Route("", "", s.Start)
 	r.Route("GET", "/system", s.SystemGet)
+	r.Route("GET", "/system/cost", s.SystemCost)
 	r.Route("", "", s.SystemInstall)
 	r.Route("SOCKET", "/system/logs", s.SystemLogs)
 	r.Route("SOCKET", "/system/audit/logs", s.SystemAuditLogs)

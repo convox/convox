@@ -116,6 +116,7 @@ type Provider interface {
 	ServiceLogs(app, name string, opts LogsOptions) (io.ReadCloser, error)
 
 	SystemGet() (*System, error)
+	SystemCost(opts SystemCostOptions) (*SystemCost, error)
 	SystemInstall(w io.Writer, opts SystemInstallOptions) (string, error)
 	SystemJwtSignKey() (string, error)
 	SystemJwtSignKeyRotate() (string, error)
