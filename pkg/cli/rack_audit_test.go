@@ -1,6 +1,7 @@
 package cli_test
 
 import (
+	"errors"
 	"testing"
 	"time"
 
@@ -11,7 +12,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-const auditWarning = "WARNING: ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address"
+const (
+	auditWarning = "WARNING: ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address"
+	auditUnknown = "WARNING: could not read this rack's parameters; ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address"
+)
 
 func auditSystem(version, provider string, params map[string]string) *structs.System {
 	s := fxSystem()
@@ -87,10 +91,13 @@ func TestRackAuditSourceWarning(t *testing.T) {
 		name     string
 		provider string
 		params   map[string]string
+		want     string
 	}{
-		{"aws default", "aws", map[string]string{"proxy_protocol": "false", "router_type": "nginx"}},
-		{"aws no params", "aws", nil},
-		{"gcp", "gcp", map[string]string{"proxy_protocol": "true"}},
+		{"aws default", "aws", map[string]string{"proxy_protocol": "false", "router_type": "nginx"}, auditWarning},
+		{"aws empty params", "aws", map[string]string{}, auditWarning},
+		{"aws no params", "aws", nil, auditUnknown},
+		{"gcp", "gcp", map[string]string{"proxy_protocol": "true"}, auditWarning},
+		{"gcp no params", "gcp", nil, auditWarning},
 	}
 
 	for _, tc := range cases {
@@ -102,11 +109,25 @@ func TestRackAuditSourceWarning(t *testing.T) {
 				res, err := testExecute(e, "rack audit", nil)
 				require.NoError(t, err)
 				require.Equal(t, 0, res.Code)
-				res.RequireStderr(t, []string{auditWarning})
+				res.RequireStderr(t, []string{tc.want})
 				res.RequireStdout(t, fxAuditOutput[:1])
 			})
 		})
 	}
+}
+
+func TestRackAuditParametersError(t *testing.T) {
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		i.On("SystemGet").Return(auditSystem("3.26.1", "aws", map[string]string{"proxy_protocol": "true"}), nil).Once()
+		i.On("SystemGet").Return(nil, errors.New("state is locked for rack")).Once()
+		i.On("SystemAuditLogs", auditOpts(24*time.Hour, false)).Return(testLogs(fxAuditRecords[:1]), nil)
+
+		res, err := testExecute(e, "rack audit", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code)
+		res.RequireStderr(t, []string{auditUnknown})
+		res.RequireStdout(t, fxAuditOutput[:1])
+	})
 }
 
 func TestRackAuditFilters(t *testing.T) {
