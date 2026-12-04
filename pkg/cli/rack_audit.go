@@ -42,8 +42,8 @@ func RackAudit(rack sdk.Interface, c *stdcli.Context) error {
 		return fmt.Errorf("convox rack audit needs rack version 3.26.1 or later")
 	}
 
-	if !auditRecordsClientIP(c, s.Provider) {
-		fmt.Fprintln(c.Writer().Stderr, "WARNING: ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address")
+	if w := auditIPWarning(c, s.Provider); w != "" {
+		fmt.Fprintln(c.Writer().Stderr, w)
 	}
 
 	since, ok := c.Value("since").(time.Duration)
@@ -85,21 +85,34 @@ func RackAudit(rack sdk.Interface, c *stdcli.Context) error {
 	return logStreamErr(r)
 }
 
-func auditRecordsClientIP(c *stdcli.Context, provider string) bool {
+const auditIPRule = "ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address"
+
+func auditIPWarning(c *stdcli.Context, provider string) string {
 	if provider != "aws" {
-		return false
+		return "WARNING: " + auditIPRule
 	}
+
+	unknown := "WARNING: could not read this rack's parameters; " + auditIPRule
 
 	r, err := rack.Current(c)
 	if err != nil {
-		return false
+		return unknown
 	}
 
+	// nil: no parameter list came back, as with RACK_URL; empty: every parameter at its default
 	ps, err := r.Parameters()
-	if err != nil {
-		return false
+	if err != nil || ps == nil {
+		return unknown
 	}
 
+	if auditRecordsClientIP(ps) {
+		return ""
+	}
+
+	return "WARNING: " + auditIPRule
+}
+
+func auditRecordsClientIP(ps map[string]string) bool {
 	return ps["proxy_protocol"] == "true" || ps["router_type"] == "contour"
 }
 
