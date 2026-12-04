@@ -500,10 +500,11 @@ func (p *Provider) NamespaceApp(namespace string) (string, error) {
 
 func (p *Provider) AppParameters() map[string]string {
 	return map[string]string{
-		structs.AppParamBuildArch:   "",
-		structs.AppParamBuildCpu:    "",
-		structs.AppParamBuildMem:    "",
-		structs.AppParamBuildLabels: "",
+		structs.AppParamBuildArch:        "",
+		structs.AppParamBuildCpu:         "",
+		structs.AppParamBuildMem:         "",
+		structs.AppParamBuildLabels:      "",
+		structs.AppParamEnvironmentScope: "",
 	}
 }
 
@@ -528,6 +529,9 @@ func (p *Provider) AppUpdate(name string, opts structs.AppUpdateOptions) error {
 	}
 
 	popts := structs.ReleasePromoteOptions{Timeout: options.Int(30)}
+	if _, ok := opts.Parameters[structs.AppParamEnvironmentScope]; ok {
+		popts.Timeout = nil
+	}
 	if a.Status == "updating" {
 		if status, _, err := p.Atom.Status(p.AppNamespace(a.Name), "app"); err == nil && status == "Pending" {
 			popts.Timeout = nil
@@ -682,6 +686,10 @@ func (p *Provider) appNameValidate(name string) error {
 
 func (p *Provider) appParametersUpdate(a *structs.App, params map[string]string) error {
 	defs := p.Engine.AppParameters()
+
+	if v, ok := params[structs.AppParamEnvironmentScope]; ok && v != "" && v != "app" && v != "service" {
+		return structs.ErrBadRequest("invalid EnvironmentScope: %s (allowed: app, service)", v)
+	}
 
 	var invalidParameters []string
 	for k, v := range params {

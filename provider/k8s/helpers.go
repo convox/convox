@@ -88,11 +88,24 @@ func (p *Provider) environment(a *structs.App, r *structs.Release, s manifest.Se
 		env[k] = v
 	}
 
+	scoped := environmentScoped(a)
+	declared := map[string]bool{}
+
+	for _, d := range s.Environment {
+		declared[strings.SplitN(d, "=", 2)[0]] = true
+	}
+
 	for k, v := range e {
-		env[k] = v
+		if !scoped || declared["*"] || declared[k] {
+			env[k] = v
+		}
 	}
 
 	return env, nil
+}
+
+func environmentScoped(a *structs.App) bool {
+	return a.Parameters[structs.AppParamEnvironmentScope] == "service"
 }
 
 func (*Provider) appEnvironment(a *structs.App) map[string]string {
