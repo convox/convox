@@ -638,21 +638,24 @@ func (p *Provisioner) GetConnectionInfo(id string) (*provisioner.ConnectionInfo,
 		dbName = *dbNamePtr.Value
 	}
 
-	if state.Host == "" || usernamePtr == nil || portPtr == nil || dbNamePtr == nil {
+	fill := state.Host == "" || usernamePtr == nil || portPtr == nil || dbNamePtr == nil
+	if fill {
 		if err := p.WaitUntilDBIsAvailable(id); err != nil {
 			return nil, err
 		}
+	}
 
-		dbIdentifier, err := state.GetParameterValue(ParamDBInstanceIdentifier)
-		if err != nil {
-			return nil, err
-		}
+	dbIdentifier, err := state.GetParameterValue(ParamDBInstanceIdentifier)
+	if err != nil {
+		return nil, err
+	}
 
-		dbResp, err := p.GetDBInstance(dbIdentifier)
-		if err != nil {
-			return nil, err
-		}
+	dbResp, err := p.GetDBInstance(dbIdentifier)
+	if err != nil {
+		return nil, err
+	}
 
+	if fill {
 		if dbResp.Endpoint == nil || dbResp.Endpoint.Address == nil {
 			return nil, fmt.Errorf("db enpoint not found")
 		}
@@ -681,12 +684,23 @@ func (p *Provisioner) GetConnectionInfo(id string) (*provisioner.ConnectionInfo,
 	}
 
 	return &provisioner.ConnectionInfo{
-		Host:     state.Host,
-		Port:     port,
-		UserName: user,
-		Password: pass,
-		Database: dbName,
+		Host:       state.Host,
+		Port:       port,
+		UserName:   user,
+		Password:   pass,
+		Database:   dbName,
+		RequireTLS: requiresTLS(dbResp),
 	}, nil
+}
+
+// rds.force_ssl is on in the default parameter groups from PostgreSQL 15; a custom group may turn it off.
+func requiresTLS(db *rdstypes.DBInstance) bool {
+	if aws.ToString(db.Engine) != "postgres" || len(db.DBParameterGroups) == 0 || !strings.HasPrefix(aws.ToString(db.DBParameterGroups[0].DBParameterGroupName), "default.") {
+		return false
+	}
+
+	major, err := strconv.Atoi(strings.Split(aws.ToString(db.EngineVersion), ".")[0])
+	return err == nil && major >= 15
 }
 
 func (p *Provisioner) createSecurityGroupIfNotProvided(state *StateData) error {
