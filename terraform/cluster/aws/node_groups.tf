@@ -257,7 +257,7 @@ module "asg_tags_cluster_additional" {
   asg_name = aws_eks_node_group.cluster_additional[each.key].resources[0].autoscaling_groups[0].name
   asg_tags = merge({
     "k8s.io/cluster-autoscaler/node-template/label/convox.io/label" = coalesce(each.value.label, "custom")
-  }, coalesce(each.value.tags, {}))
+  }, local.cas_scale_down_tags, coalesce(each.value.tags, {}))
 }
 
 ###### additional build node groups
