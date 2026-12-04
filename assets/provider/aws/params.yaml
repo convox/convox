@@ -17,8 +17,9 @@ Groups:
         sideNote: Convox managed if not set
         type: string
         regex: ^([a-z]+-[a-z]+-\d+[a-z])(,[a-z]+-[a-z]+-\d+[a-z])*$
-        description: Specify Availability Zones if you don't want them to be
-          chosen at random from your region. &l Comma separated list &i e.g. &i -
+        description: Specify Availability Zones if you don't want the region's first
+          zones in alphabetical order. List three zones, or two with &i
+          high_availability &i false. &l Comma separated list &i e.g. &i -
           us-east-1b,us-east-1c,us-east-1d &l
       - name: vpc_id
         default: "null"
@@ -102,9 +103,9 @@ Groups:
           pods. &l With this on, an app receives traffic only from pods in its own
           namespace, from the Convox system components that route and monitor it, and
           from other namespaces sharing the same tenant label. Traffic from every other
-          app on the rack is dropped. &l &l Apps that define a &i balancers &i block are
-          left out of the restriction, because a load balancer's traffic arrives from
-          the node rather than from a pod. &l"
+          app on the rack is dropped. &l &l From 3.25.14, apps that define a &i balancers &i
+          block keep the restriction, and each balancer's target ports accept
+          connections from any source. &l"
       - name: seccomp_default_enabled
         default: "false"
         type: boolean
@@ -812,7 +813,7 @@ Groups:
       - name: karpenter_build_instance_sizes
         optional: true
         default: "null"
-        sideNote: Uses workload sizes if not set
+        sideNote: All sizes if not set
         type: string
         regex: ^[a-z0-9]+(,[a-z0-9]+)*$
         description: Instance sizes for the build NodePool.
