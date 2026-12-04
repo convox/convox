@@ -702,6 +702,15 @@ func (p *Provider) podSpecFromService(app, service, release string, isBuild bool
 			if sc := serviceSecurityContext(s); sc != nil {
 				c.SecurityContext = sc
 			}
+
+			if fg := options.GetFeatureGates(); fg[options.FeatureGateTid] && fg[options.FeatureGateAppLimitRequired] {
+				c.Resources.Requests["cpu"] = resource.MustParse(fmt.Sprintf("%dm", s.Scale.Cpu))
+				c.Resources.Requests["memory"] = resource.MustParse(fmt.Sprintf("%dMi", s.Scale.Memory))
+				c.Resources.Limits = ac.ResourceList{
+					"cpu":    resource.MustParse(fmt.Sprintf("%dm", s.Scale.Limit.Cpu)),
+					"memory": resource.MustParse(fmt.Sprintf("%dMi", s.Scale.Limit.Memory)),
+				}
+			}
 		}
 
 		for k, v := range env {
@@ -948,6 +957,9 @@ func (p *Provider) podSpecFromRunOptions(app, service, ns string, opts structs.P
 	}
 
 	if opts.CpuLimit != nil {
+		if opts.Cpu == nil {
+			delete(s.Containers[0].Resources.Requests, "cpu")
+		}
 		if s.Containers[0].Resources.Limits == nil {
 			s.Containers[0].Resources.Limits = ac.ResourceList{}
 		}
@@ -979,6 +991,9 @@ func (p *Provider) podSpecFromRunOptions(app, service, ns string, opts structs.P
 	}
 
 	if opts.MemoryLimit != nil {
+		if opts.Memory == nil {
+			delete(s.Containers[0].Resources.Requests, "memory")
+		}
 		if s.Containers[0].Resources.Limits == nil {
 			s.Containers[0].Resources.Limits = ac.ResourceList{}
 		}
