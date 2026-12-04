@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"bytes"
+	"compress/gzip"
 	"fmt"
 	"io"
 	"net/url"
@@ -525,7 +526,9 @@ func BuildsCancel(rack sdk.Interface, c *stdcli.Context) error {
 func BuildsExport(rack sdk.Interface, c *stdcli.Context) error {
 	var w io.Writer
 
-	if file := c.String("file"); file != "" {
+	file := c.String("file")
+
+	if file != "" {
 		f, err := os.Create(file)
 		if err != nil {
 			return err
@@ -542,11 +545,40 @@ func BuildsExport(rack sdk.Interface, c *stdcli.Context) error {
 
 	c.Startf("Exporting build")
 
-	if err := rack.BuildExport(app(c), c.Arg(0), w); err != nil {
+	if err := buildExport(rack, app(c), c.Arg(0), w); err != nil {
+		if fi, err := os.Lstat(file); err == nil && fi.Mode().IsRegular() {
+			os.Remove(file)
+		}
 		return err
 	}
 
 	return c.OK()
+}
+
+func buildExport(rack sdk.Interface, app, id string, w io.Writer) error {
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+
+	go func() {
+		gz, err := gzip.NewReader(pr)
+		if err == nil {
+			_, err = io.Copy(io.Discard, gz) //nolint:gosec // output is discarded
+		}
+		if err != nil {
+			err = fmt.Errorf("invalid build export: %w", err)
+		}
+		pr.CloseWithError(err)
+		done <- err
+	}()
+
+	err := rack.BuildExport(app, id, io.MultiWriter(w, pw))
+	pw.CloseWithError(err)
+
+	if cerr := <-done; err == nil {
+		err = cerr
+	}
+
+	return err
 }
 
 func BuildsImport(rack sdk.Interface, c *stdcli.Context) error {
