@@ -56,17 +56,33 @@ locals {
     "k8s-app" : "cluster-autoscaler",
   }
 
-  # CAS/Karpenter coexistence logic
-  has_additional_groups = length(var.additional_node_groups) > 0
-
-  # CAS replicas: 0 when Karpenter + no additional groups, 1 otherwise
-  cas_replicas = var.karpenter_enabled && !local.has_additional_groups ? 0 : 1
-
   # Build --nodes flags for each additional node group ASG (used in Karpenter mode)
   cas_additional_nodes_args = [
     for key, ng in aws_eks_node_group.cluster_additional :
     "--nodes=${ng.scaling_config[0].min_size}:${ng.scaling_config[0].max_size}:${ng.resources[0].autoscaling_groups[0].name}"
   ]
+
+  # Karpenter mode: system node groups only grow and the build group only shrinks;
+  # cas_scale_down_tags restores default removal on the build and additional groups
+  cas_karpenter_args = concat(
+    [
+      for ng in aws_eks_node_group.cluster :
+      "--nodes=${ng.scaling_config[0].min_size}:${ng.scaling_config[0].max_size}:${ng.resources[0].autoscaling_groups[0].name}"
+    ],
+    var.build_node_enabled ? ["--nodes=0:0:${aws_eks_node_group.cluster-build[0].resources[0].autoscaling_groups[0].name}"] : [],
+    local.cas_additional_nodes_args,
+    [
+      "--scale-down-unneeded-time=87600h",
+      "--scale-down-unready-time=87600h",
+      "--max-bulk-soft-taint-count=0",
+      "--new-pod-scale-up-delay=60s",
+    ]
+  )
+
+  cas_scale_down_tags = var.karpenter_enabled ? {
+    "k8s.io/cluster-autoscaler/node-template/autoscaling-options/scaledownunneededtime" = "10m"
+    "k8s.io/cluster-autoscaler/node-template/autoscaling-options/scaledownunreadytime"  = "20m"
+  } : {}
 
   # Base CAS flags (shared between all modes)
   cas_base_args = [
@@ -90,8 +106,8 @@ locals {
 
   # Mode-specific discovery/targeting flag
   cas_discovery_args = var.karpenter_enabled ? (
-    # Karpenter mode: explicit ASG targeting for additional groups only
-    local.cas_additional_nodes_args
+    # Karpenter mode: explicit ASG targeting
+    local.cas_karpenter_args
     ) : (
     # CAS mode: auto-discovery (current behavior)
     [
@@ -325,8 +341,6 @@ resource "kubernetes_role_binding" "autoscaler" {
 }
 
 resource "kubernetes_pod_disruption_budget_v1" "autoscaler" {
-  count = local.cas_replicas > 0 ? 1 : 0
-
   metadata {
     name      = "cluster-autoscaler"
     namespace = "kube-system"
@@ -359,7 +373,7 @@ resource "kubernetes_deployment" "autoscaler" {
   }
 
   spec {
-    replicas = local.cas_replicas
+    replicas = 1
 
     selector {
       match_labels = {
