@@ -62,8 +62,8 @@ func TestAppsCancel(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
 		fxapp := fxApp()
 		fxrelease := fxRelease()
+		i.On("AppGet", "app1").Return(fxapp, nil).Twice()
 		i.On("AppCancel", "app1").Return(nil)
-		i.On("ReleaseList", fxapp.Name, structs.ReleaseListOptions{Limit: options.Int(1)}).Return(fxReleaseList(), nil)
 		i.On("ReleaseGet", "app1", fxrelease.Id).Return(fxRelease(), nil)
 		i.On("ReleaseCreate", fxapp.Name, structs.ReleaseCreateOptions{
 			Build: &fxrelease.Build, Description: &fxrelease.Description, Env: &fxrelease.Env},
@@ -83,8 +83,87 @@ func TestAppsCancel(t *testing.T) {
 	})
 }
 
+func TestAppsCancelRestoredRelease(t *testing.T) {
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		fxrelease := fxRelease()
+		i.On("AppGet", "app1").Return(fxAppCancel("updating", "release2"), nil).Once()
+		i.On("AppCancel", "app1").Return(nil)
+		i.On("AppGet", "app1").Return(fxAppCancel("rollback", "release2"), nil).Once()
+		i.On("AppGet", "app1").Return(fxAppCancel("rollback", "release1"), nil)
+		i.On("ReleaseGet", "app1", "release1").Return(fxrelease, nil)
+		i.On("ReleaseCreate", "app1", structs.ReleaseCreateOptions{
+			Build: &fxrelease.Build, Description: &fxrelease.Description, Env: &fxrelease.Env},
+		).Return(nil, nil)
+
+		res, err := testExecute(e, "apps cancel app1", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code)
+		res.RequireStderr(t, []string{""})
+		res.RequireStdout(t, []string{"Cancelling deployment of app1...", "Rewriting last active release...", "OK"})
+	})
+}
+
+func TestAppsCancelStaleRead(t *testing.T) {
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		fxrelease := fxRelease()
+		i.On("AppGet", "app1").Return(fxAppCancel("running", "release1"), nil).Once()
+		i.On("AppCancel", "app1").Return(nil)
+		i.On("AppGet", "app1").Return(fxAppCancel("rollback", "release2"), nil).Twice()
+		i.On("AppGet", "app1").Return(fxAppCancel("running", "release1"), nil)
+		i.On("ReleaseGet", "app1", "release1").Return(fxrelease, nil)
+		i.On("ReleaseCreate", "app1", structs.ReleaseCreateOptions{
+			Build: &fxrelease.Build, Description: &fxrelease.Description, Env: &fxrelease.Env},
+		).Return(nil, nil)
+
+		res, err := testExecute(e, "apps cancel app1", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code)
+		res.RequireStderr(t, []string{""})
+		res.RequireStdout(t, []string{"Cancelling deployment of app1...", "Rewriting last active release...", "OK"})
+	})
+}
+
+func TestAppsCancelTransientRunning(t *testing.T) {
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		fxrelease := fxRelease()
+		i.On("AppGet", "app1").Return(fxAppCancel("updating", "release2"), nil).Once()
+		i.On("AppCancel", "app1").Return(nil)
+		i.On("AppGet", "app1").Return(fxAppCancel("running", "release2"), nil).Once()
+		i.On("AppGet", "app1").Return(fxAppCancel("rollback", "release1"), nil)
+		i.On("ReleaseGet", "app1", "release1").Return(fxrelease, nil)
+		i.On("ReleaseCreate", "app1", structs.ReleaseCreateOptions{
+			Build: &fxrelease.Build, Description: &fxrelease.Description, Env: &fxrelease.Env},
+		).Return(nil, nil)
+
+		res, err := testExecute(e, "apps cancel app1", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code)
+		res.RequireStderr(t, []string{""})
+		res.RequireStdout(t, []string{"Cancelling deployment of app1...", "Rewriting last active release...", "OK"})
+	})
+}
+
+func TestAppsCancelFirstDeploy(t *testing.T) {
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		i.On("AppGet", "app1").Return(fxAppCancel("updating", "release1"), nil).Once()
+		i.On("AppCancel", "app1").Return(nil)
+		i.On("AppGet", "app1").Return(fxAppCancel("rollback", ""), nil)
+
+		res, err := testExecute(e, "apps cancel app1", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code)
+		res.RequireStderr(t, []string{""})
+		res.RequireStdout(t, []string{"Cancelling deployment of app1...", "Rewriting last active release...", "OK"})
+	})
+}
+
+func fxAppCancel(status, release string) *structs.App {
+	return &structs.App{Name: "app1", Generation: "3", Release: release, Status: status}
+}
+
 func TestAppsCancelError(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		i.On("AppGet", "app1").Return(fxApp(), nil)
 		i.On("AppCancel", "app1").Return(fmt.Errorf("err1"))
 
 		res, err := testExecute(e, "apps cancel app1", nil)

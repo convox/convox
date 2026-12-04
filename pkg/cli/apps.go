@@ -3,6 +3,7 @@ package cli
 import (
 	"compress/gzip"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/convox/convox/pkg/common"
 	"github.com/convox/convox/pkg/options"
@@ -119,14 +121,45 @@ func AppsCancel(rack sdk.Interface, c *stdcli.Context) error {
 
 	c.Writef("Cancelling deployment of <app>%s</app>...\n", aname)
 
+	a, err := rack.AppGet(aname)
+	if err != nil {
+		return err
+	}
+
 	if err := rack.AppCancel(aname); err != nil {
 		return err
 	}
 
 	c.Writef("Rewriting last active release...\n")
 
-	rl, err := common.ReleaseLatest(rack, aname)
+	release := a.Release
 
+	// V3 reports the cancelled release until the rollback swaps it back.
+	// Generation 2 stacks output the last completed release throughout.
+	if a.Generation == "3" {
+		err := common.Wait(WaitDuration, 5*time.Minute, 2, func() (bool, error) {
+			b, err := rack.AppGet(aname)
+			if err != nil {
+				return false, err
+			}
+
+			release = b.Release
+
+			return b.Status == "running" || (a.Status == "updating" && b.Release != a.Release), nil
+		})
+		if errors.Is(err, common.ErrWaitTimeout) {
+			return fmt.Errorf("%s is still rolling back after 5m, the last active release was not rewritten", aname)
+		}
+		if err != nil {
+			return err
+		}
+	}
+
+	if release == "" {
+		return c.OK()
+	}
+
+	rl, err := rack.ReleaseGet(aname, release)
 	if err != nil {
 		return fmt.Errorf("failed to fetch last active release - %s", err.Error())
 	}
