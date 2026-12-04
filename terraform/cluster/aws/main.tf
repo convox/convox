@@ -303,7 +303,7 @@ module "asg_tags_build" {
   count = var.build_node_enabled ? 1 : 0
 
   asg_name = aws_eks_node_group.cluster-build[0].resources[0].autoscaling_groups[0].name
-  asg_tags = local.tags
+  asg_tags = merge(local.tags, local.cas_scale_down_tags)
 }
 
 resource "aws_autoscaling_group_tag" "cluster-build" {
