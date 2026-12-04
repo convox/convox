@@ -359,6 +359,21 @@ func TestParamsYAML_RegexAcceptsValidInputs(t *testing.T) {
 			{"westus2", true},
 			{"east-us", false},
 		},
+		"azure/nginx_additional_config": {
+			{"proxy-read-timeout=300", true},
+			{"proxy-read-timeout=300,proxy-send-timeout=300", true},
+			{"http-snippet=max_headers 2000;", true},
+			{"proxy-read-timeout=300,http-snippet=max_headers 2000;", true},
+			{"proxy-read-timeout=300=1", false},
+			{"nginx.ingress.kubernetes.io/proxy-body-size=100m", false},
+			{"proxy-read-timeout=300 ", false},
+			{"proxy-read-timeout= 300", false},
+			{"proxy-read-timeout=300, proxy-send-timeout=300", false},
+			{"proxy-read-timeout", false},
+			{"proxy-read-timeout=", false},
+			{"proxy-read-timeout=300,", false},
+			{"", false},
+		},
 		// DO
 		"do/node_type": {
 			{"s-2vcpu-4gb", true},

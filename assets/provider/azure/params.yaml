@@ -79,9 +79,10 @@ Groups:
         sideNote: Not set by default
         optional: true
         type: string
-        regex: ^([^=\s,]+=[^\s,]+)(,[^=\s,]+=[^\s,]+)*$
-        description: Additional Nginx configuration as comma-separated key=value pairs
-          &l &i e.g. &i key1=value1,key2=value2 &l
+        regex: ^([-._a-zA-Z0-9]+=[^=\s,]+(\s+[^=\s,]+)*)(,[-._a-zA-Z0-9]+=[^=\s,]+(\s+[^=\s,]+)*)*$
+        description: Additional Nginx configuration as comma-separated key=value pairs.
+          A value can contain spaces, but not a comma or an equals sign &l &i e.g. &i
+          key1=value1,key2=value2 &l
       - name: nginx_image
         default: "null"
         sideNote: Default Nginx image unless set
