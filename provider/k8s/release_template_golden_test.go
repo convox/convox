@@ -140,6 +140,7 @@ func goldenCases(p *Provider, m *manifest.Manifest, a *structs.App) []goldenCase
 			cs = append(cs, goldenCase{t + " " + res.Name, "resource/" + t, map[string]interface{}{
 				"App": a.Name, "Namespace": ns, "Name": res.Name, "Parameters": res.Options, "Rack": "rack",
 				"Host": conn.Host, "Port": conn.Port, "User": conn.UserName, "Password": conn.Password, "Database": conn.Database,
+				"SSLMode": "require",
 			}})
 		}
 	}
