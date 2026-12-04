@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -448,11 +449,11 @@ func validateServiceScale(s *Service) []error {
 		}
 	}
 
-	if effMin == 0 && !autoscaleCanScaleToZero(a) {
+	if effMin == 0 && !autoscaleCanScaleToZero(a, s.Scale.Keda) {
 		errs = append(errs, fmt.Errorf(
-			"service %s: scale.min: 0 combined with only always-active autoscale triggers (cpu/memory/cron) will never scale to zero; "+
-				"KEDA's cpu/memory/cron scalers are always active. Add scale.autoscale.queueDepth, scale.autoscale.gpuUtilization, "+
-				"or a scale.autoscale.custom[] prometheus/external trigger, or raise scale.min to 1.",
+			"service %s: scale.min: 0 combined with only always-active autoscale triggers (cpu/memory) will never scale to zero; "+
+				"add scale.autoscale.queueDepth, scale.autoscale.gpuUtilization, or a scale.autoscale.custom[] trigger such as prometheus or cron, "+
+				"or raise scale.min to 1",
 			s.Name,
 		))
 	}
@@ -464,22 +465,21 @@ func invalidPercent(v float64) bool {
 	return math.IsNaN(v) || v <= 0 || v > 100
 }
 
-// autoscaleCanScaleToZero returns true when the autoscale spec contains at
-// least one trigger type that KEDA's scale_handler will let drop to zero.
-// KEDA's cpu, memory, and cron scalers are always-active (IsActive=true
-// unconditionally), so a service configured with only those never scales to
-// zero regardless of scale.min. Returns false when the config is made up
-// entirely of always-active triggers.
-func autoscaleCanScaleToZero(a *ServiceAutoscale) bool {
+// KEDA keeps a ScaledObject active while every trigger is cpu or memory, so it never reaches zero.
+func autoscaleCanScaleToZero(a *ServiceAutoscale, k *ServiceScaleKeda) bool {
 	if a == nil {
 		return false
 	}
 	if a.GpuUtilization != nil || a.QueueDepth != nil {
 		return true
 	}
-	for i := range a.Custom {
-		t := strings.ToLower(a.Custom[i].Type)
-		if t != "cpu" && t != "memory" && t != "cron" {
+	triggers := a.Custom
+	if k != nil {
+		triggers = slices.Concat(a.Custom, k.Triggers)
+	}
+	for i := range triggers {
+		t := strings.ToLower(triggers[i].Type)
+		if t != "cpu" && t != "memory" {
 			return true
 		}
 	}
