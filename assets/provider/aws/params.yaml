@@ -291,7 +291,7 @@ Groups:
       - name: disable_convox_resolver
         default: "false"
         type: boolean
-        description: "Turns off the Convox DNS resolver and lets Kubernetes handle name lookups instead. Recommended when you use &i proxy_protocol=true &i with internal routing, so internal addresses resolve reliably."
+        description: "Turns off the Convox DNS resolver and lets Kubernetes handle name lookups instead, so .local Service names stop resolving. Before 3.26.2, Racks with &i proxy_protocol=true &i needed it for calls between Services through Rack hostnames; from 3.26.2 the Convox resolver sends those calls through the load balancer."
   - name: Performance & Scaling
     order: 4
     params:
