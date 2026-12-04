@@ -241,6 +241,55 @@ resource "aws_security_group_rule" "cluster_private_api_access" {
   description       = "Private API access from ${each.value}"
 }
 
+resource "null_resource" "cni_eni_cleanup" {
+  depends_on = [aws_security_group.cluster, aws_subnet.private, aws_subnet.public]
+
+  triggers = {
+    name      = var.name
+    owned_vpc = var.vpc_id == "" ? "true" : "false"
+    region    = data.aws_region.current.name
+    vpc_id    = local.vpc_id
+  }
+
+  provisioner "local-exec" {
+    when    = destroy
+    command = <<-EOF
+      N="${self.triggers.name}"
+      R="${self.triggers.region}"
+      V="${self.triggers.vpc_id}"
+      if aws eks describe-cluster --region "$R" --name "$N" >/dev/null 2>&1; then
+        echo "EKS cluster $N still exists, skipping network interface cleanup"
+        exit 0
+      fi
+      enis() {
+        aws ec2 describe-network-interfaces --region "$R" --filters "Name=vpc-id,Values=$V" "Name=status,Values=available" "Name=description,Values=aws-K8S-*" "Name=tag:cluster.k8s.amazonaws.com/name,Values=$N" --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
+      }
+      sgs() {
+        aws ec2 describe-security-groups --region "$R" --filters "Name=vpc-id,Values=$V" "Name=tag:aws:eks:cluster-name,Values=$N" --query 'SecurityGroups[].GroupId' --output text
+      }
+      for ENI in $(enis); do
+        echo "deleting leaked network interface $ENI"
+        aws ec2 delete-network-interface --region "$R" --network-interface-id "$ENI" || true
+      done
+      for i in $(seq 15); do
+        SGS=$(sgs)
+        [ -z "$SGS" ] && break
+        for SG in $SGS; do
+          echo "deleting leftover EKS security group $SG"
+          aws ec2 delete-security-group --region "$R" --group-id "$SG" || true
+        done
+        sleep 60
+      done
+      LEFT=$(echo $(enis) $(sgs))
+      if [ "${self.triggers.owned_vpc}" = "true" ] && [ -n "$LEFT" ]; then
+        echo "could not delete $LEFT in $V, delete them and retry the uninstall" >&2
+        exit 1
+      fi
+      true
+    EOF
+  }
+}
+
 resource "null_resource" "network" {
   depends_on = [
     aws_internet_gateway.nodes,
@@ -255,6 +304,7 @@ resource "null_resource" "network" {
     aws_subnet.private,
     aws_subnet.public,
     aws_vpc.nodes,
+    null_resource.cni_eni_cleanup,
   ]
 
   provisioner "local-exec" {
