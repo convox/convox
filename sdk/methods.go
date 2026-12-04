@@ -1263,6 +1263,19 @@ func (c *Client) SystemGet() (*structs.System, error) {
 	return v, err
 }
 
+func (c *Client) SystemCost(opts structs.SystemCostOptions) (*structs.SystemCost, error) {
+	ro, err := stdsdk.MarshalOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+
+	var v *structs.SystemCost
+	if err := c.Get("/system/cost", ro, &v); err != nil {
+		return nil, err
+	}
+	return v, nil
+}
+
 // skipcq
 func (*Client) SystemInstall(w io.Writer, opts structs.SystemInstallOptions) (string, error) {
 	err := fmt.Errorf("not available via api")

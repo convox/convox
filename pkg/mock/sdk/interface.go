@@ -2296,6 +2296,29 @@ func (_m *Interface) SystemAuditLogs(opts structs.LogsOptions) (io.ReadCloser, e
 	return r0, r1
 }
 
+// SystemCost provides a mock function with given fields: opts
+func (_m *Interface) SystemCost(opts structs.SystemCostOptions) (*structs.SystemCost, error) {
+	ret := _m.Called(opts)
+
+	var r0 *structs.SystemCost
+	if rf, ok := ret.Get(0).(func(structs.SystemCostOptions) *structs.SystemCost); ok {
+		r0 = rf(opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*structs.SystemCost)
+		}
+	}
+
+	var r1 error
+	if rf, ok := ret.Get(1).(func(structs.SystemCostOptions) error); ok {
+		r1 = rf(opts)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // SystemGet provides a mock function with given fields:
 func (_m *Interface) SystemGet() (*structs.System, error) {
 	ret := _m.Called()

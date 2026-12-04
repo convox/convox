@@ -1733,6 +1733,29 @@ func (_m *MockProvider) Start() error {
 	return r0
 }
 
+// SystemCost provides a mock function with given fields: opts
+func (_m *MockProvider) SystemCost(opts SystemCostOptions) (*SystemCost, error) {
+	ret := _m.Called(opts)
+
+	var r0 *SystemCost
+	if rf, ok := ret.Get(0).(func(SystemCostOptions) *SystemCost); ok {
+		r0 = rf(opts)
+	} else {
+		if ret.Get(0) != nil {
+			r0 = ret.Get(0).(*SystemCost)
+		}
+	}
+
+	var r1 error
+	if rf, ok := ret.Get(1).(func(SystemCostOptions) error); ok {
+		r1 = rf(opts)
+	} else {
+		r1 = ret.Error(1)
+	}
+
+	return r0, r1
+}
+
 // SystemGet provides a mock function with given fields:
 func (_m *MockProvider) SystemGet() (*System, error) {
 	ret := _m.Called()

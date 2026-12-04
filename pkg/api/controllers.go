@@ -2163,6 +2163,24 @@ func (s *Server) SystemGet(c *stdapi.Context) error {
 	return c.RenderJSON(v)
 }
 
+func (s *Server) SystemCost(c *stdapi.Context) error {
+	if err := s.hook("SystemCostValidate", c); err != nil {
+		return err
+	}
+
+	var opts structs.SystemCostOptions
+	if err := stdapi.UnmarshalOptions(c.Request(), &opts); err != nil {
+		return err
+	}
+
+	v, err := s.provider(c).WithContext(contextFrom(c)).SystemCost(opts)
+	if err != nil {
+		return err
+	}
+
+	return c.RenderJSON(v)
+}
+
 func (*Server) SystemInstall(_ *stdapi.Context) error {
 	return stdapi.Errorf(404, "not available via api")
 }

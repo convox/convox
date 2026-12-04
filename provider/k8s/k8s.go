@@ -494,14 +494,11 @@ func (p *Provider) Start() error {
 	}
 
 	if p.costTrackingEnabled() {
-		leaseNs := p.Namespace
-		if err := RunUsingLeaderElection(context.Background(), leaseNs, budgetLeaseName, p.Cluster, p.runBudgetAccumulator, func() {
-			identity, _ := os.Hostname()
-			fmt.Printf("ns=budget_accumulator at=lost_leadership at_time=%s identity=%q\n",
-				time.Now().UTC().Format(time.RFC3339), identity)
-		}); err != nil {
-			_ = log.Errorf("budget accumulator elector failed to start: %v", err)
+		elect := func(onStarted func(context.Context), onStopped func()) error {
+			return RunUsingLeaderElection(context.Background(), p.Namespace, budgetLeaseName, p.Cluster, onStarted, onStopped)
 		}
+
+		go campaign("budget_accumulator", elect, p.runBudgetAccumulator)
 	}
 
 	return log.Success()

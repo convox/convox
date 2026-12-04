@@ -106,7 +106,7 @@ func captureStdout(t *testing.T, fn func()) string {
 }
 
 func TestCampaignRestartsWithoutOverlap(t *testing.T) {
-	var active, terms int32
+	var active, overlap, terms int32
 
 	elections := 0
 
@@ -129,8 +129,10 @@ func TestCampaignRestartsWithoutOverlap(t *testing.T) {
 		return nil
 	}
 
-	campaign(elect, func(ctx context.Context) {
-		require.Equal(t, int32(1), atomic.AddInt32(&active, 1))
+	campaign("test", elect, func(ctx context.Context) {
+		if atomic.AddInt32(&active, 1) > 1 {
+			atomic.StoreInt32(&overlap, 1)
+		}
 		atomic.AddInt32(&terms, 1)
 		<-ctx.Done()
 		time.Sleep(30 * time.Millisecond)
@@ -139,6 +141,7 @@ func TestCampaignRestartsWithoutOverlap(t *testing.T) {
 
 	require.Equal(t, int32(3), atomic.LoadInt32(&terms))
 	require.Equal(t, int32(0), atomic.LoadInt32(&active))
+	require.Zero(t, atomic.LoadInt32(&overlap))
 }
 
 func boundClaim(name, requested, capacity string, conditions ...ac.PersistentVolumeClaimConditionType) *ac.PersistentVolumeClaim {
