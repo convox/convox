@@ -703,15 +703,8 @@ func TestValidateRejectsNegativeCountForm(t *testing.T) {
 	}
 }
 
-func TestValidateRejectsCronOnlyAtZero(t *testing.T) {
-	y := `services:
-  svc:
-    build: .
-    scale:
-      min: 0
-      max: 5
-      autoscale:
-        custom:
+func TestValidateScaleMinZeroTriggers(t *testing.T) {
+	cron := `
         - type: cron
           name: business-hours
           metadata:
@@ -720,11 +713,52 @@ func TestValidateRejectsCronOnlyAtZero(t *testing.T) {
             end: 0 17 * * 1-5
             desiredReplicas: "1"
 `
-	m, err := manifest.Load([]byte(y), map[string]string{})
-	require.NoError(t, err)
-	err = m.Validate()
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "always-active autoscale triggers")
+	cases := []struct {
+		name    string
+		scale   string
+		wantErr string
+	}{
+		{
+			name:  "cron only",
+			scale: "      autoscale:\n        custom:" + cron,
+		},
+		{
+			name:  "cpu plus cron",
+			scale: "      autoscale:\n        cpu:\n          threshold: 70\n        custom:" + cron,
+		},
+		{
+			name:  "cpu plus keda cron",
+			scale: "      autoscale:\n        cpu:\n          threshold: 70\n      keda:\n        triggers:" + cron,
+		},
+		{
+			name:  "custom cron plus keda memory",
+			scale: "      autoscale:\n        custom:" + cron + "      keda:\n        triggers:\n        - type: memory\n          metadata:\n            value: \"70\"\n",
+		},
+		{
+			name:    "cpu plus keda memory",
+			scale:   "      autoscale:\n        cpu:\n          threshold: 70\n      keda:\n        triggers:\n        - type: memory\n          metadata:\n            value: \"70\"\n",
+			wantErr: "scale.min: 0 combined with only always-active autoscale triggers",
+		},
+		{
+			name:    "custom memory only",
+			scale:   "      autoscale:\n        custom:\n        - type: Memory\n          metadata:\n            value: \"70\"\n",
+			wantErr: "scale.min: 0 combined with only always-active autoscale triggers",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			y := "services:\n  svc:\n    build: .\n    scale:\n      min: 0\n      max: 5\n" + tc.scale
+			m, err := manifest.Load([]byte(y), map[string]string{})
+			require.NoError(t, err)
+			err = m.Validate()
+			if tc.wantErr == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			require.Contains(t, err.Error(), tc.wantErr)
+		})
+	}
 }
 
 func TestValidateReservedPrefixCaseInsensitive(t *testing.T) {

@@ -1445,7 +1445,7 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 					"actor":   "system",
 					"app":     a.Name,
 					"service": s.Name,
-					"reason":  "scale.min=0 without autoscale fields will keep the service at zero replicas permanently; set scale.autoscale.cpu.threshold or equivalent to enable scale-up",
+					"reason":  "scale.min=0 without autoscale fields will keep the service at zero replicas permanently; raise scale.min, or add a scale.autoscale trigger other than cpu or memory to enable scale-up",
 				},
 			})
 		}
