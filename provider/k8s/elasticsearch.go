@@ -50,7 +50,7 @@ func (p *Provider) RunElasticsearchMaintenance(ec *elastic.Client) {
 		return RunUsingLeaderElection(context.Background(), p.Namespace, elasticsearchLease, p.Cluster, onStarted, onStopped)
 	}
 
-	go campaign(elect, func(ctx context.Context) {
+	go campaign("elastic", elect, func(ctx context.Context) {
 		r := ec.Retainer(p.Name)
 
 		for {
@@ -79,31 +79,6 @@ func (p *Provider) RunElasticsearchMaintenance(ec *elastic.Client) {
 			}
 		}
 	})
-}
-
-// campaign runs work for each term of leadership, and only starts campaigning again
-// once the previous term's work has returned.
-func campaign(elect func(onStarted func(context.Context), onStopped func()) error, work func(context.Context)) {
-	for {
-		done := make(chan struct{})
-		stopped := make(chan struct{})
-
-		err := elect(func(ctx context.Context) {
-			defer close(done)
-			work(ctx)
-		}, func() {
-			close(stopped)
-		})
-		if err != nil {
-			fmt.Printf("ns=elastic at=maintenance error=%q\n", err)
-			return
-		}
-
-		<-stopped
-		<-done
-
-		fmt.Println("ns=elastic at=lost_leadership")
-	}
 }
 
 func (p *Provider) rescheduleElasticsearch(ctx context.Context) {
