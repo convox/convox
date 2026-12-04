@@ -84,48 +84,53 @@ func (p *Provider) cleanUpPodIdentity(app string) error {
 		return nil
 	}
 
-	podIdentityResp, err := p.EKS.ListPodIdentityAssociations(&eks.ListPodIdentityAssociationsInput{
+	var associations []*eks.PodIdentityAssociationSummary
+
+	err := p.EKS.ListPodIdentityAssociationsPages(&eks.ListPodIdentityAssociationsInput{
 		ClusterName: aws.String(p.Name),
 		Namespace:   aws.String(p.Provider.AppNamespace(app)),
+	}, func(page *eks.ListPodIdentityAssociationsOutput, _ bool) bool {
+		associations = append(associations, page.Associations...)
+		return true
 	})
 	if err != nil {
 		return fmt.Errorf("failed to list associated pod identitiy: %s", err)
 	}
 
-	for i := range podIdentityResp.Associations {
-		role := p.getRoleName(app, *podIdentityResp.Associations[i].ServiceAccount)
+	for _, association := range associations {
+		role := p.getRoleName(app, aws.StringValue(association.ServiceAccount))
 
 		rolePolicesResp, err := p.IAM.ListAttachedRolePolicies(&iam.ListAttachedRolePoliciesInput{
 			RoleName: aws.String(role),
 		})
-		if err != nil {
+		switch {
+		case awsErrorCode(err) == iam.ErrCodeNoSuchEntityException:
+		case err != nil:
 			return err
-		}
-
-		for i := range rolePolicesResp.AttachedPolicies {
-			_, err = p.IAM.DetachRolePolicy(&iam.DetachRolePolicyInput{
-				PolicyArn: rolePolicesResp.AttachedPolicies[i].PolicyArn,
-				RoleName:  aws.String(role),
-			})
-			if err != nil {
-				return err
+		default:
+			for _, policy := range rolePolicesResp.AttachedPolicies {
+				_, err = p.IAM.DetachRolePolicy(&iam.DetachRolePolicyInput{
+					PolicyArn: policy.PolicyArn,
+					RoleName:  aws.String(role),
+				})
+				if err != nil && awsErrorCode(err) != iam.ErrCodeNoSuchEntityException {
+					return err
+				}
 			}
-		}
 
-		_, err = p.IAM.DeleteRole(&iam.DeleteRoleInput{
-			RoleName: aws.String(role), // service name is same as sa name
-		})
-		if err != nil {
-			if awsErrorCode(err) != iam.ErrCodeNoSuchEntityException {
+			_, err = p.IAM.DeleteRole(&iam.DeleteRoleInput{
+				RoleName: aws.String(role), // service name is same as sa name
+			})
+			if err != nil && awsErrorCode(err) != iam.ErrCodeNoSuchEntityException {
 				return err
 			}
 		}
 
 		_, err = p.EKS.DeletePodIdentityAssociation(&eks.DeletePodIdentityAssociationInput{
-			AssociationId: podIdentityResp.Associations[i].AssociationId,
-			ClusterName:   podIdentityResp.Associations[i].ClusterName,
+			AssociationId: association.AssociationId,
+			ClusterName:   association.ClusterName,
 		})
-		if err != nil {
+		if err != nil && awsErrorCode(err) != eks.ErrCodeResourceNotFoundException {
 			return err
 		}
 	}

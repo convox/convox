@@ -49,6 +49,17 @@ data "aws_iam_policy_document" "iam_role_manage" {
       "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/convox/*",
     ]
   }
+
+  // IAM authorizes a call on a missing role against its path-less ARN; this lets it answer NoSuchEntity.
+  statement {
+    effect = "Allow"
+    actions = [
+      "iam:ListAttachedRolePolicies",
+    ]
+    resources = [
+      "arn:${data.aws_partition.current.partition}:iam::${data.aws_caller_identity.current.account_id}:role/${var.name}-*",
+    ]
+  }
 }
 
 data "aws_iam_policy_document" "eks_pod_identitiy" {
