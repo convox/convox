@@ -258,7 +258,8 @@ type appDeleteEKS struct {
 	lists int
 }
 
-func (f *appDeleteEKS) ListPodIdentityAssociations(*eks.ListPodIdentityAssociationsInput) (*eks.ListPodIdentityAssociationsOutput, error) {
+func (f *appDeleteEKS) ListPodIdentityAssociationsPages(_ *eks.ListPodIdentityAssociationsInput, fn func(*eks.ListPodIdentityAssociationsOutput, bool) bool) error {
 	f.lists++
-	return &eks.ListPodIdentityAssociationsOutput{}, nil
+	fn(&eks.ListPodIdentityAssociationsOutput{}, true)
+	return nil
 }
