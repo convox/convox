@@ -2570,7 +2570,7 @@ data:
   NAME: app
   PASS: p@ss&w:rd/x
   PORT: "5432"
-  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=disable
+  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=require
   USER: app
 kind: ConfigMap
 metadata:
@@ -2784,7 +2784,7 @@ data:
   NAME: app
   PASS: p@ss&w:rd/x
   PORT: "5432"
-  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=disable
+  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=require
   USER: app
 kind: ConfigMap
 metadata:
@@ -3030,7 +3030,7 @@ data:
   NAME: app
   PASS: p@ss&w:rd/x
   PORT: "5432"
-  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=disable
+  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=require
   USER: app
 kind: ConfigMap
 metadata:
@@ -5885,7 +5885,7 @@ data:
   NAME: app
   PASS: p@ss&w:rd/x
   PORT: "5432"
-  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=disable
+  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=require
   USER: app
 kind: ConfigMap
 metadata:
@@ -6117,7 +6117,7 @@ data:
   NAME: app
   PASS: p@ss&w:rd/x
   PORT: "5432"
-  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=disable
+  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=require
   USER: app
 kind: ConfigMap
 metadata:
@@ -6383,7 +6383,7 @@ data:
   NAME: app
   PASS: p@ss&w:rd/x
   PORT: "5432"
-  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=disable
+  URL: postgres://app:p@ss&w:rd/x@h.rds.amazonaws.com:5432/app?sslmode=require
   USER: app
 kind: ConfigMap
 metadata:

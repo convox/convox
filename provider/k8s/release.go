@@ -1210,6 +1210,11 @@ func (p *Provider) releaseTemplateCustomResource(tid string, a *structs.App, e s
 		ns = p.tidNamespace(tid, a.Name)
 	}
 
+	sslmode := "disable"
+	if conn.RequireTLS {
+		sslmode = "require"
+	}
+
 	params := map[string]interface{}{
 		"App":        a.Name,
 		"Namespace":  ns,
@@ -1221,6 +1226,7 @@ func (p *Provider) releaseTemplateCustomResource(tid string, a *structs.App, e s
 		"User":       conn.UserName,
 		"Password":   conn.Password,
 		"Database":   conn.Database,
+		"SSLMode":    sslmode,
 	}
 
 	data, err := p.RenderTemplate(fmt.Sprintf("resource/%s", r.Type), params)
