@@ -6,6 +6,7 @@ module "k8s" {
   }
 
   docker_hub_authentication      = var.docker_hub_authentication
+  env                            = var.proxy_protocol ? { PROXY_PROTOCOL = "true" } : {}
   image                          = var.image
   internal_router                = var.internal_router
   karpenter_enabled              = var.karpenter_enabled
