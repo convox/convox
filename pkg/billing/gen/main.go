@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	genDate      = "2026-09-28"
+	genDate      = "2026-12-04"
 	docCheckDate = "2026-07-16"
 )
 
@@ -150,6 +150,15 @@ var azureM = map[string]cpuMeta{
 	"Standard_M128ms": {128, 3892},
 }
 
+var azureHPC = map[string]cpuMeta{
+	"Standard_HC44rs":     {44, 352},
+	"Standard_HB120rs_v2": {120, 456},
+	"Standard_HB120rs_v3": {120, 448},
+	"Standard_HB176rs_v4": {176, 768},
+	"Standard_HB368rs_v5": {368, 432},
+	"Standard_HX176rs":    {176, 1408},
+}
+
 type azureFamily struct {
 	name    string
 	comment string
@@ -170,6 +179,7 @@ var azureFamilies = []azureFamily{
 	{"Dls", "// General purpose: Dls and Dlds v5 to v6 (low-memory)", regexp.MustCompile(`^Standard_D\d+ld?s_v[56]$`)},
 	{"Fsv2", "// Compute optimized: Fs v2", regexp.MustCompile(`^Standard_F\d+s_v2$`)},
 	{"Fasv6", "// Compute optimized: Fas v6", regexp.MustCompile(`^Standard_F\d+as_v6$`)},
+	{"FX", "// Compute optimized: FX, FXms v2, FXmds v2 (high memory)", regexp.MustCompile(`^Standard_FX\d+(mds|md?s_v2)$`)},
 	{"Ev3", "// Memory optimized: E and Es v3", regexp.MustCompile(`^Standard_E\d+i?s?_v3$`)},
 	{"Ev4", "// Memory optimized: E, Ed, Es, Eds v4", regexp.MustCompile(`^Standard_E\d+i?d?s?_v4$`)},
 	{"Easv4", "// Memory optimized: Eas v4 (AMD)", regexp.MustCompile(`^Standard_E\d+as_v4$`)},
@@ -181,6 +191,7 @@ var azureFamilies = []azureFamily{
 	{"Lsv2", "// Storage optimized: Ls v2", regexp.MustCompile(`^Standard_L\d+s_v2$`)},
 	{"Lsv3", "// Storage optimized: Ls v3", regexp.MustCompile(`^Standard_L\d+s_v3$`)},
 	{"Lasv3", "// Storage optimized: Las v3 (AMD)", regexp.MustCompile(`^Standard_L\d+as_v3$`)},
+	{"HPC", "// High performance compute: HB v2 to v5, HC, HX", nil},
 	{"NCasT4", "// GPU: NCas T4 v3 (T4)", regexp.MustCompile(`^Standard_NC\d+as_T4_v3$`)},
 	{"NCA100", "// GPU: NC A100 v4 (A100)", regexp.MustCompile(`^Standard_NC\d+ads_A100_v4$`)},
 	{"NDA100", "// GPU: ND A100 v4 (A100)", regexp.MustCompile(`^Standard_ND96(asr_v4|ams_A100_v4|amsr_A100_v4)$`)},
@@ -209,6 +220,7 @@ var azureRatios = []struct {
 	{regexp.MustCompile(`^Standard_E\d+pd?s_v[56]$`), 8},
 	{regexp.MustCompile(`^Standard_D\d+ld?s_v[56]$`), 2},
 	{regexp.MustCompile(`^Standard_L\d+a?s_v[23]$`), 8},
+	{regexp.MustCompile(`^Standard_FX\d+(mds|md?s_v2)$`), 21},
 }
 
 var azureMemDeviants = []struct {
@@ -224,6 +236,7 @@ var azureMemDeviants = []struct {
 	{regexp.MustCompile(`^Standard_D64pd?s_v5$`), 208},
 	{regexp.MustCompile(`^Standard_E32pd?s_v5$`), 208},
 	{regexp.MustCompile(`^Standard_E96pd?s_v6$`), 672},
+	{regexp.MustCompile(`^Standard_FX96md?s_v2$`), 1832},
 }
 
 var (
@@ -350,6 +363,9 @@ func azureFamilyFor(sku string) (string, bool) {
 	if _, ok := azureDv2[sku]; ok {
 		return "Dv2", true
 	}
+	if _, ok := azureHPC[sku]; ok {
+		return "HPC", true
+	}
 	for _, f := range azureFamilies {
 		if f.sel != nil && f.sel.MatchString(sku) {
 			return f.name, true
@@ -414,7 +430,7 @@ func azureMeta(sku string) (int, float64, int, string) {
 	if strings.HasPrefix(sku, "Standard_NC") || strings.HasPrefix(sku, "Standard_ND") || strings.HasPrefix(sku, "Standard_NV") {
 		log.Fatalf("GPU SKU %s selected but missing curated metadata", sku)
 	}
-	for _, cur := range []map[string]cpuMeta{azureBv1, azureBv2t, azureDv2, azureM} {
+	for _, cur := range []map[string]cpuMeta{azureBv1, azureBv2t, azureDv2, azureM, azureHPC} {
 		if m, ok := cur[sku]; ok {
 			return m.vcpu, m.mem, 0, ""
 		}
@@ -524,6 +540,7 @@ var gcpFamilies = []struct {
 	{"m4", "// Memory optimized: M4"},
 	{"z3", "// Storage optimized: Z3"},
 	{"z4d", "// Storage optimized: Z4D (AMD)"},
+	{"z4m", "// Storage optimized: Z4M"},
 }
 
 var gcpGpuTypes = map[string]string{
@@ -538,16 +555,16 @@ var gcpGpuTypes = map[string]string{
 // us-central1, from cloud.google.com/products/compute/pricing and cloud.google.com/spot-vms/pricing.
 // A4 has no on-demand offering; 90.22 is its DWS calendar-mode price.
 var gcpCurated = map[string]billing.InstancePrice{
-	"a3-megagpu-8g":   {OnDemandUsdPerHour: 93.400712807, SpotUsdPerHourFactor: 0.5984, GpuCount: 8, GpuType: "H100", VcpuCount: 208, MemGb: 1872},
-	"a3-ultragpu-8g":  {OnDemandUsdPerHour: 84.806908493, SpotUsdPerHourFactor: 0.5999, GpuCount: 8, GpuType: "H200", VcpuCount: 224, MemGb: 2952},
-	"a4-highgpu-8g":   {OnDemandUsdPerHour: 90.22, SpotUsdPerHourFactor: 0.4393, GpuCount: 8, GpuType: "B200", VcpuCount: 224, MemGb: 3968},
-	"g4-standard-6":   {OnDemandUsdPerHour: 0.64688, SpotUsdPerHourFactor: 0.3741, GpuCount: 1, GpuType: "RTX PRO 6000", VcpuCount: 6, MemGb: 22},
-	"g4-standard-12":  {OnDemandUsdPerHour: 1.29376, SpotUsdPerHourFactor: 0.3741, GpuCount: 1, GpuType: "RTX PRO 6000", VcpuCount: 12, MemGb: 45},
-	"g4-standard-24":  {OnDemandUsdPerHour: 2.58752, SpotUsdPerHourFactor: 0.3741, GpuCount: 1, GpuType: "RTX PRO 6000", VcpuCount: 24, MemGb: 90},
-	"m2-ultramem-208": {OnDemandUsdPerHour: 42.111936, SpotUsdPerHourFactor: 0.16, VcpuCount: 208, MemGb: 5888},
-	"m2-ultramem-416": {OnDemandUsdPerHour: 84.223872, SpotUsdPerHourFactor: 0.16, VcpuCount: 416, MemGb: 11776},
-	"m2-megamem-416":  {OnDemandUsdPerHour: 50.291328, SpotUsdPerHourFactor: 0.1601, VcpuCount: 416, MemGb: 5888},
-	"m2-hypermem-416": {OnDemandUsdPerHour: 67.2576, SpotUsdPerHourFactor: 0.16, VcpuCount: 416, MemGb: 8832},
+	"a3-megagpu-8g":   {OnDemandUsdPerHour: 93.400712807, SpotUsdPerHourFactor: 0.5365, GpuCount: 8, GpuType: "H100", VcpuCount: 208, MemGb: 1872},
+	"a3-ultragpu-8g":  {OnDemandUsdPerHour: 84.806908493, SpotUsdPerHourFactor: 0.5998, GpuCount: 8, GpuType: "H200", VcpuCount: 224, MemGb: 2952},
+	"a4-highgpu-8g":   {OnDemandUsdPerHour: 90.22, SpotUsdPerHourFactor: 0.4832, GpuCount: 8, GpuType: "B200", VcpuCount: 224, MemGb: 3968},
+	"g4-standard-6":   {OnDemandUsdPerHour: 0.64688, SpotUsdPerHourFactor: 0.3862, GpuCount: 1, GpuType: "RTX PRO 6000", VcpuCount: 6, MemGb: 22},
+	"g4-standard-12":  {OnDemandUsdPerHour: 1.29376, SpotUsdPerHourFactor: 0.3862, GpuCount: 1, GpuType: "RTX PRO 6000", VcpuCount: 12, MemGb: 45},
+	"g4-standard-24":  {OnDemandUsdPerHour: 2.58752, SpotUsdPerHourFactor: 0.3862, GpuCount: 1, GpuType: "RTX PRO 6000", VcpuCount: 24, MemGb: 90},
+	"m2-ultramem-208": {OnDemandUsdPerHour: 42.111936, SpotUsdPerHourFactor: 0.1226, VcpuCount: 208, MemGb: 5888},
+	"m2-ultramem-416": {OnDemandUsdPerHour: 84.223872, SpotUsdPerHourFactor: 0.1226, VcpuCount: 416, MemGb: 11776},
+	"m2-megamem-416":  {OnDemandUsdPerHour: 50.291328, SpotUsdPerHourFactor: 0.1227, VcpuCount: 416, MemGb: 5888},
+	"m2-hypermem-416": {OnDemandUsdPerHour: 67.2576, SpotUsdPerHourFactor: 0.1226, VcpuCount: 416, MemGb: 8832},
 }
 
 func genGCP(path string) {
