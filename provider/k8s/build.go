@@ -346,6 +346,33 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 		return errors.WithStack(err)
 	}
 
+	tmp, err := os.MkdirTemp(os.TempDir(), "")
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	defer os.RemoveAll(tmp)
+
+	repo, _, err := p.Engine.RepositoryHost(app)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	user, pass, err := p.Engine.RepositoryAuth(app)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	for _, service := range services {
+
+		from := fmt.Sprintf("docker://%s:%s.%s", repo, service, build.Id)
+		to := fmt.Sprintf("oci-archive:%s/%s.%s.tar", tmp, service, build.Id)
+
+		if out, err := skopeoExec(context.Background(), "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to); err != nil {
+			return errors.Errorf("failed to export image for service %s - %s\n%s", service, err, out)
+		}
+	}
+
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 
@@ -364,34 +391,7 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 		return errors.WithStack(err)
 	}
 
-	tmp, err := os.MkdirTemp(os.TempDir(), "")
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	defer os.Remove(tmp)
-
-	repo, _, err := p.Engine.RepositoryHost(app)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	user, pass, err := p.Engine.RepositoryAuth(app)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-
-	for _, service := range services {
-
-		from := fmt.Sprintf("docker://%s:%s.%s", repo, service, build.Id)
-		to := fmt.Sprintf("oci-archive:%s/%s.%s.tar", tmp, service, build.Id)
-
-		if err := exec.Command("skopeo", "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to).Run(); err != nil { //nolint:gosec // fixed argv; refs derive from rack build records
-			return errors.WithStack(err)
-		}
-	}
-
-	filepath.Walk(tmp, func(file string, fi os.FileInfo, err error) error {
+	err = filepath.Walk(tmp, func(file string, fi os.FileInfo, err error) error {
 		if err != nil {
 			return err
 		}
@@ -416,6 +416,7 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 			if err != nil {
 				return err
 			}
+			defer data.Close()
 
 			// skipcq
 			if _, err := io.Copy(tw, data); err != nil {
@@ -425,6 +426,9 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 
 		return nil
 	})
+	if err != nil {
+		return errors.WithStack(err)
+	}
 
 	if err := tw.Close(); err != nil {
 		return errors.WithStack(err)
@@ -775,6 +779,8 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 	if err != nil {
 		return nil, fmt.Errorf("failed to create img tmp directory - %s", err.Error())
 	}
+
+	defer os.RemoveAll(tmp)
 
 	for {
 		header, err := tr.Next()
