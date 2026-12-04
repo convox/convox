@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"strings"
 
+	"github.com/convox/convox/pkg/options"
 	"github.com/convox/stdapi"
 )
 
@@ -80,6 +81,14 @@ func (s *Server) ReleasePromoteValidate(c *stdapi.Context) error {
 		if r.Created.Before(or.Created) {
 			return stdapi.Errorf(http.StatusBadRequest, "can not promote an older release, try rollback")
 		}
+	}
+
+	return nil
+}
+
+func (s *Server) SystemCostValidate(_ *stdapi.Context) error {
+	if options.GetFeatureGates()[options.FeatureGateTid] {
+		return stdapi.Errorf(http.StatusForbidden, "node pool cost is not available on this rack")
 	}
 
 	return nil

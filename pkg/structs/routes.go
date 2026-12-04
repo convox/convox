@@ -83,6 +83,7 @@ func init() {
 	routes["ServiceTriggersThresholdSet"] = "POST /apps/{app}/services/{service}/triggers/threshold"
 	routes["ServiceUpdate"] = "PUT /apps/{app}/services/{name}"
 	routes["SystemGet"] = "GET /system"
+	routes["SystemCost"] = "GET /system/cost"
 	routes["SystemLogs"] = "SOCKET /system/logs"
 	routes["SystemInstall"] = ""
 	routes["SystemMetrics"] = "GET /system/metrics"

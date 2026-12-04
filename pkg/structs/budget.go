@@ -108,6 +108,38 @@ type AppCostOptions struct {
 	End   *string `query:"end"`
 }
 
+type SystemCost struct {
+	MonthStart          time.Time          `json:"month-start"`
+	AsOf                time.Time          `json:"as-of"`
+	SpendUsd            float64            `json:"spend-usd"`
+	Pools               []NodePoolCostLine `json:"pools"`
+	PricingSource       string             `json:"pricing-source"`
+	PricingTableVersion string             `json:"pricing-table-version"`
+	WarningCount        int                `json:"warning-count,omitempty"`
+	TrackingEnabled     bool               `json:"tracking-enabled,omitempty"`
+	RangeStart          string             `json:"range-start,omitempty"`
+	RangeEnd            string             `json:"range-end,omitempty"`
+	HistoryStart        string             `json:"history-start,omitempty"`
+}
+
+type NodePoolCostLine struct {
+	Pool         string  `json:"pool"`
+	Label        string  `json:"label,omitempty"`
+	InstanceType string  `json:"instance-type"`
+	CapacityType string  `json:"capacity-type"`
+	Nodes        int     `json:"nodes"`
+	NodeHours    float64 `json:"node-hours"`
+	SpendUsd     float64 `json:"spend-usd"`
+	AppsUsd      float64 `json:"apps-usd"`
+	OtherUsd     float64 `json:"other-usd"`
+	IdleUsd      float64 `json:"idle-usd"`
+}
+
+type SystemCostOptions struct {
+	Start *string `query:"start"`
+	End   *string `query:"end"`
+}
+
 type ServiceCostLine struct {
 	Service      string  `json:"service"`
 	GpuHours     float64 `json:"gpu-hours"`

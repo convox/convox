@@ -15,6 +15,7 @@ import (
 
 	"github.com/convox/convox/pkg/audit"
 	"github.com/convox/convox/pkg/billing"
+	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/structs"
 	"github.com/pkg/errors"
 	v1 "k8s.io/api/core/v1"
@@ -656,12 +657,14 @@ func (p *Provider) accumulateBudgetTick(ctx context.Context) error {
 	}
 
 	now := time.Now().UTC()
+	appNamespaces := map[string]bool{}
 
 	for i := range ns.Items {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
 		n := &ns.Items[i]
+		appNamespaces[n.Name] = true
 		app := n.Labels["app"]
 		if app == "" {
 			continue
@@ -670,6 +673,13 @@ func (p *Provider) accumulateBudgetTick(ctx context.Context) error {
 			fmt.Printf("ns=budget_accumulator app=%s error=%q\n", app, err)
 		}
 	}
+
+	if !p.FeatureGates[options.FeatureGateTid] {
+		if err := p.accumulateNodeCost(ctx, now, appNamespaces); err != nil {
+			fmt.Printf("ns=budget_accumulator at=node_cost error=%q\n", err)
+		}
+	}
+
 	return nil
 }
 
@@ -697,6 +707,9 @@ func (p *Provider) accumulateBudgetApp(ctx context.Context, app string, now time
 		if err != nil {
 			fmt.Printf("ns=budget_accumulator at=state_parse app=%s error=%q\n", app, err)
 			state = nil
+		}
+		if state != nil && state.CurrentMonthSpendAsOf.After(now) {
+			return nil
 		}
 		if state == nil {
 			state = &structs.AppBudgetState{MonthStart: startOfMonth(now), CurrentMonthSpendAsOf: now}
