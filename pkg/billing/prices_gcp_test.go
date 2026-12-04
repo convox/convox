@@ -48,7 +48,7 @@ func TestGcpPriceTable_FamilyCoverage(t *testing.T) {
 		"c3", "c3d", "c4", "c4a", "c4d", "t2a", "t2d",
 		"c2", "c2d", "h3", "c4n",
 		"m1", "m2", "m3", "m4",
-		"z3", "z4d",
+		"z3", "z4d", "z4m",
 	}
 	for _, fam := range families {
 		found := false
