@@ -1451,7 +1451,10 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 		}
 
 		ipsBlocks, ipsNames, err := renderImagePullSecrets(a.Name, p.AppNamespace(a.Name), &s, func(k string) (string, bool) {
-			v, ok := env[k]
+			if v, ok := env[k]; ok {
+				return v, true
+			}
+			v, ok := e[k]
 			return v, ok
 		})
 		if err != nil {
@@ -1459,8 +1462,13 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 		}
 		items = append(items, ipsBlocks...)
 
+		annotations := s.AnnotationsMap()
+		if environmentScoped(a) {
+			annotations["convox.com/environment-scope"] = "service"
+		}
+
 		params := map[string]interface{}{
-			"Annotations":            s.AnnotationsMap(),
+			"Annotations":            annotations,
 			"App":                    a,
 			"Environment":            env,
 			"MaxSurge":               max - 100,

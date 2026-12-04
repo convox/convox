@@ -5,6 +5,8 @@ const (
 	AppParamBuildCpu    = "BuildCpu"
 	AppParamBuildMem    = "BuildMem"
 	AppParamBuildArch   = "BuildArch"
+
+	AppParamEnvironmentScope = "EnvironmentScope"
 )
 
 var reservedAppNames = map[string]bool{"rack": true, "system": true}
