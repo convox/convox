@@ -441,7 +441,7 @@ Groups:
         default: "50"
         type: integer
         description: "Cluster Autoscaler removes a node only when the CPU and memory requested on it are both below this percentage of what the node can hold."
-        sideNote: "Raise it to pack nodes tighter after cutting pod requests. Higher values move pods more often."
+        sideNote: "Raise it to pack nodes tighter after cutting pod requests. Higher values move pods more often. Does not apply to GPU nodes, which the autoscaler judges on GPU requests against its own 50% threshold."
         allowedMinValue: 1
         allowedMaxValue: 100
       - name: pdb_default_min_available_percentage

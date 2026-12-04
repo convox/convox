@@ -8,7 +8,11 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/hashicorp/hcl/v2"
+	"github.com/hashicorp/hcl/v2/hclsyntax"
 	"github.com/zclconf/go-cty/cty"
+	"github.com/zclconf/go-cty/cty/function"
+	"github.com/zclconf/go-cty/cty/function/stdlib"
 )
 
 func captureStderr(t *testing.T, fn func()) string {
@@ -1674,9 +1678,50 @@ func TestScaleDownUtilizationPercentageWired(t *testing.T) {
 	if !passed {
 		t.Errorf("%s: no module \"cluster\"", mainPath)
 	}
+}
 
-	autoscaler := string(mustReadFile(t, "../../terraform/cluster/aws/autoscaler.tf"))
-	if !strings.Contains(autoscaler, "var."+scaleDownUtilizationParam+" != 50 ?") {
-		t.Errorf("autoscaler.tf no longer omits the flag at the default of 50")
+func TestScaleDownUtilizationPercentageFlag(t *testing.T) {
+	var expr hclsyntax.Expression
+	for _, block := range parseHCLBody(t, "../../terraform/cluster/aws/autoscaler.tf").Blocks {
+		if attr, ok := block.Body.Attributes["cas_tail_args"]; ok && block.Type == "locals" {
+			expr = attr.Expr
+		}
+	}
+	if expr == nil {
+		t.Fatal("autoscaler.tf: no local cas_tail_args")
+	}
+
+	cases := []struct {
+		value int64
+		want  string
+	}{
+		{1, "--scale-down-utilization-threshold=0.01"},
+		{7, "--scale-down-utilization-threshold=0.07"},
+		{50, ""},
+		{65, "--scale-down-utilization-threshold=0.65"},
+		{100, "--scale-down-utilization-threshold=1.00"},
+	}
+
+	for _, c := range cases {
+		ctx := &hcl.EvalContext{
+			Variables: map[string]cty.Value{
+				"var": cty.ObjectVal(map[string]cty.Value{scaleDownUtilizationParam: cty.NumberIntVal(c.value)}),
+			},
+			Functions: map[string]function.Function{"concat": stdlib.ConcatFunc, "format": stdlib.FormatFunc},
+		}
+		v, diags := expr.Value(ctx)
+		if diags.HasErrors() {
+			t.Fatalf("evaluate cas_tail_args at %d: %v", c.value, diags)
+		}
+
+		var got string
+		for _, arg := range v.AsValueSlice() {
+			if s := arg.AsString(); strings.HasPrefix(s, "--scale-down-utilization-threshold") {
+				got = s
+			}
+		}
+		if got != c.want {
+			t.Errorf("%d: threshold flag is %q; want %q", c.value, got, c.want)
+		}
 	}
 }
