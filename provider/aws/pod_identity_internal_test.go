@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
+	"sort"
+	"strings"
 	"testing"
 	"time"
 
@@ -30,9 +33,13 @@ type fakePodIdentityEKS struct {
 	associations map[string]*eks.PodIdentityAssociation
 	createErr    error
 	describeErr  error
+	deleteErr    error
+	pageSize     int
 	lists        []string
+	pageLists    int
 	creates      []string
 	describes    []string
+	deletes      []string
 }
 
 func (f *fakePodIdentityEKS) ListPodIdentityAssociations(in *eks.ListPodIdentityAssociationsInput) (*eks.ListPodIdentityAssociationsOutput, error) {
@@ -80,9 +87,63 @@ func (f *fakePodIdentityEKS) DescribePodIdentityAssociation(in *eks.DescribePodI
 	return nil, awserr.New(eks.ErrCodeResourceNotFoundException, "association not found", nil)
 }
 
+func (f *fakePodIdentityEKS) ListPodIdentityAssociationsPages(in *eks.ListPodIdentityAssociationsInput, fn func(*eks.ListPodIdentityAssociationsOutput, bool) bool) error {
+	size := f.pageSize
+	if size == 0 {
+		size = 100
+	}
+
+	for offset := 0; ; offset += size {
+		keys := []string{}
+		for k := range f.associations {
+			if strings.HasPrefix(k, aws.StringValue(in.Namespace)+"/") {
+				keys = append(keys, k)
+			}
+		}
+		sort.Strings(keys)
+
+		end := min(offset+size, len(keys))
+		page := &eks.ListPodIdentityAssociationsOutput{}
+		for _, k := range keys[min(offset, end):end] {
+			_, sa, _ := strings.Cut(k, "/")
+			page.Associations = append(page.Associations, &eks.PodIdentityAssociationSummary{
+				AssociationId:  f.associations[k].AssociationId,
+				ClusterName:    in.ClusterName,
+				ServiceAccount: aws.String(sa),
+			})
+		}
+
+		f.pageLists++
+		last := end == len(keys)
+		if !fn(page, last) || last {
+			return nil
+		}
+	}
+}
+
+func (f *fakePodIdentityEKS) DeletePodIdentityAssociation(in *eks.DeletePodIdentityAssociationInput) (*eks.DeletePodIdentityAssociationOutput, error) {
+	f.deletes = append(f.deletes, aws.StringValue(in.AssociationId))
+
+	if f.deleteErr != nil {
+		return nil, f.deleteErr
+	}
+
+	for k, a := range f.associations {
+		if aws.StringValue(a.AssociationId) == aws.StringValue(in.AssociationId) {
+			delete(f.associations, k)
+		}
+	}
+
+	return &eks.DeletePodIdentityAssociationOutput{}, nil
+}
+
 type fakePodIdentityIAM struct {
 	iamiface.IAMAPI
-	attached map[string][]string
+	attached      map[string][]string
+	staleList     []string
+	listErr       error
+	deleteRoleErr error
+	calls         []string
 }
 
 func (f *fakePodIdentityIAM) GetRole(in *iam.GetRoleInput) (*iam.GetRoleOutput, error) {
@@ -103,12 +164,60 @@ func (f *fakePodIdentityIAM) CreateRole(in *iam.CreateRoleInput) (*iam.CreateRol
 }
 
 func (f *fakePodIdentityIAM) ListAttachedRolePolicies(in *iam.ListAttachedRolePoliciesInput) (*iam.ListAttachedRolePoliciesOutput, error) {
+	role := aws.StringValue(in.RoleName)
+	f.calls = append(f.calls, "list "+role)
+
+	if f.listErr != nil {
+		return nil, f.listErr
+	}
+
+	arns, ok := f.attached[role]
+	if !ok {
+		return nil, awserr.New(iam.ErrCodeNoSuchEntityException, "role not found", nil)
+	}
+	if f.staleList != nil {
+		arns = f.staleList
+	}
+
 	out := &iam.ListAttachedRolePoliciesOutput{}
-	for _, arn := range f.attached[aws.StringValue(in.RoleName)] {
+	for _, arn := range arns {
 		out.AttachedPolicies = append(out.AttachedPolicies, &iam.AttachedPolicy{PolicyArn: aws.String(arn)})
 	}
 
 	return out, nil
+}
+
+func (f *fakePodIdentityIAM) DetachRolePolicy(in *iam.DetachRolePolicyInput) (*iam.DetachRolePolicyOutput, error) {
+	role, arn := aws.StringValue(in.RoleName), aws.StringValue(in.PolicyArn)
+	f.calls = append(f.calls, "detach "+role+" "+arn)
+
+	i := slices.Index(f.attached[role], arn)
+	if i < 0 {
+		return nil, awserr.New(iam.ErrCodeNoSuchEntityException, "policy not attached", nil)
+	}
+	f.attached[role] = slices.Delete(f.attached[role], i, i+1)
+
+	return &iam.DetachRolePolicyOutput{}, nil
+}
+
+func (f *fakePodIdentityIAM) DeleteRole(in *iam.DeleteRoleInput) (*iam.DeleteRoleOutput, error) {
+	role := aws.StringValue(in.RoleName)
+	f.calls = append(f.calls, "delete "+role)
+
+	if f.deleteRoleErr != nil {
+		return nil, f.deleteRoleErr
+	}
+
+	arns, ok := f.attached[role]
+	if !ok {
+		return nil, awserr.New(iam.ErrCodeNoSuchEntityException, "role not found", nil)
+	}
+	if len(arns) > 0 {
+		return nil, awserr.New(iam.ErrCodeDeleteConflictException, "policies attached", nil)
+	}
+	delete(f.attached, role)
+
+	return &iam.DeleteRoleOutput{}, nil
 }
 
 func (f *fakePodIdentityIAM) AttachRolePolicy(in *iam.AttachRolePolicyInput) (*iam.AttachRolePolicyOutput, error) {
@@ -333,4 +442,98 @@ func TestReleasePromotePodIdentityDependency(t *testing.T) {
 	require.Contains(t, deps[0], "|app:app1|type:podidentity-wait|")
 	require.Equal(t, []string{"rack-app1/web", "rack-app1/timer-cleanup"}, eksFake.lists)
 	a.AssertExpectations(t)
+}
+
+func cleanUpProvider(t *testing.T, roles map[string][]string, accounts ...string) (*Provider, *fakePodIdentityEKS, *fakePodIdentityIAM) {
+	t.Helper()
+	t.Setenv("TEST", "")
+
+	eksFake := &fakePodIdentityEKS{associations: map[string]*eks.PodIdentityAssociation{}}
+	for _, sa := range accounts {
+		eksFake.associations["rack-app1/"+sa] = &eks.PodIdentityAssociation{AssociationId: aws.String("a-" + sa)}
+	}
+
+	p := podIdentityProvider(eksFake)
+
+	iamFake := &fakePodIdentityIAM{attached: map[string][]string{}}
+	for sa, arns := range roles {
+		iamFake.attached[p.getRoleName("app1", sa)] = arns
+	}
+	p.IAM = iamFake
+
+	return p, eksFake, iamFake
+}
+
+func TestCleanUpPodIdentityMissingRole(t *testing.T) {
+	p, eksFake, iamFake := cleanUpProvider(t, nil, "web")
+
+	require.NoError(t, p.cleanUpPodIdentity("app1"))
+	require.Equal(t, []string{"a-web"}, eksFake.deletes)
+	require.Empty(t, eksFake.associations)
+	require.Equal(t, []string{"list " + p.getRoleName("app1", "web")}, iamFake.calls)
+}
+
+func TestCleanUpPodIdentityRolePresent(t *testing.T) {
+	policy := "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"
+	p, eksFake, iamFake := cleanUpProvider(t, map[string][]string{"web": {policy}}, "web")
+	role := p.getRoleName("app1", "web")
+
+	require.NoError(t, p.cleanUpPodIdentity("app1"))
+	require.Equal(t, []string{"list " + role, "detach " + role + " " + policy, "delete " + role}, iamFake.calls)
+	require.Empty(t, iamFake.attached)
+	require.Equal(t, []string{"a-web"}, eksFake.deletes)
+	require.Empty(t, eksFake.associations)
+}
+
+func TestCleanUpPodIdentityPolicyAlreadyDetached(t *testing.T) {
+	policy := "arn:aws:iam::aws:policy/AmazonS3ReadOnlyAccess"
+	p, eksFake, iamFake := cleanUpProvider(t, map[string][]string{"web": nil}, "web")
+	iamFake.staleList = []string{policy}
+	role := p.getRoleName("app1", "web")
+
+	require.NoError(t, p.cleanUpPodIdentity("app1"))
+	require.Equal(t, []string{"list " + role, "detach " + role + " " + policy, "delete " + role}, iamFake.calls)
+	require.Equal(t, []string{"a-web"}, eksFake.deletes)
+}
+
+func TestCleanUpPodIdentityAssociationGone(t *testing.T) {
+	p, eksFake, _ := cleanUpProvider(t, nil, "web")
+	eksFake.deleteErr = awserr.New(eks.ErrCodeResourceNotFoundException, "association not found", nil)
+
+	require.NoError(t, p.cleanUpPodIdentity("app1"))
+}
+
+func TestCleanUpPodIdentityAssociationDeleteError(t *testing.T) {
+	p, eksFake, _ := cleanUpProvider(t, nil, "web")
+	eksFake.deleteErr = awserr.New(eks.ErrCodeServerException, "server error", nil)
+
+	require.EqualError(t, p.cleanUpPodIdentity("app1"), "ServerException: server error")
+}
+
+func TestCleanUpPodIdentityListError(t *testing.T) {
+	p, eksFake, iamFake := cleanUpProvider(t, nil, "web")
+	iamFake.listErr = awserr.New("AccessDenied", "not authorized", nil)
+
+	require.EqualError(t, p.cleanUpPodIdentity("app1"), "AccessDenied: not authorized")
+	require.Empty(t, eksFake.deletes)
+	require.Len(t, eksFake.associations, 1)
+}
+
+func TestCleanUpPodIdentityRoleDeleteError(t *testing.T) {
+	p, eksFake, iamFake := cleanUpProvider(t, map[string][]string{"web": nil}, "web")
+	iamFake.deleteRoleErr = awserr.New(iam.ErrCodeServiceFailureException, "service failure", nil)
+
+	require.EqualError(t, p.cleanUpPodIdentity("app1"), "ServiceFailure: service failure")
+	require.Empty(t, eksFake.deletes)
+	require.Len(t, eksFake.associations, 1)
+}
+
+func TestCleanUpPodIdentityPages(t *testing.T) {
+	p, eksFake, _ := cleanUpProvider(t, nil, "web", "worker")
+	eksFake.pageSize = 1
+
+	require.NoError(t, p.cleanUpPodIdentity("app1"))
+	require.Equal(t, 2, eksFake.pageLists)
+	require.Equal(t, []string{"a-web", "a-worker"}, eksFake.deletes)
+	require.Empty(t, eksFake.associations)
 }
