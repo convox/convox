@@ -432,7 +432,7 @@ func appExport(rack sdk.Interface, c *stdcli.Context, app string, w io.Writer) e
 			}
 			defer fd.Close()
 
-			if err := rack.BuildExport(app, r.Build, fd); err != nil {
+			if err := buildExport(rack, app, r.Build, fd); err != nil {
 				return err
 			}
 
