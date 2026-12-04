@@ -121,6 +121,7 @@ module "resolver" {
   seccomp_default_enabled        = var.seccomp_default_enabled
   system_readonly_rootfs_enabled = var.system_readonly_rootfs_enabled
   namespace                      = module.k8s.namespace
+  proxy_protocol                 = var.proxy_protocol
   rack                           = var.name
   release                        = var.release
 }

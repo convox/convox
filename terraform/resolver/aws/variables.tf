@@ -30,6 +30,11 @@ variable "internal_router" {
   default = false
 }
 
+variable "proxy_protocol" {
+  type    = bool
+  default = false
+}
+
 variable "namespace" {
   type = string
 }

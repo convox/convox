@@ -29,6 +29,7 @@ type Resolver struct {
 	ingress                 *Ingress
 	kubernetes              kubernetes.Interface
 	namespace               string
+	proxyProtocol           bool
 	routerExternal          string
 	routerExternalClusterIP string
 	routerInternal          string
@@ -137,11 +138,16 @@ func (r *Resolver) resolveExternal(typ, host string) (string, bool) {
 }
 
 func (r *Resolver) resolveInternal(typ, host string) (string, bool) {
-	router := r.routerExternalClusterIP
 	if r.ingress.HostInternal(host) || (r.httpproxy != nil && r.httpproxy.HostInternal(host)) {
-		router = r.routerInternal
+		return r.resolve(typ, host, r.routerInternal)
 	}
-	return r.resolve(typ, host, router)
+
+	// the router requires a PROXY header, which only the load balancer adds
+	if r.proxyProtocol && (r.ingress.HostExists(host) || (r.httpproxy != nil && r.httpproxy.HostExists(host))) {
+		return "", false
+	}
+
+	return r.resolve(typ, host, r.routerExternalClusterIP)
 }
 
 func (r *Resolver) setupDNS() error {
@@ -227,6 +233,8 @@ func (r *Resolver) setupHTTPProxy() error {
 }
 
 func (r *Resolver) setupRouter() error {
+	r.proxyProtocol = os.Getenv("PROXY_PROTOCOL") == "true"
+
 	if override := os.Getenv("ROUTER_IP_OVERRIDE"); override != "" {
 		override = strings.TrimSpace(override)
 		if ip := net.ParseIP(override); ip == nil || ip.To4() == nil {
