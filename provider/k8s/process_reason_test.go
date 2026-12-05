@@ -9,11 +9,11 @@ import (
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func pendingPod(status ac.PodStatus) ac.Pod {
+func pendingPod(status *ac.PodStatus) ac.Pod {
 	return ac.Pod{
 		ObjectMeta: am.ObjectMeta{Name: "p1", Labels: map[string]string{"app": "app1", "service": "web"}},
 		Spec:       ac.PodSpec{Containers: []ac.Container{{Name: "app1"}}},
-		Status:     status,
+		Status:     *status,
 	}
 }
 
@@ -70,9 +70,26 @@ func TestProcessFromPod_Reason(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			ps, err := p.processFromPod(pendingPod(tt.status))
+			ps, err := p.processFromPod(pendingPod(&tt.status))
 			require.NoError(t, err)
 			require.Equal(t, tt.want, ps.Reason)
 		})
 	}
+}
+
+func TestPendingReason_TenantRackHidesTheSchedulerMessage(t *testing.T) {
+	pd := pendingPod(&ac.PodStatus{Phase: ac.PodPending, Conditions: []ac.PodCondition{
+		{Type: ac.PodScheduled, Status: ac.ConditionFalse, Message: "0/9 nodes are available: 3 node(s) had untolerated taint {dedicated-node: other}."},
+	}})
+
+	require.Equal(t, "unschedulable: no node is available", pendingReason(&pd, true))
+	require.Contains(t, pendingReason(&pd, false), "dedicated-node")
+
+	pd.Status.Conditions[0].Message = "0/9 nodes are available: 9 Insufficient memory."
+	require.Equal(t, "unschedulable: Insufficient capacity", pendingReason(&pd, true))
+
+	pull := pendingPod(&ac.PodStatus{Phase: ac.PodPending, ContainerStatuses: []ac.ContainerStatus{
+		{Name: "app1", State: ac.ContainerState{Waiting: &ac.ContainerStateWaiting{Reason: "ErrImagePull", Message: "dial tcp 10.1.2.3:443: i/o timeout"}}},
+	}})
+	require.Equal(t, "ErrImagePull", pendingReason(&pull, true))
 }

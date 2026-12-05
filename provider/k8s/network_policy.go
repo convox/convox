@@ -30,8 +30,6 @@ const (
 	balancerPolicyPortLimit = 23
 )
 
-// sandboxEgressDeniedCIDRs keeps sandbox pods off the VPC, pod and service networks, link-local
-// metadata endpoints, and CGNAT space some CNIs use for pods.
 var sandboxEgressDeniedCIDRs = []string{
 	"10.0.0.0/8",
 	"172.16.0.0/12",
@@ -67,14 +65,7 @@ func networkIsolationPolicy(namespace, systemNamespace, rack, tid string) *netwo
 			Labels:    map[string]string{"system": "convox"},
 		},
 		Spec: networkingv1.NetworkPolicySpec{
-			// Policies are additive, so sandbox pods must be outside this same-namespace allow
-			// for convox-sandbox-ingress to isolate them.
-			PodSelector: am.LabelSelector{
-				MatchExpressions: []am.LabelSelectorRequirement{{
-					Key:      SandboxLabel,
-					Operator: am.LabelSelectorOpDoesNotExist,
-				}},
-			},
+			PodSelector: am.LabelSelector{},
 			PolicyTypes: []networkingv1.PolicyType{networkingv1.PolicyTypeIngress},
 			Ingress:     []networkingv1.NetworkPolicyIngressRule{{From: peers}},
 		},
@@ -107,17 +98,24 @@ func sandboxPodSelector() am.LabelSelector {
 	return am.LabelSelector{MatchLabels: map[string]string{SandboxLabel: "true"}}
 }
 
-// sandboxSharedEgressSelector leaves out pods with their own egress limit: allowed egress adds up across
-// policies, so a restricted pod must not also match the shared one.
+// nonSandboxPodSelector is for the namespace-wide policies of a namespace that runs sandboxes. Allowed
+// traffic adds up across policies, so those policies must not select the pods the sandbox policies restrict.
+func nonSandboxPodSelector() am.LabelSelector {
+	return am.LabelSelector{MatchExpressions: []am.LabelSelectorRequirement{{
+		Key:      SandboxLabel,
+		Operator: am.LabelSelectorOpNotIn,
+		Values:   []string{"true"},
+	}}}
+}
+
 func sandboxSharedEgressSelector() am.LabelSelector {
 	sel := sandboxPodSelector()
 	sel.MatchExpressions = []am.LabelSelectorRequirement{{Key: SandboxEgressLabel, Operator: am.LabelSelectorOpDoesNotExist}}
 	return sel
 }
 
-// sandboxIngressPolicy denies all ingress to sandbox pods and is also their egress baseline: with Egress among
-// its types and no egress rules, a sandbox pod reaches nothing unless another policy allows it. A restricted
-// pod whose own policy is missing therefore has no network instead of an open one.
+// sandboxIngressPolicy lists Egress with no rules, so a sandbox pod whose egress policy is missing has
+// no network instead of an open one.
 func sandboxIngressPolicy(namespace string) *networkingv1.NetworkPolicy {
 	return &networkingv1.NetworkPolicy{
 		ObjectMeta: am.ObjectMeta{
@@ -132,11 +130,9 @@ func sandboxIngressPolicy(namespace string) *networkingv1.NetworkPolicy {
 	}
 }
 
-// sandboxResolverPort is the container port behind the rack resolver service (53 -> 5454), the nameserver
-// rack pods use. Policies match the pod port, not the service port.
+// Policies match the resolver's pod port, not port 53 of its Service.
 const sandboxResolverPort = 5454
 
-// sandboxDNSRules allows DNS to CoreDNS and to the rack's resolver.
 func sandboxDNSRules(systemNamespace string) []networkingv1.NetworkPolicyEgressRule {
 	udp := corev1.ProtocolUDP
 	tcp := corev1.ProtocolTCP
@@ -282,7 +278,7 @@ func (p *Provider) reconcileNetworkPolicyNamespace(ctx context.Context, namespac
 		return err
 	}
 
-	isolation, err := p.ensureNetworkPolicy(ctx, networkIsolationPolicy(namespace, p.Namespace, p.Name, tid))
+	isolation, err := p.ensureNetworkPolicy(ctx, p.networkIsolationPolicyFor(namespace, tid, sandbox))
 	if err != nil {
 		return err
 	}
@@ -355,6 +351,14 @@ func (p *Provider) reconcileBalancerPolicies(ctx context.Context, isolation *net
 	return nil
 }
 
+func (p *Provider) networkIsolationPolicyFor(namespace, tid string, sandbox bool) *networkingv1.NetworkPolicy {
+	np := networkIsolationPolicy(namespace, p.Namespace, p.Name, tid)
+	if sandbox {
+		np.Spec.PodSelector = nonSandboxPodSelector()
+	}
+	return np
+}
+
 func (p *Provider) ensureSandboxNetworkPolicies(ctx context.Context, namespace string) error {
 	if _, err := p.ensureNetworkPolicy(ctx, sandboxIngressPolicy(namespace)); err != nil {
 		return err
@@ -373,8 +377,7 @@ func (p *Provider) removeSandboxNetworkPolicies(ctx context.Context, namespace s
 	return nil
 }
 
-// prepareSandboxNamespace marks a namespace as hosting sandboxes and applies its policies before
-// the first sandbox pod is created, so no pod waits for the next reconcile tick to be isolated.
+// The sandbox policies go in before the namespace-wide ones stop selecting sandbox pods.
 func (p *Provider) prepareSandboxNamespace(ctx context.Context, namespace string) error {
 	ns, err := p.Cluster.CoreV1().Namespaces().Get(ctx, namespace, am.GetOptions{})
 	if err != nil {
@@ -388,7 +391,23 @@ func (p *Provider) prepareSandboxNamespace(ctx context.Context, namespace string
 		}
 	}
 
-	return p.reconcileNetworkPolicyNamespace(ctx, namespace, ns.Labels["tid"], true)
+	if !p.NetworkPolicyEnabled {
+		return nil
+	}
+
+	if err := p.ensureSandboxNetworkPolicies(ctx, namespace); err != nil {
+		return errors.WithStack(err)
+	}
+
+	if _, err := p.ensureNetworkPolicy(ctx, p.networkIsolationPolicyFor(namespace, ns.Labels["tid"], true)); err != nil {
+		return errors.WithStack(err)
+	}
+
+	if p.PodImdsBlockEnabled {
+		return errors.WithStack(p.ensureImdsBlockPolicyFor(ctx, namespace, true))
+	}
+
+	return nil
 }
 
 func (p *Provider) ensureNetworkPolicy(ctx context.Context, np *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, error) {
@@ -409,6 +428,13 @@ func (p *Provider) ensureNetworkPolicy(ctx context.Context, np *networkingv1.Net
 		}
 
 		return created, nil
+	}
+
+	// The cached namespace can lag the label a first sandbox run writes, so a namespace-wide policy
+	// that already leaves sandbox pods out is never widened from that cache.
+	if p.NetworkPolicyEnabled && len(np.Spec.PodSelector.MatchLabels)+len(np.Spec.PodSelector.MatchExpressions) == 0 &&
+		apiequality.Semantic.DeepEqual(existing.Spec.PodSelector, nonSandboxPodSelector()) {
+		np.Spec.PodSelector = existing.Spec.PodSelector
 	}
 
 	if apiequality.Semantic.DeepEqual(existing.Spec, np.Spec) && apiequality.Semantic.DeepEqual(existing.OwnerReferences, np.OwnerReferences) {

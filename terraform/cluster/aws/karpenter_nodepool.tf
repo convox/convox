@@ -449,7 +449,7 @@ resource "kubectl_manifest" "karpenter_ec2nodeclass_additional" {
     extra_tags                 = var.tags
     ami_id                     = each.value.ami_id
     ami_alias                  = local.karpenter_effective_ami_alias
-    node_config_user_data      = each.value.gvisor ? local.gvisor_karpenter_user_data : local.ec2_node_config_user_data
+    node_config_user_data      = each.value.gvisor ? local.gvisor_user_data : local.ec2_node_config_user_data
   })
 
   wait = true

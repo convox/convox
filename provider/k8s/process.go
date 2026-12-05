@@ -561,10 +561,19 @@ func (p *Provider) ProcessRun(app, service string, opts structs.ProcessRunOption
 
 	sandboxRun := !opts.IsBuild && labels[SandboxLabel] == "true"
 
+	if id := labels[SandboxIDLabel]; sandboxRun && id != "" {
+		if msgs := content.IsDNS1123Label(id); len(msgs) > 0 {
+			return nil, structs.ErrBadRequest("invalid %s label %q: %s", SandboxIDLabel, id, strings.Join(msgs, "; "))
+		}
+	}
+
 	var volumeClaims []SandboxVolumeClaim
 	if opts.VolumeClaims != nil && strings.TrimSpace(*opts.VolumeClaims) != "" {
 		if !sandboxRun {
 			return nil, structs.ErrBadRequest("volume claims are only supported for sandbox processes")
+		}
+		if p.ContextTID() != "" {
+			return nil, structs.ErrBadRequest("volume claims are not available on this rack")
 		}
 		if labels[SandboxIDLabel] == "" {
 			return nil, structs.ErrBadRequest("volume claims need the %s label", SandboxIDLabel)
@@ -675,8 +684,8 @@ func (p *Provider) ProcessWait(app, pid string) (int, error) {
 	}
 }
 
-// serviceAccountUsable reports whether a service's account exists. Promoting a release creates it, so a run from a
-// release that was never promoted falls back to the namespace default instead of being refused.
+// Promoting a release creates the service's account, so a run from a release that was never promoted
+// uses the namespace default.
 func (p *Provider) serviceAccountUsable(ns, name string) bool {
 	_, err := p.Cluster.CoreV1().ServiceAccounts(ns).Get(context.TODO(), name, am.GetOptions{})
 	return !k8serrors.IsNotFound(err)
@@ -1453,7 +1462,7 @@ func (p *Provider) processFromPod(pd ac.Pod) (*structs.Process, error) {
 	}
 
 	if status == "pending" || status == "crashed" {
-		ps.Reason = pendingReason(pd)
+		ps.Reason = pendingReason(&pd, p.ContextTID() != "")
 	}
 
 	for key := range gpuKeyToVendor {
@@ -1482,21 +1491,26 @@ var stuckWaitingReasons = map[string]bool{
 	"InvalidImageName":           true,
 }
 
-// pendingReason explains why a pod hasn't started: the scheduler's message, or a container stuck pulling or
-// crashing. It is empty while the pod is simply starting.
-func pendingReason(pd ac.Pod) string {
+// On a tenant rack the scheduler and pull messages name other tenants' nodes and internal addresses.
+func pendingReason(pd *ac.Pod, shared bool) string {
 	reason := ""
 	for _, cd := range pd.Status.Conditions {
 		if cd.Type == ac.PodScheduled && cd.Status == ac.ConditionFalse && cd.Message != "" {
 			reason = "unschedulable: " + cd.Message
+			if shared {
+				reason = "unschedulable: no node is available"
+				if strings.Contains(cd.Message, "Insufficient") {
+					reason = "unschedulable: Insufficient capacity"
+				}
+			}
 		}
 	}
 	if reason == "" {
 		statuses := append(append([]ac.ContainerStatus{}, pd.Status.InitContainerStatuses...), pd.Status.ContainerStatuses...)
-		for _, cs := range statuses {
-			if w := cs.State.Waiting; w != nil && stuckWaitingReasons[w.Reason] {
+		for i := range statuses {
+			if w := statuses[i].State.Waiting; w != nil && stuckWaitingReasons[w.Reason] {
 				reason = w.Reason
-				if w.Message != "" {
+				if w.Message != "" && !shared {
 					reason += ": " + w.Message
 				}
 				break
@@ -1504,7 +1518,7 @@ func pendingReason(pd ac.Pod) string {
 		}
 	}
 	if len(reason) > pendingReasonMax {
-		reason = reason[:pendingReasonMax]
+		reason = strings.ToValidUTF8(reason[:pendingReasonMax], "")
 	}
 	return reason
 }

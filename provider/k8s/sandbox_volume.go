@@ -86,6 +86,9 @@ func (p *Provider) ensureSandboxVolumeClaim(ctx context.Context, namespace, sand
 		if existing.Labels[SandboxIDLabel] != sandboxID {
 			return structs.ErrBadRequest("volume claim %q belongs to another sandbox", c.Name)
 		}
+		if existing.DeletionTimestamp != nil {
+			return structs.ErrConflict("volume claim %q is being deleted", c.Name)
+		}
 		return nil
 	}
 	if !k8serrors.IsNotFound(err) {

@@ -50,7 +50,7 @@ func (p *Provider) reconcilePodImdsBlock(ctx context.Context) error {
 
 		var rerr error
 		if p.PodImdsBlockEnabled {
-			rerr = p.ensureImdsBlockPolicy(ctx, ns)
+			rerr = p.ensureImdsBlockPolicyFor(ctx, ns, nss.Items[i].Labels[SandboxLabel] == "true")
 		} else {
 			rerr = p.removeImdsBlockPolicy(ctx, ns)
 		}
@@ -63,23 +63,21 @@ func (p *Provider) reconcilePodImdsBlock(ctx context.Context) error {
 	return nil
 }
 
-// imdsBlockPolicyFor leaves sandbox pods out when network policies are on: allowed egress adds up across
-// policies, so this policy's 0.0.0.0/0 would undo their stricter sandbox egress, which already denies 169.254/16.
-func (p *Provider) imdsBlockPolicyFor(namespace string) *networkingv1.NetworkPolicy {
+// imdsBlockPolicyFor leaves sandbox pods to the sandbox egress policy, which denies 169.254.0.0/16 too.
+func (p *Provider) imdsBlockPolicyFor(namespace string, sandbox bool) *networkingv1.NetworkPolicy {
 	np := imdsBlockNetworkPolicy(namespace)
-	if p.NetworkPolicyEnabled {
-		np.Spec.PodSelector = am.LabelSelector{
-			MatchExpressions: []am.LabelSelectorRequirement{{
-				Key:      SandboxLabel,
-				Operator: am.LabelSelectorOpDoesNotExist,
-			}},
-		}
+	if sandbox && p.NetworkPolicyEnabled {
+		np.Spec.PodSelector = nonSandboxPodSelector()
 	}
 	return np
 }
 
 func (p *Provider) ensureImdsBlockPolicy(ctx context.Context, namespace string) error {
-	_, err := p.ensureNetworkPolicy(ctx, p.imdsBlockPolicyFor(namespace))
+	return p.ensureImdsBlockPolicyFor(ctx, namespace, false)
+}
+
+func (p *Provider) ensureImdsBlockPolicyFor(ctx context.Context, namespace string, sandbox bool) error {
+	_, err := p.ensureNetworkPolicy(ctx, p.imdsBlockPolicyFor(namespace, sandbox))
 	return err
 }
 

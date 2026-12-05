@@ -1,25 +1,12 @@
 MIME-Version: 1.0
 Content-Type: multipart/mixed; boundary="==CONVOXGVISOR=="
 
-%{ if user_data != "" || user_data_script_file != "" ~}
 --==CONVOXGVISOR==
 Content-Type: text/x-shellscript; charset="us-ascii"
 
 #!/bin/bash
-echo "USER PROVIDED USER DATA SCRIPT"
-${user_data}
-
-${user_data_script_file}
-
-%{ endif ~}
---==CONVOXGVISOR==
-Content-Type: text/x-shellscript; charset="us-ascii"
-
-#!/bin/bash
-# Installs the pinned gVisor release for the gvisor RuntimeClass. cloud-final runs this before
-# nodeadm-run starts the kubelet, so the runtime is in place before the node takes pods. If the
-# install fails the node still joins, and gvisor pods fail to start instead of running without
-# gVisor.
+# Runs before nodeadm-run starts the kubelet. If it fails the node still joins, and gvisor pods
+# fail to start there instead of running without gVisor.
 set -euo pipefail
 echo "CONVOX GVISOR INSTALL ${gvisor_release}"
 
@@ -40,8 +27,11 @@ for attempt in 1 2 3 4 5; do
   sleep $((attempt * 5))
 done
 echo "$sha512  $work/gvisor.tar.bz2" | sha512sum -c -
-tar -xjf "$work/gvisor.tar.bz2" -C "$work" runsc containerd-shim-runsc-v1
-install -m 0755 "$work/runsc" "$work/containerd-shim-runsc-v1" /usr/local/bin/
+
+# runsc runs the binaries in gvisor-bin/ and looks for that directory next to itself. The AMI
+# has no bzip2, so python3 unpacks the archive.
+rm -rf /usr/local/bin/gvisor-bin
+python3 -c 'import sys, tarfile; tarfile.open(sys.argv[1]).extractall(sys.argv[2])' "$work/gvisor.tar.bz2" /usr/local/bin
 
 major="$(containerd --version | sed -E 's/.* v?([0-9]+)\..*/\1/')"
 if [ "$major" -ge 2 ]; then
