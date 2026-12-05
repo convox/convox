@@ -237,6 +237,10 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 			if err := p.validateRouterSnippets(m); err != nil {
 				return errors.WithStack(err)
 			}
+
+			if err := m.ValidateLabels(); err != nil {
+				return structs.ErrBadRequest("%s", err)
+			}
 		}
 
 		e, err := structs.NewEnvironment([]byte(r.Env))
