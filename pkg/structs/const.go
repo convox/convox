@@ -9,6 +9,11 @@ const (
 	// ConvoxJwtUserParam is the audit-trail actor identity from JWT claims.
 	ConvoxJwtUserParam = "CONVOX_JWT_USER"
 
+	// ConvoxJwtScopeParam is the scope claim of a JWT that is limited to part of the API.
+	ConvoxJwtScopeParam = "CONVOX_JWT_SCOPE"
+	// ConvoxScopeRegistry limits a JWT to the registry proxy.
+	ConvoxScopeRegistry = "registry"
+
 	// SunsetDate3250 is the RFC 7231 Sunset header for AppBudget deprecation; update at 3.25.0.
 	SunsetDate3250 = "Thu, 01 Oct 2026 00:00:00 GMT"
 )

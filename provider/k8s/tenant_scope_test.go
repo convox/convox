@@ -2,6 +2,7 @@ package k8s_test
 
 import (
 	"context"
+	"net/url"
 	"strings"
 	"testing"
 
@@ -51,17 +52,24 @@ func TestBuildCreateExternalWithholdsCredentialOnTenantRack(t *testing.T) {
 
 		b, err := p.BuildCreate("tidapp", "", externalBuildFixture(t, p, "tidapp"))
 		require.NoError(t, err, "image import uses this same path and must keep working")
-		require.Equal(t, "", b.Repository, "the repository URL embeds the rack password")
+		require.Equal(t, "", b.Repository, "the api adds a rack-wide registry token to a repository URL")
 	})
 }
 
-func TestBuildCreateExternalReturnsCredentialWithoutTidGate(t *testing.T) {
+func TestBuildCreateExternalReturnsRepositoryWithoutCredential(t *testing.T) {
 	testProvider(t, func(p *k8s.Provider) {
 		p.Password = "rack-pass"
 
 		b, err := p.BuildCreate("plainapp", "", externalBuildFixture(t, p, "plainapp"))
 		require.NoError(t, err)
-		require.Contains(t, b.Repository, "rack-pass", "an ungated rack must still return a pushable URL")
+
+		u, err := url.Parse(b.Repository)
+		require.NoError(t, err)
+		require.Equal(t, "https", u.Scheme)
+		require.Equal(t, "api."+p.Domain, u.Host)
+		require.True(t, strings.HasSuffix(u.Path, "plainapp"), u.Path)
+		require.Nil(t, u.User, "the api adds the credentials")
+		require.NotContains(t, b.Repository, "rack-pass")
 	})
 }
 

@@ -698,6 +698,13 @@ func (s *Server) BuildCreate(c *stdapi.Context) error {
 		return err
 	}
 
+	if v != nil && v.Repository != "" {
+		v.Repository, err = s.repositoryWithToken(c, v.Repository)
+		if err != nil {
+			return err
+		}
+	}
+
 	if vs, ok := interface{}(v).(Sortable); ok {
 		sort.Slice(v, vs.Less)
 	}

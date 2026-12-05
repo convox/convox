@@ -3,6 +3,7 @@ package build
 import (
 	"bytes"
 	"compress/gzip"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/url"
@@ -101,8 +102,12 @@ func (bb *Build) buildEnvs() (map[string]string, error) {
 		parts := strings.SplitN(v, "=", 2)
 		if len(parts) != 2 {
 			if len(parts) == 1 {
+				if parts[0] == "RACK_URL" {
+					bb.Printf("Skipping build argument RACK_URL: pass RACK_URL=<url> to set it\n")
+					continue
+				}
 				if passthroughBuildArg(parts[0]) && os.Getenv(parts[0]) != "" {
-					env[parts[0]] = os.Getenv(parts[0])
+					env[parts[0]] = bb.buildArgValue(parts[0])
 				}
 				continue
 			}
@@ -112,6 +117,30 @@ func (bb *Build) buildEnvs() (map[string]string, error) {
 	}
 
 	return env, nil
+}
+
+// buildArgValue returns the build's own value for name; outside AWS, BUILD_AUTH leaves out the rack registry entry.
+func (bb *Build) buildArgValue(name string) string {
+	v := os.Getenv(name)
+
+	if name != "BUILD_AUTH" || os.Getenv("PROVIDER") == "aws" {
+		return v
+	}
+
+	var auth map[string]json.RawMessage
+
+	if err := json.Unmarshal([]byte(v), &auth); err != nil {
+		return "{}"
+	}
+
+	delete(auth, bb.Push)
+
+	data, err := json.Marshal(auth)
+	if err != nil {
+		return "{}"
+	}
+
+	return string(data)
 }
 
 func passthroughBuildArg(name string) bool {

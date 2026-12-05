@@ -54,6 +54,11 @@ func (p *Provider) ProcessExec(app, pid, command string, rw io.ReadWriter, opts 
 		pid = runningPs[rand.Intn(len(runningPs))].Id
 	}
 
+	pid, err = p.execTarget(app, pid, runningPs)
+	if err != nil {
+		return 0, err
+	}
+
 	req := p.Cluster.CoreV1().RESTClient().Post().Resource("pods").Name(pid).Namespace(p.AppNamespace(app)).SubResource("exec").Param("container", app)
 
 	cp, err := shellquote.Split(command)
