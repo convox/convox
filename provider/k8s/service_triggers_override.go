@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/options"
@@ -30,6 +31,8 @@ const (
 	TriggersCRDHPA  = "hpa"
 	TriggersCRDKeda = "keda"
 )
+
+var scaledObjectDeleteWait = 30 * time.Second
 
 func triggersCRDChoice(triggers []structs.TriggerSpec) string {
 	for _, t := range triggers {
@@ -238,6 +241,20 @@ func setKedaHPAName(dst map[string]interface{}, current *unstructured.Unstructur
 	return unstructured.SetNestedField(dst, name, "spec", "advanced", "horizontalPodAutoscalerConfig", "name") == nil
 }
 
+func (p *Provider) getScaledObjectForWrite(ns, name string) (*unstructured.Unstructured, error) {
+	deadline := time.Now().Add(scaledObjectDeleteWait)
+	for {
+		so, err := p.DynamicClient.Resource(scaledObjectGVR).Namespace(ns).Get(context.TODO(), name, am.GetOptions{})
+		if err != nil || so.GetDeletionTimestamp() == nil {
+			return so, err
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("ScaledObject %s is still being deleted. Check that the KEDA operator is running", name)
+		}
+		time.Sleep(250 * time.Millisecond)
+	}
+}
+
 func (p *Provider) applyTriggersKEDA(app, ns, service string, opts structs.ServiceTriggersOptions) error {
 	promURL := strings.TrimSpace(os.Getenv("PROMETHEUS_URL"))
 
@@ -293,7 +310,7 @@ func (p *Provider) applyTriggersKEDA(app, ns, service string, opts structs.Servi
 		}
 	}
 
-	existing, getErr := p.DynamicClient.Resource(scaledObjectGVR).Namespace(ns).Get(context.TODO(), service, am.GetOptions{})
+	existing, getErr := p.getScaledObjectForWrite(ns, service)
 	if getErr != nil && !kerr.IsNotFound(getErr) && !meta.IsNoMatchError(getErr) {
 		return errors.WithStack(getErr)
 	}
@@ -568,12 +585,16 @@ func (p *Provider) reinstateKedaScaledObject(ns, app, service string, ms *manife
 	}
 	u := &unstructured.Unstructured{Object: obj}
 
-	existing, getErr := p.DynamicClient.Resource(scaledObjectGVR).Namespace(ns).Get(context.TODO(), service, am.GetOptions{})
-	if getErr != nil {
+	existing, getErr := p.getScaledObjectForWrite(ns, service)
+	if kerr.IsNotFound(getErr) {
 		_, createErr := p.DynamicClient.Resource(scaledObjectGVR).Namespace(ns).Create(context.TODO(), u, am.CreateOptions{})
 		if createErr != nil && !meta.IsNoMatchError(createErr) {
 			fmt.Fprintf(os.Stderr, "NOTICE: could not reinstate KEDA ScaledObject for %s/%s: %v\n", app, service, createErr)
 		}
+		return
+	}
+	if getErr != nil {
+		fmt.Fprintf(os.Stderr, "NOTICE: could not reinstate KEDA ScaledObject for %s/%s: %v\n", app, service, getErr)
 		return
 	}
 	u.SetResourceVersion(existing.GetResourceVersion())
