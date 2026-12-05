@@ -16,6 +16,7 @@ import (
 
 	"github.com/aws/aws-sdk-go/aws"
 	"github.com/convox/convox/pkg/common"
+	cxhmac "github.com/convox/convox/pkg/hmac"
 	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/rack"
@@ -2659,6 +2660,12 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 			if !syslogURLRe.MatchString(strings.Trim(e, " \t")) {
 				return fmt.Errorf("param 'syslog' must be tcp://, tcp+tls:// or udp:// followed by a host and optional port, such as tcp+tls://logs.example.com:6514 (got %q)", e)
 			}
+		}
+	}
+
+	if v, has := params["webhook_signing_key"]; has {
+		if err := cxhmac.ValidateSigningKeys(v); err != nil {
+			return err
 		}
 	}
 
