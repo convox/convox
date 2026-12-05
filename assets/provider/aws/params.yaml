@@ -896,6 +896,8 @@ Groups:
         sideNote: "0 uses the rack's default metadata hop limit."
         type: integer
         description: "Controls how far AWS instance metadata (which can include login credentials) can travel from a build node. A lower number keeps it reachable only from the node itself, not from the containers running on it."
+        allowedMinValue: 0
+        allowedMaxValue: 64
       - name: karpenter_config
         optional: true
         default: "null"

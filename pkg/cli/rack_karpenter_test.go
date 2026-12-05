@@ -1088,9 +1088,11 @@ func TestValidateAndMutateParams_BuildImdsHopLimit(t *testing.T) {
 		{"one is valid", "1", false, ""},
 		{"two is valid", "2", false, ""},
 		{"three is valid", "3", false, ""},
-		{"negative rejected", "-1", true, "must be a non-negative integer"},
-		{"not a number rejected", "abc", true, "must be a non-negative integer"},
-		{"decimal rejected", "1.5", true, "must be a non-negative integer"},
+		{"64 is valid", "64", false, ""},
+		{"65 rejected", "65", true, "must be an integer from 0 to 64"},
+		{"negative rejected", "-1", true, "must be an integer from 0 to 64"},
+		{"not a number rejected", "abc", true, "must be an integer from 0 to 64"},
+		{"decimal rejected", "1.5", true, "must be an integer from 0 to 64"},
 		{"empty rejected (non-clearable)", "", true, "requires an explicit value"},
 	}
 	for _, tt := range tests {
@@ -2047,7 +2049,7 @@ func TestValidateAndMutateParams_KarpenterReenableValidation(t *testing.T) {
 			map[string]string{"karpenter_enabled": "true", "karpenter_auth_mode": "true"},
 			map[string]string{"karpenter_auth_mode": "true", "karpenter_build_imds_hop_limit": "-5"},
 			true,
-			"karpenter_build_imds_hop_limit must be a non-negative integer",
+			"karpenter_build_imds_hop_limit must be an integer from 0 to 64",
 		},
 		{
 			"stale invalid build_imds_tokens in currentParams caught on re-enable",
