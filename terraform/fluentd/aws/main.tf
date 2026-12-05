@@ -25,7 +25,7 @@ module "k8s" {
   fluentd_memory  = var.fluentd_memory
 
   cluster   = var.cluster
-  image     = "convox/fluentd:1.19.4-all@sha256:759445acf1e8d9137306e87771494e2b83c80155290b9709266434b05f2f4bf2"
+  image     = "convox/fluentd:1.19.4-1-all@sha256:07418d9e30baa9b5dd7453f20150f4a54d8314866584e0b7cb355ec433835b3e"
   namespace = var.namespace
   rack      = var.rack
 
