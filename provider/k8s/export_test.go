@@ -134,6 +134,8 @@ func TriggersCRDChoiceForTest(triggers []structs.TriggerSpec) string {
 	return triggersCRDChoice(triggers)
 }
 
+var ScaledObjectDeleteWaitForTest = &scaledObjectDeleteWait
+
 // RedactedParamsForTest exposes the comma-joined redactedParams string so the
 // alphabetical-order regression test in telemetry_test.go can validate ordering
 // without leaking the package-private symbol into production callers. Test-only;
