@@ -410,7 +410,19 @@ func (p *Provider) prepareSandboxNamespace(ctx context.Context, namespace string
 	return nil
 }
 
+const networkPolicyWriteAttempts = 3
+
+// Sandbox runs that start together update the same namespace-wide policies, so a conflict is read again.
 func (p *Provider) ensureNetworkPolicy(ctx context.Context, np *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, error) {
+	for attempt := 1; ; attempt++ {
+		out, err := p.writeNetworkPolicy(ctx, np)
+		if !k8serrors.IsConflict(err) || attempt == networkPolicyWriteAttempts {
+			return out, err
+		}
+	}
+}
+
+func (p *Provider) writeNetworkPolicy(ctx context.Context, np *networkingv1.NetworkPolicy) (*networkingv1.NetworkPolicy, error) {
 	nps := p.Cluster.NetworkingV1().NetworkPolicies(np.Namespace)
 
 	existing, err := nps.Get(ctx, np.Name, am.GetOptions{})
