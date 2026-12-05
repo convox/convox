@@ -269,6 +269,10 @@ func (c *Context) Response() *Response {
 	return c.response
 }
 
+func (c *Context) sent() bool {
+	return c.response.sent || atomic.LoadInt32(&c.wsTaken) == 1 || atomic.LoadInt32(&c.wsWritten) == 1
+}
+
 func (c *Context) SessionGet(name string) (string, error) {
 	if SessionName == "" {
 		return "", fmt.Errorf("no session name set")
