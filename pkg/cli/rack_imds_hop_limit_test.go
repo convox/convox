@@ -9,6 +9,7 @@ func TestValidateImdsHopLimit(t *testing.T) {
 	const (
 		needsAgent = "requires pod_identity_agent_enable=true"
 		agentOff   = "must be set in a call of its own"
+		outOfRange = "imds_http_hop_limit must be an integer from 1 to 64"
 	)
 
 	kv := func(pairs ...string) map[string]string {
@@ -66,8 +67,8 @@ func TestValidateImdsHopLimit(t *testing.T) {
 
 		{"hop limit 01", kv(), kv("imds_http_hop_limit=01", required), false, needsAgent},
 		{"hop limit +1", kv(), kv("imds_http_hop_limit=+1", required), false, needsAgent},
-		{"hop limit 1.0", kv(), kv("imds_http_hop_limit=1.0", required), false, needsAgent},
-		{"hop limit 1e0", kv(), kv("imds_http_hop_limit=1e0", required), false, needsAgent},
+		{"hop limit 1.0", kv(), kv("imds_http_hop_limit=1.0", required), false, outOfRange},
+		{"hop limit 1e0", kv(), kv("imds_http_hop_limit=1e0", required), false, outOfRange},
 		{"stored hop limit 1.0", kv("imds_http_hop_limit=1.0"), kv(required), false, needsAgent},
 		{"stored agent 1", kv("pod_identity_agent_enable=1"), kv(hop, required), false, ""},
 		{"stored agent 1, turned off while restricted", kv("pod_identity_agent_enable=1", hop, required), kv(noAgent), false, agentOff},
@@ -86,6 +87,47 @@ func TestValidateImdsHopLimit(t *testing.T) {
 				t.Fatalf("accepted, want error containing %q", tt.wantErr)
 			case tt.wantErr != "" && !strings.Contains(err.Error(), tt.wantErr):
 				t.Fatalf("error %q does not contain %q", err, tt.wantErr)
+			}
+		})
+	}
+}
+
+func TestImdsHopLimitRange(t *testing.T) {
+	const (
+		hop      = "imds_http_hop_limit must be an integer from 1 to 64"
+		buildHop = "karpenter_build_imds_hop_limit must be an integer from 0 to 64"
+	)
+
+	tests := []struct {
+		name    string
+		current map[string]string
+		key     string
+		value   string
+		force   bool
+		wantErr string
+	}{
+		{"1", nil, "imds_http_hop_limit", "1", false, ""},
+		{"64", nil, "imds_http_hop_limit", "64", false, ""},
+		{"0", nil, "imds_http_hop_limit", "0", false, hop},
+		{"65", nil, "imds_http_hop_limit", "65", false, hop},
+		{"negative", nil, "imds_http_hop_limit", "-1", false, hop},
+		{"not a number", nil, "imds_http_hop_limit", "abc", false, hop},
+		{"decimal", nil, "imds_http_hop_limit", "1.0", false, hop},
+		{"0 with force", nil, "imds_http_hop_limit", "0", true, hop},
+		{"stored 0 replaced", map[string]string{"imds_http_hop_limit": "0"}, "imds_http_hop_limit", "3", false, ""},
+		{"build 65 with force", nil, "karpenter_build_imds_hop_limit", "65", true, buildHop},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := validateAndMutateParams(map[string]string{tt.key: tt.value}, "aws", tt.current, tt.force)
+			switch {
+			case tt.wantErr == "" && err != nil:
+				t.Fatalf("rejected: %v", err)
+			case tt.wantErr != "" && err == nil:
+				t.Fatalf("accepted, want %q", tt.wantErr)
+			case tt.wantErr != "" && err.Error() != tt.wantErr:
+				t.Fatalf("error %q, want %q", err, tt.wantErr)
 			}
 		})
 	}
