@@ -2419,6 +2419,13 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		}
 	}
 
+	if v, has := params["imds_http_hop_limit"]; has && v != "" {
+		n, err := strconv.Atoi(v)
+		if err != nil || n < 1 || n > 64 {
+			return errors.New("imds_http_hop_limit must be an integer from 1 to 64")
+		}
+	}
+
 	if v, has := params["pod_security_standard"]; has && v != "" && v != "baseline" && v != "restricted" {
 		return fmt.Errorf("param 'pod_security_standard' must be 'baseline' or 'restricted'")
 	}
@@ -2905,8 +2912,8 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 
 	if v, ok := params["karpenter_build_imds_hop_limit"]; ok && v != "" {
 		n, err := strconv.Atoi(v)
-		if err != nil || n < 0 {
-			return fmt.Errorf("karpenter_build_imds_hop_limit must be a non-negative integer")
+		if err != nil || n < 0 || n > 64 {
+			return fmt.Errorf("karpenter_build_imds_hop_limit must be an integer from 0 to 64")
 		}
 	}
 
