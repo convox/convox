@@ -38,6 +38,10 @@ func isAllowedTarFlag(flag string) bool {
 }
 
 func (p *Provider) FilesDelete(app, pid string, files []string) error {
+	if err := p.refuseBuildProcess(app, pid); err != nil {
+		return err
+	}
+
 	req := p.Cluster.CoreV1().RESTClient().Post().Resource("pods").Name(pid).Namespace(p.AppNamespace(app)).SubResource("exec").Param("container", app)
 
 	command := []string{"rm", "-f", "--"}
@@ -64,6 +68,10 @@ func (p *Provider) FilesDelete(app, pid string, files []string) error {
 }
 
 func (p *Provider) FilesDownload(app, pid, file string) (io.Reader, error) {
+	if err := p.refuseBuildProcess(app, pid); err != nil {
+		return nil, err
+	}
+
 	req := p.Cluster.CoreV1().RESTClient().Post().Resource("pods").Name(pid).Namespace(p.AppNamespace(app)).SubResource("exec").Param("container", app)
 
 	eo := &ac.PodExecOptions{
@@ -90,6 +98,10 @@ func (p *Provider) FilesDownload(app, pid, file string) (io.Reader, error) {
 }
 
 func (p *Provider) FilesUpload(app, pid string, r io.Reader, opts structs.FileTransterOptions) error {
+	if err := p.refuseBuildProcess(app, pid); err != nil {
+		return err
+	}
+
 	req := p.Cluster.CoreV1().RESTClient().Post().Resource("pods").Name(pid).Namespace(p.AppNamespace(app)).SubResource("exec").Param("container", app)
 
 	cmd := []string{"tar"}

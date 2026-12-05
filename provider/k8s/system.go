@@ -14,6 +14,7 @@ import (
 	"github.com/convox/convox/pkg/structs"
 	"github.com/pkg/errors"
 	uuid "github.com/satori/go.uuid"
+	ac "k8s.io/api/core/v1"
 	flowcontrolv1 "k8s.io/api/flowcontrol/v1"
 	kerr "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -51,7 +52,10 @@ func (p *Provider) SystemInstall(w io.Writer, opts structs.SystemInstallOptions)
 
 func (p *Provider) SystemJwtSignKey() (string, error) {
 	s, err := p.Cluster.CoreV1().Secrets(p.Namespace).Get(context.TODO(), ConvoxJwtSecretName, am.GetOptions{})
-	if err != nil && !kerr.IsNotFound(err) {
+	if kerr.IsNotFound(err) {
+		s, err = p.createJwtSignKey()
+	}
+	if err != nil {
 		return "", err
 	}
 
@@ -60,6 +64,29 @@ func (p *Provider) SystemJwtSignKey() (string, error) {
 	}
 
 	return base64.StdEncoding.EncodeToString(s.Data["signKey"]), nil
+}
+
+// createJwtSignKey returns the stored sign key secret when another api pod creates it first.
+func (p *Provider) createJwtSignKey() (*ac.Secret, error) {
+	secrets := p.Cluster.CoreV1().Secrets(p.Namespace)
+
+	s, err := secrets.Create(context.TODO(), &ac.Secret{
+		ObjectMeta: am.ObjectMeta{
+			Name: ConvoxJwtSecretName,
+			Labels: map[string]string{
+				"system": "convox",
+				"rack":   p.Name,
+			},
+		},
+		Data: map[string][]byte{
+			"signKey": []byte(uuid.NewV4().String()),
+		},
+	}, am.CreateOptions{FieldManager: "convox-system"})
+	if kerr.IsAlreadyExists(err) {
+		return secrets.Get(context.TODO(), ConvoxJwtSecretName, am.GetOptions{})
+	}
+
+	return s, err
 }
 
 func (p *Provider) SystemJwtSignKeyRotate() (string, error) {
