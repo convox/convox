@@ -301,20 +301,29 @@ func (t Terraform) clearFailedHelmReleasesOnce(vars map[string]string, failed, i
 }
 
 func eksClient(ctx context.Context, cluster string, vars map[string]string) (*kubernetes.Clientset, error) {
+	cfg, err := eksRestConfig(ctx, cluster, vars)
+	if err != nil {
+		return nil, err
+	}
+
+	return kubernetes.NewForConfig(cfg)
+}
+
+func eksRestConfig(ctx context.Context, cluster string, vars map[string]string) (*rest.Config, error) {
 	if host := vars["private_eks_host"]; host != "" {
 		// client-go only installs basic auth when Username is set
 		user := common.CoalesceString(vars["private_eks_user"], "convox")
 
-		return kubernetes.NewForConfig(&rest.Config{
+		return &rest.Config{
 			Host:            host,
 			Username:        user,
 			Password:        vars["private_eks_pass"],
 			TLSClientConfig: rest.TLSClientConfig{Insecure: true},
 			Timeout:         20 * time.Second,
-		})
+		}, nil
 	}
 
-	region := vars["region"]
+	region := awsRegion(vars)
 
 	endpoint, ca, err := eksClusterEndpoint(ctx, cluster, region)
 	if err != nil {
@@ -326,12 +335,17 @@ func eksClient(ctx context.Context, cluster string, vars map[string]string) (*ku
 		return nil, err
 	}
 
-	return kubernetes.NewForConfig(&rest.Config{
+	return &rest.Config{
 		Host:            endpoint,
 		BearerToken:     token,
 		TLSClientConfig: rest.TLSClientConfig{CAData: ca},
 		Timeout:         20 * time.Second,
-	})
+	}, nil
+}
+
+// awsRegion falls back to the default of var.region in terraform/system/aws.
+func awsRegion(vars map[string]string) string {
+	return common.CoalesceString(vars["region"], "us-east-1")
 }
 
 func eksClusterEndpoint(ctx context.Context, cluster, region string) (string, []byte, error) {
@@ -385,12 +399,15 @@ func eksToken(ctx context.Context, cluster, region string) (string, error) {
 }
 
 func awsEKS(ctx context.Context, region string, args ...string) ([]byte, error) {
-	full := append([]string{"eks"}, args...)
+	return awsCLI(ctx, region, append([]string{"eks"}, args...)...)
+}
+
+var awsCLI = func(ctx context.Context, region string, args ...string) ([]byte, error) {
 	if region != "" {
-		full = append(full, "--region", region)
+		args = append(slices.Clip(args), "--region", region)
 	}
 
-	out, err := exec.CommandContext(ctx, "aws", full...).Output()
+	out, err := exec.CommandContext(ctx, "aws", args...).Output()
 	if err != nil {
 		if ee, ok := err.(*exec.ExitError); ok {
 			return nil, fmt.Errorf("%v: %s", err, strings.TrimSpace(string(ee.Stderr)))
