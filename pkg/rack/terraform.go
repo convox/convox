@@ -381,6 +381,13 @@ func (t Terraform) Uninstall() error {
 		return err
 	}
 
+	if w := t.cleanupKarpenter(); w != "" {
+		defer fmt.Fprint(os.Stderr, w)
+	}
+
+	// destroy-time local-exec scripts run kubectl, which must not reach the operator's current context
+	os.Setenv("KUBECONFIG", os.DevNull)
+
 	if err := terraform(dir, "destroy", "-auto-approve", "-no-color", "-refresh=true"); err != nil {
 		return err
 	}
