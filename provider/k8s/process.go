@@ -18,6 +18,7 @@ import (
 	shellquote "github.com/kballard/go-shellquote"
 	"github.com/pkg/errors"
 	ac "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/api/validate/content"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -306,6 +307,9 @@ pendingLoop:
 			}
 		case <-tick.C:
 			pp, err := p.GetPodFromInformer(pid, ns)
+			if k8serrors.IsNotFound(err) {
+				return
+			}
 			if err != nil {
 				fmt.Printf("err: %+v\n", err)
 				fmt.Fprintf(w, "waiting for build pod...\n")
@@ -316,6 +320,10 @@ pendingLoop:
 
 			if pp.Status.Phase != "Pending" {
 				break pendingLoop
+			}
+
+			if pp.DeletionTimestamp != nil {
+				return
 			}
 		}
 	}

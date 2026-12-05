@@ -481,6 +481,10 @@ func finalizeBuildLogs(rack structs.Provider, c *stdcli.Context, b *structs.Buil
 		return err
 	}
 
+	if current.Logs == "" && bytes.HasPrefix(data, []byte("ERROR: ")) {
+		return nil
+	}
+
 	if int64(len(data)) > count {
 		c.Write(data[count:])
 	}
