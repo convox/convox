@@ -35,6 +35,7 @@ func (m *Manifest) validate() []error {
 	errs = append(errs, m.validateBalancers()...)
 	errs = append(errs, m.validateBudget()...)
 	errs = append(errs, m.validateEnv()...)
+	errs = append(errs, m.validateLabels()...)
 	errs = append(errs, m.validateResources()...)
 	errs = append(errs, m.validateServices()...)
 	errs = append(errs, m.validateTimers()...)
