@@ -1861,7 +1861,7 @@ func (p *Provider) releaseRdsResources(app *structs.App, envs structs.Environmen
 	tid := p.ContextTID()
 
 	rdsStateMap := map[string]struct{}{}
-	for _, r := range m.Resources {
+	for _, r := range p.rdsProvisionOrder(app.Name, m.Resources) {
 		if r.IsRds() {
 			if p.FeatureGates[options.FeatureGateRdsDisable] {
 				return nil, nil, structs.ErrBadRequest("rds resource is disabled")
@@ -1954,6 +1954,18 @@ func (p *Provider) releaseRdsResources(app *structs.App, envs structs.Environmen
 		}
 	}
 	return items, dependencies, nil
+}
+
+func (p *Provider) rdsProvisionOrder(app string, rs manifest.Resources) manifest.Resources {
+	var others, replicas manifest.Resources
+	for _, r := range rs {
+		if r.IsRds() && p.MapToRdsParameter(r.Type, app, r.Options)[rds.ParamSourceDBInstanceIdentifier] != "" {
+			replicas = append(replicas, r)
+		} else {
+			others = append(others, r)
+		}
+	}
+	return append(others, replicas...)
 }
 
 func (p *Provider) reservedNginxAnnotations() map[string]bool {
