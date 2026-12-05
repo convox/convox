@@ -434,7 +434,7 @@ func TestValidateAndMutateParams_KarpenterAmiAlias(t *testing.T) {
 func TestValidateAndMutateParams_WebhookSigningKey_AllProviders(t *testing.T) {
 	for _, provider := range []string{"aws", "gcp", "azure", "do", "metal", "local"} {
 		t.Run(provider, func(t *testing.T) {
-			params := map[string]string{"webhook_signing_key": "deadbeefcafe"}
+			params := map[string]string{"webhook_signing_key": "5257a869e7ecebeda32affa62cdca3fa37e8c0a98c3f2db5a8f5da3b2a3e9c4e"}
 			err := validateAndMutateParams(params, provider, map[string]string{}, false)
 			if err != nil {
 				t.Errorf("webhook_signing_key should pass on %s, got: %v", provider, err)
