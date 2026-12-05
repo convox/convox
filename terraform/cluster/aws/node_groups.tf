@@ -231,7 +231,7 @@ resource "aws_launch_template" "cluster_additional" {
     }
   }
 
-  user_data = each.value.gvisor ? base64encode(local.gvisor_node_group_user_data) : random_id.additional_node_groups[each.key].keepers.ami_id == null ? (
+  user_data = each.value.gvisor ? base64encode(local.gvisor_user_data) : random_id.additional_node_groups[each.key].keepers.ami_id == null ? (
     local.node_config_user_data != "" ? base64encode(local.node_config_user_data) : null
     ) : base64encode(templatefile("${path.module}/files/custom_ami_userdata_al2023.sh", {
       api_server_endpoint       = aws_eks_cluster.cluster.endpoint,

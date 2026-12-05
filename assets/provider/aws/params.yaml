@@ -127,6 +127,23 @@ Groups:
               - warn
               - audit
               - enforce
+      - name: sandbox_runtime_classes
+        optional: true
+        default: "null"
+        sideNote: Not set by default
+        type: string
+        regex: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?(,[a-z0-9]([-a-z0-9.]*[a-z0-9])?)*$
+        description: |
+          RuntimeClass names that Convox Sandboxes may run under, separated
+          by commas. &l &i e.g. &i kata &l &l A node group or Karpenter pool
+          with &i gvisor &i set allows &b gvisor &b without listing it here. &l
+      - name: sandbox_storage_class
+        optional: true
+        default: "null"
+        sideNote: Cluster default if not set
+        type: string
+        regex: ^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$
+        description: StorageClass for the persistent volumes of Convox Sandboxes.
       - name: nlb_security_group
         default: "null"
         sideNote: Convox managed if not set

@@ -68,6 +68,8 @@ var preserveEmpty = map[string]bool{
 	"ssl_protocols":                       true,
 	"nlb_security_group":                  true,
 	"cloudwatch_retention_in_days":        true,
+	"sandbox_runtime_classes":             true,
+	"sandbox_storage_class":               true,
 	"build_node_type":                     true,
 	"key_pair_name":                       true,
 	"nginx_additional_config":             true,

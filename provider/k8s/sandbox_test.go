@@ -144,6 +144,28 @@ func TestProcessRun_SandboxPreparesNamespacePolicies(t *testing.T) {
 		_, err := getPolicy(t, kk, ns, name)
 		assert.NoError(t, err, "%s must exist before the sandbox pod runs", name)
 	}
+
+	isolation, err := getPolicy(t, kk, ns, networkIsolationPolicyName)
+	require.NoError(t, err)
+	assert.Equal(t, nonSandboxPodSelector(), isolation.Spec.PodSelector)
+
+	_, err = getPolicy(t, kk, ns, imdsBlockPolicyName)
+	assert.True(t, k8serrors.IsNotFound(err), "no IMDS policy without pod_imds_block_enabled")
+}
+
+func TestProcessRun_SandboxNarrowsImdsBlockBeforeThePod(t *testing.T) {
+	p, kk := sandboxHostProvider(t)
+	p.NetworkPolicyEnabled = true
+	p.PodImdsBlockEnabled = true
+	ns := "rack1-" + sandboxHostApp
+	_, err := kk.NetworkingV1().NetworkPolicies(ns).Create(context.TODO(), imdsBlockNetworkPolicy(ns), am.CreateOptions{})
+	require.NoError(t, err)
+
+	runAndGetPod(t, p, kk, sandboxHostApp, "sbx", sandboxRunOptions())
+
+	imds, err := getPolicy(t, kk, ns, imdsBlockPolicyName)
+	require.NoError(t, err)
+	assert.Equal(t, nonSandboxPodSelector(), imds.Spec.PodSelector)
 }
 
 func TestProcessRun_SandboxNetworkPolicyDisabled(t *testing.T) {
@@ -292,38 +314,41 @@ func TestSplitCSV(t *testing.T) {
 	assert.Equal(t, []string{"gvisor", "kata"}, splitCSV(" gvisor , ,kata,"))
 }
 
-func TestImdsBlockPolicy_ExcludesSandboxPodsWhenNetworkPolicyEnabled(t *testing.T) {
+func TestImdsBlockPolicy_LeavesSandboxPodsOutOnlyInSandboxNamespaces(t *testing.T) {
 	p := &Provider{NetworkPolicyEnabled: true}
 
-	np := p.imdsBlockPolicyFor("app-a")
-
-	require.Len(t, np.Spec.PodSelector.MatchExpressions, 1)
-	assert.Equal(t, SandboxLabel, np.Spec.PodSelector.MatchExpressions[0].Key)
-	assert.Equal(t, am.LabelSelectorOpDoesNotExist, np.Spec.PodSelector.MatchExpressions[0].Operator)
+	np := p.imdsBlockPolicyFor("app-a", true)
+	assert.Equal(t, nonSandboxPodSelector(), np.Spec.PodSelector)
 	assert.Equal(t, imdsBlockNetworkPolicy("app-a").Spec.Egress, np.Spec.Egress)
+
+	assert.Equal(t, am.LabelSelector{}, p.imdsBlockPolicyFor("app-a", false).Spec.PodSelector)
 }
 
 func TestImdsBlockPolicy_SelectsAllPodsWhenNetworkPolicyDisabled(t *testing.T) {
 	p := &Provider{NetworkPolicyEnabled: false}
 
-	np := p.imdsBlockPolicyFor("app-a")
-
-	assert.Empty(t, np.Spec.PodSelector.MatchLabels)
-	assert.Empty(t, np.Spec.PodSelector.MatchExpressions)
+	assert.Equal(t, am.LabelSelector{}, p.imdsBlockPolicyFor("app-a", true).Spec.PodSelector)
 }
 
-func TestReconcilePodImdsBlock_UpdatesExistingPolicyToExcludeSandboxPods(t *testing.T) {
-	cs := fake.NewSimpleClientset(newAppNamespace("app-a", "rack1"))
-	_, err := cs.NetworkingV1().NetworkPolicies("app-a").Create(context.Background(), imdsBlockNetworkPolicy("app-a"), am.CreateOptions{})
-	require.NoError(t, err)
+func TestReconcilePodImdsBlock_UpdatesExistingPolicyInSandboxNamespace(t *testing.T) {
+	sandbox := newAppNamespace("app-a", "rack1")
+	sandbox.Labels[SandboxLabel] = "true"
+	cs := fake.NewSimpleClientset(sandbox, newAppNamespace("app-b", "rack1"))
+	for _, ns := range []string{"app-a", "app-b"} {
+		_, err := cs.NetworkingV1().NetworkPolicies(ns).Create(context.Background(), imdsBlockNetworkPolicy(ns), am.CreateOptions{})
+		require.NoError(t, err)
+	}
 
 	p := &Provider{Cluster: cs, Name: "rack1", PodImdsBlockEnabled: true, NetworkPolicyEnabled: true}
 	require.NoError(t, p.reconcilePodImdsBlock(context.Background()))
 
 	got, err := cs.NetworkingV1().NetworkPolicies("app-a").Get(context.Background(), imdsBlockPolicyName, am.GetOptions{})
 	require.NoError(t, err)
-	require.Len(t, got.Spec.PodSelector.MatchExpressions, 1)
-	assert.Equal(t, SandboxLabel, got.Spec.PodSelector.MatchExpressions[0].Key)
+	assert.Equal(t, nonSandboxPodSelector(), got.Spec.PodSelector)
+
+	got, err = cs.NetworkingV1().NetworkPolicies("app-b").Get(context.Background(), imdsBlockPolicyName, am.GetOptions{})
+	require.NoError(t, err)
+	assert.Equal(t, am.LabelSelector{}, got.Spec.PodSelector)
 }
 
 func TestProcessRun_SandboxPodIsHardened(t *testing.T) {

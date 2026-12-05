@@ -772,6 +772,9 @@ var clearableParams = map[string]bool{
 	"nlb_security_group": true,
 	// Log retention — clear means "Convox stops managing retention"
 	"cloudwatch_retention_in_days": true,
+	// Sandboxes, clear means "no extra runtime classes" and "the cluster default StorageClass"
+	"sandbox_runtime_classes": true,
+	"sandbox_storage_class":   true,
 	// Optional overrides — clear means "use auto/default"
 	"karpenter_ami_alias":         true,
 	"build_node_type":             true,
@@ -1355,17 +1358,78 @@ func (np *KarpenterNodePoolConfigParam) Validate() error {
 	return nil
 }
 
-// validateGvisorNodeOS refuses gvisor Karpenter pools on Bottlerocket nodes: the gVisor install runs as
-// AL2023 user data, which Bottlerocket doesn't execute.
+// The gVisor install runs as AL2023 user data, which Bottlerocket does not execute.
 func validateGvisorNodeOS(params, currentParams map[string]string) error {
 	if effectiveParam(params, currentParams, "karpenter_node_os", "al2023") != "bottlerocket" {
 		return nil
 	}
 	pools, _ := decodeKarpenterNodePools(effectiveParam(params, currentParams, "additional_karpenter_nodepools_config", ""))
-	for _, np := range pools {
-		if np.Gvisor != nil && *np.Gvisor {
-			return fmt.Errorf("karpenter nodepool '%s': gvisor needs karpenter_node_os=al2023", np.Name)
+	for i := range pools {
+		if pools[i].Gvisor != nil && *pools[i].Gvisor {
+			return fmt.Errorf("karpenter nodepool '%s': gvisor needs karpenter_node_os=al2023", pools[i].Name)
 		}
+	}
+	return nil
+}
+
+var (
+	sandboxRuntimeClassesRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?(,[a-z0-9]([-a-z0-9.]*[a-z0-9])?)*$`)
+	sandboxStorageClassRe   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
+)
+
+func sandboxNetworkPolicyWarning(params, currentParams map[string]string) string {
+	if effectiveParam(params, currentParams, "network_policy_enable", "false") == "true" {
+		return ""
+	}
+
+	_, touched := params["network_policy_enable"]
+	configured := false
+	for _, k := range []string{"sandbox_runtime_classes", "sandbox_storage_class"} {
+		_, set := params[k]
+		touched = touched || set
+		configured = configured || effectiveParam(params, currentParams, k, "") != ""
+	}
+	for _, k := range []string{"additional_node_groups_config", "additional_karpenter_nodepools_config"} {
+		_, set := params[k]
+		touched = touched || set
+		configured = configured || configHasGvisor(effectiveParam(params, currentParams, k, ""))
+	}
+	if !touched || !configured {
+		return ""
+	}
+
+	return "network_policy_enable is off. Sandboxes on this rack run with no network isolation and can reach other pods, the rack API and the VPC."
+}
+
+func configHasGvisor(v string) bool {
+	data := []byte(v)
+	if !strings.HasPrefix(v, "[") {
+		decoded, err := base64.StdEncoding.DecodeString(v)
+		if err != nil {
+			return false
+		}
+		data = decoded
+	}
+	var pools []struct {
+		Gvisor bool `json:"gvisor"`
+	}
+	if json.Unmarshal(data, &pools) != nil {
+		return false
+	}
+	for _, p := range pools {
+		if p.Gvisor {
+			return true
+		}
+	}
+	return false
+}
+
+func validateSandboxParams(params map[string]string) error {
+	if v := params["sandbox_runtime_classes"]; v != "" && !sandboxRuntimeClassesRe.MatchString(v) {
+		return fmt.Errorf("invalid sandbox_runtime_classes '%s': use RuntimeClass names separated by commas, such as kata,gvisor", v)
+	}
+	if v := params["sandbox_storage_class"]; v != "" && !sandboxStorageClassRe.MatchString(v) {
+		return fmt.Errorf("invalid sandbox_storage_class '%s': use the name of a StorageClass", v)
 	}
 	return nil
 }
@@ -3384,6 +3448,14 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 
 	if err := validateGvisorNodeOS(params, currentParams); err != nil {
 		return err
+	}
+
+	if err := validateSandboxParams(params); err != nil {
+		return err
+	}
+
+	if msg := sandboxNetworkPolicyWarning(params, currentParams); msg != "" {
+		fmt.Fprintf(os.Stderr, "WARNING: %s\n", msg)
 	}
 
 	// prometheus_url: SSRF-guarded validation (rejects private/loopback, allows *.svc.cluster.local).
