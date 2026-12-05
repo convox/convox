@@ -169,6 +169,15 @@ func (rt *Router) handle(fn HandlerFunc, c *Context) error {
 
 	code := c.response.Code()
 
+	if code == 0 && errr != nil && !c.sent() {
+		code = http.StatusInternalServerError
+
+		var apiErr Error
+		if stderrors.As(errr, &apiErr) {
+			code = apiErr.Code()
+		}
+	}
+
 	if code == 0 {
 		code = 200
 	}
