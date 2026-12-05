@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net"
 	"os"
 	"regexp"
@@ -3684,11 +3683,7 @@ func RackLogs(rack sdk.Interface, c *stdcli.Context) error {
 		return err
 	}
 
-	if _, err = io.Copy(c, r); err == nil && c.Bool("no-follow") {
-		return logStreamErr(r)
-	}
-
-	return nil
+	return copyLogStream(c, r)
 }
 
 func RackMv(_ sdk.Interface, c *stdcli.Context) error {
