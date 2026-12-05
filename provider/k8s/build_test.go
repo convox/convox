@@ -451,7 +451,7 @@ func TestBuildCreateVarRefs(t *testing.T) {
 		Tid  bool
 		Ref  string
 	}{
-		{Name: "SingleTenant", Tid: false, Ref: "$(RACK_URL)"},
+		{Name: "SingleTenant", Tid: false, Ref: "$$(RACK_URL)"},
 		{Name: "Tid", Tid: true, Ref: "$$(RACK_URL)"},
 	}
 

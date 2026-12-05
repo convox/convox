@@ -76,6 +76,7 @@ func (s *Server) authenticate(next stdapi.HandlerFunc) stdapi.HandlerFunc {
 			}
 			c.Set(structs.ConvoxRoleParam, data.Role)
 			c.Set(structs.ConvoxJwtUserParam, data.User)
+			c.Set(structs.ConvoxJwtScopeParam, data.Scope)
 		} else {
 			if s.Password != "" && subtle.ConstantTimeCompare([]byte(s.Password), []byte(pass)) != 1 {
 				c.Response().Header().Set("WWW-Authenticate", `Basic realm="convox"`)

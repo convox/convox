@@ -10,6 +10,12 @@ import (
 
 func (s *Server) Authorize(next stdapi.HandlerFunc) stdapi.HandlerFunc {
 	return func(c *stdapi.Context) error {
+		if scope, ok := c.Get(structs.ConvoxJwtScopeParam).(string); ok && scope != "" {
+			if scope != structs.ConvoxScopeRegistry || c.Name() != "RegistryProxy" {
+				return stdapi.Errorf(http.StatusForbidden, "this token is limited to the registry")
+			}
+		}
+
 		switch c.Request().Method {
 		case http.MethodGet:
 			if !CanRead(c) {
