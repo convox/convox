@@ -388,9 +388,12 @@ func validateServiceScale(s *Service) []error {
 		errs = append(errs, fmt.Errorf("service %s: scale.max must be >= scale.min", s.Name))
 	}
 
-	if k := s.Scale.Keda; k != nil && k.IdleReplicaCount != nil && effMax > effMin && (s.Scale.IsKedaEnabled() || s.Scale.Autoscale.IsEnabled()) {
-		if idle := int(*k.IdleReplicaCount); idle < 0 || idle >= max(effMin, 1) {
+	if k := s.Scale.Keda; k != nil && effMax > effMin && (s.Scale.IsKedaEnabled() || s.Scale.Autoscale.IsEnabled()) {
+		if idle := k.IdleReplicaCount; idle != nil && (*idle < 0 || int(*idle) >= max(effMin, 1)) {
 			errs = append(errs, fmt.Errorf("service %s: scale.keda.idleReplicaCount must be lower than scale.min, and 0 when scale.min is 0 or 1", s.Name))
+		}
+		if c := k.InitialCooldownPeriod; c != nil && *c < 0 {
+			errs = append(errs, fmt.Errorf("service %s: scale.keda.initialCooldownPeriod must be >= 0", s.Name))
 		}
 	}
 	if s.Scale.IsKedaEnabled() && effMax == effMin && !s.Scale.Autoscale.IsEnabled() {
