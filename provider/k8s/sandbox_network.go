@@ -22,8 +22,7 @@ const (
 	sandboxNetworkEnsuredAnnotation = "convox.com/sandbox-network-ensured-at"
 )
 
-// ensureSandboxNetworkPolicy writes the sandbox's egress policy and stamps when it was last needed, so the orphan
-// sweep never removes a policy a pod is about to use.
+// The stamp keeps the orphan sweep from removing a policy a pod is about to use.
 func (p *Provider) ensureSandboxNetworkPolicy(ctx context.Context, np *networkingv1.NetworkPolicy, now time.Time) error {
 	np.Annotations = map[string]string{sandboxNetworkEnsuredAnnotation: now.UTC().Format(time.RFC3339)}
 	nps := p.Cluster.NetworkingV1().NetworkPolicies(np.Namespace)
@@ -47,7 +46,6 @@ func (p *Provider) ensureSandboxNetworkPolicy(ctx context.Context, np *networkin
 	return err
 }
 
-// lastNeeded is when a sandbox policy was last ensured, or created when it predates the stamp.
 func lastNeeded(np *networkingv1.NetworkPolicy) time.Time {
 	if t, err := time.Parse(time.RFC3339, np.Annotations[sandboxNetworkEnsuredAnnotation]); err == nil {
 		return t
@@ -153,7 +151,6 @@ func sandboxNetworkPolicySelector() string {
 	return sandboxNetworkPolicyManagedKey + "=egress"
 }
 
-// removeOrphanSandboxNetworkPolicies deletes per-sandbox egress policies whose sandbox has no pod left.
 // Young policies are kept: ProcessRun creates the policy before the pod.
 func (p *Provider) removeOrphanSandboxNetworkPolicies(ctx context.Context, namespace string, now time.Time) error {
 	nps, err := p.Cluster.NetworkingV1().NetworkPolicies(namespace).List(ctx, am.ListOptions{LabelSelector: sandboxNetworkPolicySelector()})

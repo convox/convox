@@ -30,13 +30,10 @@ func splitCSV(s string) []string {
 	return out
 }
 
-// sandboxDroppedCapabilities are removed from sandbox containers. Raw sockets allow packet crafting and
-// spoofing on the node's network; nothing the sandbox images or agents rely on needs them.
+// Raw sockets allow packet crafting and spoofing on the node's network.
 var sandboxDroppedCapabilities = []ac.Capability{"NET_RAW"}
 
-// hardenSandboxPod tightens a sandbox pod without changing what code inside it can do as the sandbox user:
-// no Kubernetes API token is mounted, the runtime's default seccomp profile filters dangerous syscalls, and
-// raw sockets are dropped. Privilege escalation stays allowed, because sudo is part of the image contract.
+// Privilege escalation stays allowed: the sandbox images rely on sudo.
 func hardenSandboxPod(s *ac.PodSpec) {
 	off := false
 	s.AutomountServiceAccountToken = &off

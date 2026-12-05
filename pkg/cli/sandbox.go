@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"time"
 
@@ -67,6 +68,9 @@ func SandboxProxy(_ sdk.Interface, c *stdcli.Context) error {
 	}
 	if token == "" {
 		return fmt.Errorf("--token is required")
+	}
+	if err := checkSandboxAPIURL(sandboxAPIURL(c)); err != nil {
+		return err
 	}
 	u, err := url.Parse(sandboxAPIURL(c))
 	if err != nil {
@@ -149,7 +153,6 @@ func sandboxResponseError(res *http.Response) error {
 	return fmt.Errorf("sandbox api answered %d", res.StatusCode)
 }
 
-// sandboxKey returns this machine's sandbox ssh key, creating it on first use.
 func sandboxKey(c *stdcli.Context) (string, string, error) {
 	dir, err := c.SettingDirectory("sandbox-ssh")
 	if err != nil {
@@ -217,7 +220,7 @@ func sandboxHTTPClient() *http.Client {
 	}
 }
 
-// checkSandboxAPIURL refuses to send a deploy key over plain http, except to this machine.
+// checkSandboxAPIURL refuses to send a deploy key or ssh token over plain http, except to this machine.
 func checkSandboxAPIURL(raw string) error {
 	u, err := url.Parse(raw)
 	if err != nil {
@@ -266,8 +269,15 @@ func sandboxSSHSetup(c *stdcli.Context, defaultMinutes int) (*sandboxSSHAccess, 
 }
 
 func shellQuote(s string) string {
+	return shellQuoteFor(runtime.GOOS, s)
+}
+
+func shellQuoteFor(goos, s string) string {
 	if safeShellWord.MatchString(s) {
 		return s
+	}
+	if goos == "windows" {
+		return `"` + s + `"`
 	}
 	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
 }
@@ -285,7 +295,7 @@ func SandboxSSH(_ sdk.Interface, c *stdcli.Context) error {
 		"-o", "IdentitiesOnly=yes",
 		"-o", "ProxyCommand=" + proxy,
 		"-o", "StrictHostKeyChecking=accept-new",
-		"-o", "UserKnownHostsFile=" + known,
+		"-o", `UserKnownHostsFile="` + known + `"`,
 		fmt.Sprintf("%s@%s", access.User, access.SandboxID),
 	}
 	args = append(args, c.Args[1:]...)
@@ -302,11 +312,11 @@ func SandboxSSHConfig(_ sdk.Interface, c *stdcli.Context) error {
 Host convox-sandbox-%[1]s
   HostName %[1]s
   User %[3]s
-  IdentityFile %[4]s
+  IdentityFile "%[4]s"
   IdentitiesOnly yes
   ProxyCommand %[5]s
   StrictHostKeyChecking accept-new
-  UserKnownHostsFile %[6]s
+  UserKnownHostsFile "%[6]s"
 `, access.SandboxID, access.ExpiresAt.Format(time.RFC3339), access.User, key, proxy, known)
 	return nil
 }

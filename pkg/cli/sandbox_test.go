@@ -104,7 +104,7 @@ func TestSandboxSSHConfig(t *testing.T) {
 		require.Equal(t, 0, res.Code, res.Stderr)
 		key := filepath.Join(e.Settings, "sandbox-ssh", "id_ed25519")
 		require.Contains(t, res.Stdout, "Host convox-sandbox-sbx-1")
-		require.Contains(t, res.Stdout, "IdentityFile "+key)
+		require.Contains(t, res.Stdout, `IdentityFile "`+key+`"`)
 		require.Contains(t, res.Stdout, "2026-01-02T03:04:05Z")
 		require.Len(t, *requests, 1)
 		require.Equal(t, "ssh-ed25519 AAAA convox-sandbox", (*requests)[0]["public_key"])
