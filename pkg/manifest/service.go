@@ -1,6 +1,7 @@
 package manifest
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -680,12 +681,14 @@ func (ss Service) KedaScaledObject(params KedaScaledObjectParameters) *kedav1alp
 	if ss.Scale.Keda != nil {
 		so.Spec.CooldownPeriod = ss.Scale.Keda.CooldownPeriod
 		so.Spec.PollingInterval = ss.Scale.Keda.PollingInterval
+		so.Spec.InitialCooldownPeriod = ss.Scale.Keda.InitialCooldownPeriod
 		so.Spec.Advanced = ss.Scale.Keda.Advanced
 		so.Spec.Fallback = ss.Scale.Keda.Fallback
 		so.Spec.IdleReplicaCount = ss.Scale.Keda.IdleReplicaCount
-	} else if ss.Scale.Autoscale != nil {
-		so.Spec.CooldownPeriod = ss.Scale.Autoscale.CooldownPeriod
-		so.Spec.PollingInterval = ss.Scale.Autoscale.PollingInterval
+	}
+	if ss.Scale.Autoscale != nil {
+		so.Spec.CooldownPeriod = cmp.Or(so.Spec.CooldownPeriod, ss.Scale.Autoscale.CooldownPeriod)
+		so.Spec.PollingInterval = cmp.Or(so.Spec.PollingInterval, ss.Scale.Autoscale.PollingInterval)
 	}
 
 	if name := KedaHPAName(params.ServiceName); name != "" {
