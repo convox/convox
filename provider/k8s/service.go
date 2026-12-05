@@ -131,7 +131,11 @@ func (p *Provider) ServiceList(app string) (structs.Services, error) {
 		}
 
 		// Overlay live HPA/SO bounds so users see what they actually set.
-		p.overlayLiveCRDBounds(app, d.ObjectMeta.Name, &s)
+		hasScaledObject := p.overlayLiveCRDBounds(app, d.Name, &s)
+
+		if s.Autoscale == nil && hasScaledObject && p.IsKedaEnabled && ms.Scale.IsKedaEnabled() {
+			s.Autoscale = &structs.ServiceAutoscaleState{Enabled: true, CustomTriggers: len(ms.Scale.Keda.Triggers)}
+		}
 
 		p.populateLiveCRDThresholds(app, d.ObjectMeta.Name, s.Autoscale)
 
