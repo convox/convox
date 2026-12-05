@@ -222,7 +222,7 @@ func (p *Provider) deleteNamespaceAnnotation(ctx context.Context, app, key strin
 	return errors.WithStack(fmt.Errorf("failed to delete annotation %s after %d retries", key, budgetWriteConflictRetries))
 }
 
-func (p *Provider) shutdownService(ctx context.Context, app, svc string, gracePeriodSeconds int64) error {
+func (p *Provider) shutdownService(ctx context.Context, app, svc string) error {
 	nsName := p.AppNamespace(app)
 	dep, err := p.Cluster.AppsV1().Deployments(nsName).Get(ctx, svc, am.GetOptions{})
 	if err != nil {
@@ -232,23 +232,6 @@ func (p *Provider) shutdownService(ctx context.Context, app, svc string, gracePe
 	if dep.Spec.Replicas != nil && *dep.Spec.Replicas == 0 {
 		_ = p.applyPausedReplicasAnnotation(ctx, nsName, svc)
 		return nil
-	}
-
-	gracePatch := map[string]interface{}{
-		"spec": map[string]interface{}{
-			"template": map[string]interface{}{
-				"spec": map[string]interface{}{
-					"terminationGracePeriodSeconds": gracePeriodSeconds,
-				},
-			},
-		},
-	}
-	gpBytes, err := json.Marshal(gracePatch)
-	if err != nil {
-		return errors.WithStack(err)
-	}
-	if _, err := patchDeploymentWithRetry(ctx, p.Cluster, nsName, svc, types.MergePatchType, gpBytes); err != nil {
-		return errors.Wrapf(err, "patch grace period %s/%s", nsName, svc)
 	}
 
 	zeroPatch := []byte(`{"spec":{"replicas":0}}`)
