@@ -25,6 +25,7 @@ import (
 	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/structs"
 	ca "github.com/convox/convox/provider/k8s/pkg/apis/convox/v1"
+	shellquote "github.com/kballard/go-shellquote"
 	"github.com/pkg/errors"
 	ac "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
@@ -43,12 +44,62 @@ func (*Provider) buildPrivileged(provider string) bool {
 	return strings.Contains("do gcp aws azure local", provider) // skipcq
 }
 
-// escapeVarRefs keeps Kubernetes from expanding $(VAR) in a build pod arg or env value on a tid rack.
+var buildCredentialEnv = map[string]bool{"BUILD_AUTH": true, "RACK_URL": true}
+
+// escapeVarRefs keeps Kubernetes from expanding $(VAR) in a build pod arg or env value: every
+// reference on a tid rack, references to the build's credentials on any other.
 func (p *Provider) escapeVarRefs(s string) string {
-	if !p.FeatureGates[options.FeatureGateTid] {
-		return s
+	if p.FeatureGates[options.FeatureGateTid] {
+		return strings.ReplaceAll(s, "$", "$$")
 	}
-	return strings.ReplaceAll(s, "$", "$$")
+
+	var b strings.Builder
+
+	for i := 0; i < len(s); i++ {
+		if s[i] != '$' || i+1 == len(s) {
+			b.WriteByte(s[i])
+			continue
+		}
+
+		n := 1
+
+		if rest := s[i+1:]; rest[0] == '(' {
+			end := strings.IndexByte(rest, ')')
+			if end < 0 {
+				b.WriteString(s[i:])
+				break
+			}
+
+			n = end + 1
+
+			if buildCredentialEnv[rest[1:end]] {
+				b.WriteByte('$')
+			}
+		}
+
+		b.WriteString(s[i : i+1+n])
+		i += n
+	}
+
+	return b.String()
+}
+
+// escapeBuildCommand applies escapeVarRefs to the build command as the pod receives it, word by word.
+func (p *Provider) escapeBuildCommand(cmd string) (string, error) {
+	if p.FeatureGates[options.FeatureGateTid] {
+		return p.escapeVarRefs(cmd), nil
+	}
+
+	words, err := shellquote.Split(cmd)
+	if err != nil {
+		return "", err
+	}
+
+	for i := range words {
+		words[i] = p.escapeVarRefs(words[i])
+	}
+
+	return shellquote.Join(words...), nil
 }
 
 func (p *Provider) BuildCancel(app, id string) error {
@@ -139,10 +190,10 @@ func (p *Provider) BuildCreate(app, url string, opts structs.BuildCreateOptions)
 			return nil, err
 		}
 
-		// This URL embeds the rack password, which is not tenant-scoped. Image
+		// The api adds a registry token to this URL, which is not tenant-scoped. Image
 		// import never reads it, so withhold it rather than refusing the build.
 		if !p.FeatureGates[options.FeatureGateTid] {
-			b.Repository = fmt.Sprintf("https://convox:%s@api.%s/%s%s", p.Password, p.Domain, p.Engine.RepositoryPrefix(), app)
+			b.Repository = fmt.Sprintf("https://api.%s/%s%s", p.Domain, p.Engine.RepositoryPrefix(), app)
 		}
 
 		return b, nil
@@ -190,8 +241,13 @@ func (p *Provider) BuildCreate(app, url string, opts structs.BuildCreateOptions)
 			if len(strings.SplitN(v, "=", 2)) > 2 {
 				return nil, structs.ErrBadRequest("invalid build args:%s", v)
 			}
-			buildCmd = fmt.Sprintf("%s -build-args %s", buildCmd, p.escapeVarRefs(v))
+			buildCmd = fmt.Sprintf("%s -build-args %s", buildCmd, v)
 		}
+	}
+
+	buildCmd, err = p.escapeBuildCommand(buildCmd)
+	if err != nil {
+		return nil, errors.WithStack(err)
 	}
 
 	psOpts := structs.ProcessRunOptions{

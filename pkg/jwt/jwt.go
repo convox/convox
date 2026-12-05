@@ -15,6 +15,7 @@ import (
 type TokenData struct {
 	User      string
 	Role      string
+	Scope     string
 	ExpiresAt time.Time
 }
 
@@ -73,6 +74,22 @@ func (j *JwtManager) AdminToken(duration time.Duration) (string, error) {
 	return tokenString, nil
 }
 
+// ScopedToken returns a write token that is valid only within scope.
+func (j *JwtManager) ScopedToken(user, scope string, duration time.Duration) (string, error) {
+	if scope == "" {
+		return "", fmt.Errorf("scope required")
+	}
+
+	token := jwt.NewWithClaims(jwt.SigningMethodHS256, jwt.MapClaims{
+		"user":      user,
+		"role":      structs.ConvoxRoleReadWrite,
+		"scope":     scope,
+		"expiresAt": time.Now().UTC().Add(duration).Unix(),
+	})
+
+	return token.SignedString(j.signKey)
+}
+
 func (j *JwtManager) Verify(token string) (*TokenData, error) {
 	d := &TokenData{}
 	tk, err := jwt.Parse(token, func(t *jwt.Token) (interface{}, error) {
@@ -110,6 +127,13 @@ func (j *JwtManager) Verify(token string) (*TokenData, error) {
 	expiresAtRaw, ok := claims["expiresAt"].(float64)
 	if !ok {
 		return nil, fmt.Errorf("invalid token: expiresAt claim missing or wrong type")
+	}
+	if raw, ok := claims["scope"]; ok {
+		scope, ok := raw.(string)
+		if !ok || scope == "" {
+			return nil, fmt.Errorf("invalid token: scope claim empty or wrong type")
+		}
+		d.Scope = scope
 	}
 	d.User = user
 	d.Role = role
