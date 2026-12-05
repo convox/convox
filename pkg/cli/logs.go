@@ -50,11 +50,55 @@ func Logs(rack sdk.Interface, c *stdcli.Context) error {
 		}
 	}
 
-	if _, err = io.Copy(c, r); err == nil && c.Bool("no-follow") {
-		return logStreamErr(r)
+	return copyLogStream(c, r)
+}
+
+func copyLogStream(c *stdcli.Context, r io.Reader) error {
+	t := &logTail{w: c}
+
+	if _, err := io.Copy(t, r); err == nil {
+		if t.failed() && (t.lines == 1 || c.Bool("no-follow")) {
+			return stdcli.Exit(1)
+		}
+
+		if c.Bool("no-follow") {
+			return logStreamErr(r)
+		}
 	}
 
 	return nil
+}
+
+type logTail struct {
+	w     io.Writer
+	head  []byte
+	lines int
+	mid   bool
+	cont  bool
+}
+
+func (t *logTail) Write(p []byte) (int, error) {
+	for _, b := range p {
+		switch {
+		case b == '\n':
+			t.mid = false
+		case !t.mid && b == '\t':
+			// aws-sdk-go errors continue on a tab-indented "status code" line
+			t.mid, t.cont = true, true
+		case !t.mid:
+			t.mid, t.cont = true, false
+			t.lines++
+			t.head = append(t.head[:0], b)
+		case !t.cont && len(t.head) < len("error: "):
+			t.head = append(t.head, b)
+		}
+	}
+
+	return t.w.Write(p)
+}
+
+func (t *logTail) failed() bool {
+	return string(t.head) == "ERROR: " || string(t.head) == "error: "
 }
 
 func logStreamErr(r io.Reader) error {
