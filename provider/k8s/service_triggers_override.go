@@ -428,9 +428,9 @@ func (p *Provider) patchHPABounds(ns, service string, opts structs.ServiceUpdate
 	return nil
 }
 
-func (p *Provider) overlayLiveCRDBounds(app, service string, s *structs.Service) {
+func (p *Provider) overlayLiveCRDBounds(app, service string, s *structs.Service) bool {
 	if s == nil {
-		return
+		return false
 	}
 	ns := p.AppNamespace(app)
 
@@ -445,11 +445,11 @@ func (p *Provider) overlayLiveCRDBounds(app, service string, s *structs.Service)
 	}
 
 	if p.DynamicClient == nil {
-		return
+		return false
 	}
 	so, soErr := p.DynamicClient.Resource(scaledObjectGVR).Namespace(ns).Get(context.TODO(), service, am.GetOptions{})
 	if soErr != nil || so == nil {
-		return
+		return false
 	}
 	if minVal, found, _ := unstructured.NestedInt64(so.Object, "spec", "minReplicaCount"); found {
 		v := int(minVal)
@@ -463,6 +463,7 @@ func (p *Provider) overlayLiveCRDBounds(app, service string, s *structs.Service)
 		s.Paused = options.Bool(true)
 		s.ColdStart = nil
 	}
+	return true
 }
 
 // Half the threshold, floor of 1 — mirrors manifest-driven derivation.
