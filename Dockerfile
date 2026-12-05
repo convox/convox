@@ -6,7 +6,7 @@ ARG DOCKER_ARCH=x86_64
 ARG KUBECTL_ARCH=amd64
 
 
-# skipcq: DOK-DL3008
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get -y install --no-install-recommends default-mysql-client postgresql-client redis-tools telnet
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
@@ -27,7 +27,7 @@ WORKDIR /usr/src/convox
 COPY go.mod go.sum ./
 COPY vendor vendor
 
-# skipcq: DOK-SC2046
+# hadolint ignore=SC2046
 RUN go build -mod=vendor --ldflags="-s -w" $(go list -mod=vendor ./vendor/...)
 
 COPY . .
@@ -40,7 +40,7 @@ FROM golang:1.26.11 AS package
 
 WORKDIR /usr/src/convox
 
-# skipcq: DOK-DL3008
+# hadolint ignore=DL3008
 RUN apt-get update && apt-get install -y --no-install-recommends libudev-dev
 
 COPY . .
@@ -58,7 +58,7 @@ ARG KUBECTL_ARCH=amd64
 # upstream regression), or (c) on Ubuntu base-image major version bump. The
 # pinned version must be present in the active Ubuntu repository before
 # updating; check with `apt-cache madison skopeo` on the chosen base.
-# skipcq: DOK-DL3008, DOK-DL3015
+# hadolint ignore=DL3008,DL3015
 RUN apt-get -qq update && apt-get -qq -y upgrade && apt-get -qq -y install curl default-mysql-client postgresql-client redis-tools telnet skopeo=1.13.3+ds1-2ubuntu0.24.04.3 && rm -rf /var/lib/apt/lists/*
 
 SHELL ["/bin/bash", "-o", "pipefail", "-c"]
