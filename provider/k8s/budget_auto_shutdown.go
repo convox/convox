@@ -260,20 +260,13 @@ func (p *Provider) reconcileAutoShutdownWithManifest(ctx context.Context, app st
 			if !p.breachStillCurrent(ctx, app, shutdownState.ShutdownTickId) {
 				return
 			}
-			grace := plan.shutdownGracePeriod
-			if grace <= 0 {
-				if d, perr := time.ParseDuration(structs.BudgetDefaultShutdownGracePeriod); perr == nil {
-					grace = d
-				}
-			}
-			gracePeriodSeconds := int64(grace.Seconds())
 			shutNow := now
 			succeeded := []string{}
 			failed := []string{}
 			var lastShutdownErr error
 			for i := range shutdownState.Services {
 				svc := &shutdownState.Services[i]
-				if err := p.shutdownService(ctx, app, svc.Name, gracePeriodSeconds); err != nil {
+				if err := p.shutdownService(ctx, app, svc.Name); err != nil {
 					failed = append(failed, svc.Name)
 					lastShutdownErr = err
 					fmt.Printf("ns=auto_shutdown at=fire_failed app=%s service=%s err=%q\n", app, svc.Name, err)

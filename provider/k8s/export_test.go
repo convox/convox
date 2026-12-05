@@ -368,10 +368,10 @@ func SetWebhookClientTransportForTest(rt http.RoundTripper) func() {
 }
 
 // ShutdownServiceForTest exposes the per-service shutdown algorithm
-// (paused-replicas annotation + Replicas=0 PATCH + grace-period PATCH).
+// (Replicas=0 PATCH + paused-replicas annotation).
 // Test-only; production callers go through accumulateBudgetTick.
-func ShutdownServiceForTest(p *Provider, app, svc string, gracePeriodSeconds int64) error {
-	return p.shutdownService(context.Background(), app, svc, gracePeriodSeconds)
+func ShutdownServiceForTest(p *Provider, app, svc string) error {
+	return p.shutdownService(context.Background(), app, svc)
 }
 
 // ApplyPausedReplicasAnnotationForTest exposes the KEDA paused-replicas

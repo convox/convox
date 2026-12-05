@@ -90,14 +90,14 @@ func TestBudgetShutdown_PausedReplicasAnnotationWritten_AndDeploymentReplicasZer
 		makeDeployment(t, kk, "rack1-app1", "ml-batch", 3, &grace)
 		makeScaledObject(t, p, "rack1-app1", "ml-batch")
 
-		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "ml-batch", 30))
+		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "ml-batch"))
 
 		dep, err := kk.AppsV1().Deployments("rack1-app1").Get(context.TODO(), "ml-batch", am.GetOptions{})
 		require.NoError(t, err)
 		require.NotNil(t, dep.Spec.Replicas)
 		assert.Equal(t, int32(0), *dep.Spec.Replicas)
 		require.NotNil(t, dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
-		assert.Equal(t, int64(30), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
+		assert.Equal(t, int64(60), *dep.Spec.Template.Spec.TerminationGracePeriodSeconds)
 
 		so, err := p.DynamicClient.Resource(budgetShutdownGVR).Namespace("rack1-app1").Get(context.TODO(), "ml-batch", am.GetOptions{})
 		require.NoError(t, err)
@@ -124,7 +124,7 @@ func TestBudgetShutdown_NoKedaService_DeploymentReplicasZeroOnly(t *testing.T) {
 		grace := int64(45)
 		makeDeployment(t, kk, "rack1-app1", "worker", 2, &grace)
 
-		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "worker", 30))
+		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "worker"))
 
 		dep, err := kk.AppsV1().Deployments("rack1-app1").Get(context.TODO(), "worker", am.GetOptions{})
 		require.NoError(t, err)
@@ -148,9 +148,9 @@ func TestBudgetShutdown_PausedReplicasAnnotation_Idempotent(t *testing.T) {
 		makeDeployment(t, kk, "rack1-app1", "ml-batch", 0, &grace)
 		makeScaledObject(t, p, "rack1-app1", "ml-batch")
 
-		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "ml-batch", 30))
+		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "ml-batch"))
 		// Second call should be a no-op (Replicas already 0; annotation already set).
-		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "ml-batch", 30))
+		require.NoError(t, k8s.ShutdownServiceForTest(p, "app1", "ml-batch"))
 
 		dep, err := kk.AppsV1().Deployments("rack1-app1").Get(context.TODO(), "ml-batch", am.GetOptions{})
 		require.NoError(t, err)
