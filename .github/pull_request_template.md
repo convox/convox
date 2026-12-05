@@ -22,4 +22,3 @@
 - [ ] E2E tests passing
 - [ ] E2E downgrade/update test passing
 - [ ] Documentation updated
-- [ ] No warnings or errors on Deepsource/Codecov
