@@ -312,6 +312,9 @@ pendingLoop:
 			}
 		case <-tick.C:
 			pp, err := p.GetPodFromInformer(pid, ns)
+			if k8serrors.IsNotFound(err) {
+				return
+			}
 			if err != nil {
 				fmt.Printf("err: %+v\n", err)
 				fmt.Fprintf(w, "waiting for build pod...\n")
@@ -322,6 +325,10 @@ pendingLoop:
 
 			if pp.Status.Phase != "Pending" {
 				break pendingLoop
+			}
+
+			if pp.DeletionTimestamp != nil {
+				return
 			}
 		}
 	}
