@@ -12,6 +12,7 @@ import (
 	"github.com/stretchr/testify/require"
 	ac "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/runtime"
@@ -154,4 +155,32 @@ func TestEnsureSandboxVolumeClaim_RefusesAClaimBeingDeleted(t *testing.T) {
 	_, err = p.ProcessRun(sandboxHostApp, "sbx", opts)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "is being deleted")
+}
+
+func TestEnsureNetworkPolicy_ReadsAgainWhenAnotherRunWroteFirst(t *testing.T) {
+	kk := fake.NewSimpleClientset(newAppNamespace("app-a", "rack1"), imdsBlockNetworkPolicy("app-a"))
+	p := &Provider{Cluster: kk, Name: "rack1", NetworkPolicyEnabled: true, PodImdsBlockEnabled: true}
+
+	conflict := k8serrors.NewConflict(networkingv1.Resource("networkpolicies"), imdsBlockPolicyName, assert.AnError)
+	refused, always := 0, false
+	kk.PrependReactor("update", "networkpolicies", func(_ k8stesting.Action) (bool, runtime.Object, error) {
+		if refused > 0 && !always {
+			return false, nil, nil
+		}
+		refused++
+		return true, nil, conflict
+	})
+
+	require.NoError(t, p.ensureImdsBlockPolicyFor(context.Background(), "app-a", true))
+
+	np, err := getPolicy(t, kk, "app-a", imdsBlockPolicyName)
+	require.NoError(t, err)
+	assert.Equal(t, nonSandboxPodSelector(), np.Spec.PodSelector)
+	assert.Equal(t, 1, refused)
+
+	refused, always = 0, true
+	p.NetworkPolicyEnabled = false
+	err = p.ensureImdsBlockPolicyFor(context.Background(), "app-a", false)
+	assert.True(t, k8serrors.IsConflict(err), "a conflict that never clears is returned, got %v", err)
+	assert.Equal(t, networkPolicyWriteAttempts, refused)
 }
