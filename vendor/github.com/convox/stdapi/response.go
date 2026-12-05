@@ -10,6 +10,7 @@ import (
 type Response struct {
 	http.ResponseWriter
 	code int
+	sent bool
 }
 
 func (r *Response) Hijack() (net.Conn, *bufio.ReadWriter, error) {
@@ -26,8 +27,14 @@ func (r *Response) Code() int {
 
 func (r *Response) Flush() {
 	if f, ok := r.ResponseWriter.(http.Flusher); ok {
+		r.sent = true
 		f.Flush()
 	}
+}
+
+func (r *Response) Write(data []byte) (int, error) {
+	r.sent = true
+	return r.ResponseWriter.Write(data)
 }
 
 func (r *Response) WriteHeader(code int) {
