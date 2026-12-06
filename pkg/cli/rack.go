@@ -1358,20 +1358,6 @@ func (np *KarpenterNodePoolConfigParam) Validate() error {
 	return nil
 }
 
-// The gVisor install runs as AL2023 user data, which Bottlerocket does not execute.
-func validateGvisorNodeOS(params, currentParams map[string]string) error {
-	if effectiveParam(params, currentParams, "karpenter_node_os", "al2023") != "bottlerocket" {
-		return nil
-	}
-	pools, _ := decodeKarpenterNodePools(effectiveParam(params, currentParams, "additional_karpenter_nodepools_config", ""))
-	for i := range pools {
-		if pools[i].Gvisor != nil && *pools[i].Gvisor {
-			return fmt.Errorf("karpenter nodepool '%s': gvisor needs karpenter_node_os=al2023", pools[i].Name)
-		}
-	}
-	return nil
-}
-
 var (
 	sandboxRuntimeClassesRe = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?(,[a-z0-9]([-a-z0-9.]*[a-z0-9])?)*$`)
 	sandboxStorageClassRe   = regexp.MustCompile(`^[a-z0-9]([-a-z0-9.]*[a-z0-9])?$`)
@@ -3443,10 +3429,6 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 	}
 
 	if err := validateKarpenterDisruptionWindow(params, currentParams); err != nil {
-		return err
-	}
-
-	if err := validateGvisorNodeOS(params, currentParams); err != nil {
 		return err
 	}
 
