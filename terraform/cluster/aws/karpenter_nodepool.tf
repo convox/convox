@@ -274,13 +274,13 @@ EOT
       ami_id                  = lookup(np, "ami_id", "")
       weight                  = lookup(np, "weight", null) != null ? tonumber(lookup(np, "weight", null)) : null
       dedicated               = tobool(lookup(np, "dedicated", false))
-      gvisor                  = tobool(lookup(np, "gvisor", false)) && lookup(np, "ami_id", "") == "" && !local.karpenter_is_bottlerocket
+      gvisor                  = tobool(lookup(np, "gvisor", false)) && lookup(np, "ami_id", "") == ""
       labels = merge(
         {
           for pair in compact(split(",", lookup(np, "labels", ""))) :
           trimspace(split("=", pair)[0]) => trimspace(split("=", pair)[1])
         },
-        tobool(lookup(np, "gvisor", false)) && lookup(np, "ami_id", "") == "" && !local.karpenter_is_bottlerocket ? { (local.gvisor_node_label_key) = local.gvisor_node_label_value } : {},
+        tobool(lookup(np, "gvisor", false)) && lookup(np, "ami_id", "") == "" ? { (local.gvisor_node_label_key) = local.gvisor_node_label_value } : {},
       )
       taints = concat(
         tobool(lookup(np, "dedicated", false)) ? [{

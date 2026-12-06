@@ -57,17 +57,18 @@ func TestKarpenterPoolGvisorValidation(t *testing.T) {
 	assert.Contains(t, string(out), `"gvisor":true`)
 }
 
-func TestValidateGvisorNodeOS(t *testing.T) {
+func TestGvisorPoolOnBottlerocket(t *testing.T) {
 	gv := `[{"name":"sandbox","gvisor":true}]`
-	plain := `[{"name":"workers"}]`
 
-	require.NoError(t, validateGvisorNodeOS(map[string]string{"additional_karpenter_nodepools_config": gv}, map[string]string{}))
-	require.NoError(t, validateGvisorNodeOS(map[string]string{"karpenter_node_os": "bottlerocket"}, map[string]string{"additional_karpenter_nodepools_config": plain}))
-
-	err := validateGvisorNodeOS(map[string]string{"karpenter_node_os": "bottlerocket"}, map[string]string{"additional_karpenter_nodepools_config": gv})
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "karpenter_node_os=al2023")
-
-	err = validateGvisorNodeOS(map[string]string{"additional_karpenter_nodepools_config": gv}, map[string]string{"karpenter_node_os": "bottlerocket"})
-	require.Error(t, err, "the stored OS counts too")
+	for name, tc := range map[string]struct {
+		params, current map[string]string
+	}{
+		"os over a stored pool": {map[string]string{"karpenter_node_os": "bottlerocket"}, map[string]string{"additional_karpenter_nodepools_config": gv}},
+		"pool over a stored os": {map[string]string{"additional_karpenter_nodepools_config": gv}, map[string]string{"karpenter_node_os": "bottlerocket"}},
+		"unrelated change":      {map[string]string{"syslog": "tcp://x:514"}, map[string]string{"karpenter_node_os": "bottlerocket", "additional_karpenter_nodepools_config": gv}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			require.NoError(t, validateAndMutateParams(tc.params, "aws", tc.current, false))
+		})
+	}
 }
