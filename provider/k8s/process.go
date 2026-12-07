@@ -589,7 +589,15 @@ func (p *Provider) ProcessRun(app, service string, opts structs.ProcessRunOption
 		egress = e
 	}
 
+	generateName := fmt.Sprintf("%s-", service)
+
 	if sandboxRun {
+		gn, err := sandboxPodGenerateName(service)
+		if err != nil {
+			return nil, errors.WithStack(err)
+		}
+		generateName = gn
+
 		if err := p.prepareSandboxNamespace(context.TODO(), createNs); err != nil {
 			return nil, errors.WithStack(err)
 		}
@@ -616,7 +624,7 @@ func (p *Provider) ProcessRun(app, service string, opts structs.ProcessRunOption
 	pod := &ac.Pod{
 		ObjectMeta: am.ObjectMeta{
 			Annotations:  ans,
-			GenerateName: fmt.Sprintf("%s-", service),
+			GenerateName: generateName,
 			Labels:       labels,
 		},
 		Spec: *s,
