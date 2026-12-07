@@ -1,8 +1,10 @@
 package k8s
 
 import (
+	"fmt"
 	"strings"
 
+	"github.com/convox/convox/pkg/common"
 	ac "k8s.io/api/core/v1"
 )
 
@@ -64,4 +66,19 @@ func hasCapability(list []ac.Capability, c ac.Capability) bool {
 		}
 	}
 	return false
+}
+
+// The API server cuts a generateName at this length before it adds its suffix.
+const maxGenerateName = 58
+
+// The AWS network policy agent applies one rule set to all pods whose names match up to the last dash, so each sandbox pod gets a segment of its own.
+func sandboxPodGenerateName(service string) (string, error) {
+	id, err := common.RandomString(12)
+	if err != nil {
+		return "", err
+	}
+	if limit := maxGenerateName - len(id) - 2; len(service) > limit {
+		service = strings.TrimRight(service[:limit], ".")
+	}
+	return fmt.Sprintf("%s-%s-", service, id), nil
 }
