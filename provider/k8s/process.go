@@ -1132,6 +1132,21 @@ func (p *Provider) podSpecFromRunOptions(app, service, ns string, opts structs.P
 			return nil, structs.ErrBadRequest("runtime class %q is not enabled on this rack", *opts.RuntimeClass)
 		}
 		s.RuntimeClassName = opts.RuntimeClass
+
+		// gVisor keeps /tmp in memory, where the ephemeral storage limit does not count it.
+		if *opts.RuntimeClass == "gvisor" {
+			res := &s.Containers[0].Resources
+			if res.Limits == nil {
+				res.Limits = ac.ResourceList{}
+			}
+			if _, ok := res.Limits["memory"]; !ok {
+				limit, ok := res.Requests["memory"]
+				if !ok {
+					limit = resource.MustParse(gvisorDefaultMemoryLimit)
+				}
+				res.Limits["memory"] = limit
+			}
+		}
 	}
 
 	if opts.NodeLabels != nil {
