@@ -164,8 +164,10 @@ resource "null_resource" "wait_karpenter_ready" {
         if [ "$WEBHOOK_READY" = "false" ]; then
           echo "WARNING: Karpenter webhook endpoints not populated after 60s. NodePools might need a re-apply."
         fi
-      else
+      elif kubectl get --raw /version --request-timeout=5s >/dev/null 2>&1; then
         echo "WARNING: Karpenter controller may not be ready. NodePools might need a re-apply."
+      else
+        echo "Karpenter readiness was not checked: kubectl on this machine cannot reach the cluster."
       fi
     WAIT
   }

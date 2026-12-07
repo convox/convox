@@ -1,6 +1,8 @@
 package cli
 
 import (
+	"errors"
+	"io"
 	"os"
 	"strings"
 
@@ -36,8 +38,17 @@ func Exec(rack sdk.Interface, c *stdcli.Context) error {
 	restore := c.TerminalRaw()
 	defer restore()
 
-	code, err := rack.ProcessExec(app(c), pid, command, c, opts)
+	out := &logTail{w: c}
+
+	code, err := rack.ProcessExec(app(c), pid, command, struct {
+		io.Reader
+		io.Writer
+	}{c, out}, opts)
 	if err != nil {
+		// A refusal from the rack is the only output, and no command ran.
+		if errors.Is(err, sdk.ErrExecIncomplete) && out.failed() && out.lines == 1 {
+			return stdcli.Exit(1)
+		}
 		return execExitError(rack, err, "The command may still be running in the target process, so retrying could run it twice.")
 	}
 

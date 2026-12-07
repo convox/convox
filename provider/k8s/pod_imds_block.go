@@ -8,6 +8,7 @@ import (
 	"github.com/convox/convox/pkg/options"
 	"github.com/pkg/errors"
 	networkingv1 "k8s.io/api/networking/v1"
+	apiequality "k8s.io/apimachinery/pkg/api/equality"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -65,7 +66,7 @@ func (p *Provider) reconcilePodImdsBlock(ctx context.Context) error {
 
 		var rerr error
 		if p.PodImdsBlockEnabled {
-			rerr = p.ensureImdsBlockPolicyFor(ctx, ns, nss.Items[i].Labels[SandboxLabel] == "true")
+			rerr = p.reconcileImdsBlockPolicy(ctx, ns, nss.Items[i].Labels[SandboxLabel] == "true")
 		} else {
 			rerr = p.removeImdsBlockPolicy(ctx, ns)
 		}
@@ -85,6 +86,35 @@ func (p *Provider) imdsBlockPolicyFor(namespace string, sandbox bool) *networkin
 		np.Spec.PodSelector = nonSandboxPodSelector()
 	}
 	return np
+}
+
+// The VPC CNI policy agent keeps a policy's rules on running pods after its selector stops matching them,
+// so a policy that selected sandbox pods while network_policy_enable was off is replaced, not narrowed.
+func (p *Provider) reconcileImdsBlockPolicy(ctx context.Context, namespace string, sandbox bool) error {
+	if !sandbox || !p.NetworkPolicyEnabled {
+		return p.ensureImdsBlockPolicyFor(ctx, namespace, sandbox)
+	}
+
+	nps := p.Cluster.NetworkingV1().NetworkPolicies(namespace)
+
+	existing, err := nps.Get(ctx, imdsBlockPolicyName, am.GetOptions{})
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return err
+	}
+
+	if err == nil && !apiequality.Semantic.DeepEqual(existing.Spec.PodSelector, nonSandboxPodSelector()) {
+		if _, serr := nps.Get(ctx, sandboxIngressPolicyName, am.GetOptions{}); serr != nil {
+			if k8serrors.IsNotFound(serr) {
+				return nil
+			}
+			return serr
+		}
+		if derr := nps.Delete(ctx, imdsBlockPolicyName, am.DeleteOptions{}); derr != nil && !k8serrors.IsNotFound(derr) {
+			return derr
+		}
+	}
+
+	return p.ensureImdsBlockPolicyFor(ctx, namespace, true)
 }
 
 func (p *Provider) ensureImdsBlockPolicy(ctx context.Context, namespace string) error {
