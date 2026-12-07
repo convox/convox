@@ -3,6 +3,7 @@ package rack
 import (
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -508,6 +509,7 @@ func listConsole(c *stdcli.Context) ([]Console, error) {
 		if os.Getenv("CONVOX_DEBUG") == "true" {
 			fmt.Fprintf(os.Stderr, "debug: listConsole: unable to reach console at %s: %s\n", host, err)
 		}
+		fmt.Fprint(os.Stderr, consoleListWarning(host, err))
 		return []Console{}, nil
 	}
 
@@ -522,4 +524,17 @@ func listConsole(c *stdcli.Context) ([]Console, error) {
 	}
 
 	return cs, nil
+}
+
+// An unreachable Console stays quiet so local racks keep working offline; one that answered is reported.
+func consoleListWarning(host string, err error) string {
+	var unreachable *url.Error
+	if errors.As(err, &unreachable) {
+		return ""
+	}
+	msg, _, _ := strings.Cut(strings.TrimSpace(err.Error()), "\n")
+	if len(msg) > 200 {
+		msg = msg[:200]
+	}
+	return fmt.Sprintf("WARNING: %s did not list its racks: %s\n", host, msg)
 }

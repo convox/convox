@@ -11,6 +11,8 @@ import (
 const (
 	SandboxLabel   = "convox.com/sandbox"
 	SandboxIDLabel = "convox.com/sandbox-id"
+
+	gvisorDefaultMemoryLimit = "1Gi"
 )
 
 func (p *Provider) runtimeClassAllowed(name string) bool {
