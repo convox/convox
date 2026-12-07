@@ -394,7 +394,7 @@ github.com/convox/inotify
 # github.com/convox/logger v0.0.0-20180522214415-e39179955b52
 ## explicit
 github.com/convox/logger
-# github.com/convox/stdapi v1.1.4-0.20261205020827-723343db3c6b
+# github.com/convox/stdapi v1.1.4
 ## explicit; go 1.13
 github.com/convox/stdapi
 # github.com/convox/stdcli v0.0.0-20261003201141-9d1272b36616
