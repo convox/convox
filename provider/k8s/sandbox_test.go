@@ -338,6 +338,8 @@ func TestReconcilePodImdsBlock_UpdatesExistingPolicyInSandboxNamespace(t *testin
 		_, err := cs.NetworkingV1().NetworkPolicies(ns).Create(context.Background(), imdsBlockNetworkPolicy(ns), am.CreateOptions{})
 		require.NoError(t, err)
 	}
+	_, err := cs.NetworkingV1().NetworkPolicies("app-a").Create(context.Background(), sandboxIngressPolicy("app-a"), am.CreateOptions{})
+	require.NoError(t, err)
 
 	p := &Provider{Cluster: cs, Name: "rack1", PodImdsBlockEnabled: true, NetworkPolicyEnabled: true}
 	require.NoError(t, p.reconcilePodImdsBlock(context.Background()))

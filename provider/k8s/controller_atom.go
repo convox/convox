@@ -303,6 +303,11 @@ func (a *AtomController) updateNamespace(obj *atomv1.Atom) {
 		}
 	}
 
+	// An app whose first deploy was cancelled has no version to read.
+	if obj.Spec.CurrentVersion == "" {
+		return
+	}
+
 	atomv, err := a.atom.AtomV1().AtomVersions(obj.Namespace).Get(a.provider.ctx, obj.Spec.CurrentVersion, v1.GetOptions{})
 	if err != nil {
 		a.logger.Errorf("failed to get atom version '%s': %s", obj.Spec.CurrentVersion, err)
