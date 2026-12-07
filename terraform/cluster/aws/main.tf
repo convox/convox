@@ -157,6 +157,11 @@ resource "random_id" "build_node_group" {
     public_subnets_ids  = join("-", local.public_subnets_ids)
     role_arn            = replace(aws_iam_role.nodes.arn, "role/convox/", "role/") # eks barfs on roles with paths
   }
+
+  # Terraform 0.13 cycles on build_node_enabled=false unless this matches the build group's lifecycle.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 resource "aws_eks_node_group" "cluster" {

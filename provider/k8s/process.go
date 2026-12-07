@@ -598,6 +598,11 @@ func (p *Provider) ProcessRun(app, service string, opts structs.ProcessRunOption
 		}
 		generateName = gn
 
+		// Nothing starts a sandbox again after Karpenter consolidates its node.
+		if _, ok := ans["karpenter.sh/do-not-disrupt"]; !ok {
+			ans["karpenter.sh/do-not-disrupt"] = "true"
+		}
+
 		if err := p.prepareSandboxNamespace(context.TODO(), createNs); err != nil {
 			return nil, errors.WithStack(err)
 		}
