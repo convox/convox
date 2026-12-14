@@ -45,6 +45,7 @@ This parameter is available on AWS Racks only and requires Rack version `3.24.10
 - **Validation:** must be `baseline`, `restricted`, or empty. The CLI rejects any other value.
 - **Builds under `enforce`:** Builds run in a dedicated per-App build namespace so the standard does not reject build pods, and `convox build` and `convox deploy` continue to work without changes. See [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) for details.
 - **Leaving `enforce`:** after you revert the mode or clear the standard, each App namespace keeps its `enforce` label until that App's next deploy. Builds detect the remaining label and continue to run in the dedicated build namespace, so `convox build` and `convox deploy` work throughout the transition. `convox run` pods in that namespace follow the previous admission rules until the App deploys again. Running pods and `convox exec` are unaffected, since admission only evaluates new pods.
+- **Sandboxes:** from Rack version `3.26.2`, a [Convox Sandbox](/sandboxes) pod keeps privilege escalation allowed so `sudo` works in sandbox images. It meets `baseline` but not `restricted`, so with `restricted` and [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) set to `enforce`, the App namespace refuses sandbox pods. Under `warn` and `audit` they start, and the violation is reported the same way as for any other pod.
 - The parameter configures the Rack API and creates no cloud resources. Moving the Rack to an earlier version removes it cleanly.
 
 ## See Also

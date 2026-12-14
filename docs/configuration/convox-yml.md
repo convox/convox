@@ -88,7 +88,7 @@ environment:
   - COMPANY=Convox  # has a default value of "Convox"
   - DOCS_URL        # must be set before deployment
 ```
-See [Environment Variables](/configuration/environment) for configuration options.
+With the [`EnvironmentScope`](/configuration/app-parameters/aws/EnvironmentScope) app parameter set to `service`, a Service receives only the variables listed here and in its own `environment` section (Rack version 3.26.2 or later). See [Environment Variables](/configuration/environment) for configuration options.
 
 ## app settings
 
@@ -145,6 +145,17 @@ labels:
   cost-center: engineering
 ```
 The following label keys are reserved and cannot be used: `system`, `rack`, `app`, `name`, `service`, `release`, `type`.
+
+From Rack version 3.26.2, the Build and the promote check every top-level and Service label against the [Kubernetes label syntax](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set). An invalid key or value fails the Build, or refuses the promote and leaves the running Release in place, with one line for each invalid key or value after `validation errors:`:
+
+```text
+label key "<key>" is not a valid Kubernetes label key: <reason>
+label <key> value "<value>" is not a valid Kubernetes label value: <reason>
+service <name>: label key "<key>" is not a valid Kubernetes label key: <reason>
+service <name>: label <key> value "<value>" is not a valid Kubernetes label value: <reason>
+```
+
+The promote check reads a label filled from `${VAR}` with the value set by `convox env set`. `convox build --external`, `convox deploy --external` and `convox start` run the Build check on your machine, which needs CLI 3.26.2; with an older CLI the check runs in the Rack, at Build or at promote.
 
 ## configs
 

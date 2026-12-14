@@ -105,7 +105,7 @@ Updating parameters... OK
 
 System nodes only need to run core Rack services (API server, router, resolver, Karpenter controller, and pinned add-on controllers). A smaller instance type like `t3.medium` is typically sufficient. Changing `node_type` replaces the system node groups rather than updating them in place. Convox creates the new groups first, then drains and deletes every existing system node in the same apply. Kubernetes drains pods off the old nodes and Karpenter provisions right-sized workload nodes to absorb them. On a Rack with many system nodes this is a long operation: Terraform allows one hour to create the new groups and one hour to delete the old ones.
 
-Size the system nodes with `node_type` and [`karpenter_system_node_min_count_per_az`](/configuration/rack-parameters/aws/karpenter_system_node_min_count_per_az) together.
+Size the system nodes with `node_type` and [`karpenter_system_node_min_count_per_az`](/configuration/rack-parameters/aws/karpenter_system_node_min_count_per_az) together. From Rack version `3.26.2`, a system pod that no longer fits on the smaller nodes does not stay Pending: Cluster Autoscaler adds a system node for it, a few minutes after the update. Raising `karpenter_system_node_min_count_per_az` before the change gives the room up front.
 
 ### Subnet Selection
 
@@ -284,14 +284,14 @@ These parameters control the dedicated build NodePool. The build NodePool is onl
 | `karpenter_build_consolidate_after` | string | `60s` | `^\d+[smh]$` | Delay before empty build nodes are consolidated. |
 | [`karpenter_build_disruption_budget_nodes`](/configuration/rack-parameters/aws/karpenter_build_disruption_budget_nodes) | string | `100%` | `^((100\|[0-9]{1,2})%\|[0-9]+)$` | Maximum empty build nodes reclaimed simultaneously: a node count, or a percentage from `0%` to `100%` (e.g., `100%`, `1`). Drift on the build pool stays capped at a fixed `10%`. |
 | [`karpenter_build_imds_tokens`](/configuration/rack-parameters/aws/karpenter_build_imds_tokens) | string | _(none)_ | `optional`, `required` | IMDSv2 token requirement for build nodes. Unset inherits the Rack's [`imds_http_tokens`](/configuration/rack-parameters/aws/imds_http_tokens) value. |
-| [`karpenter_build_imds_hop_limit`](/configuration/rack-parameters/aws/karpenter_build_imds_hop_limit) | number | `0` | >= 0 | IMDS response hop limit for build nodes. `0` inherits the Rack's [`imds_http_hop_limit`](/configuration/rack-parameters/aws/imds_http_hop_limit) value. |
+| [`karpenter_build_imds_hop_limit`](/configuration/rack-parameters/aws/karpenter_build_imds_hop_limit) | number | `0` | `0` to `64` | IMDS response hop limit for build nodes. `0` inherits the Rack's [`imds_http_hop_limit`](/configuration/rack-parameters/aws/imds_http_hop_limit) value. |
 | `karpenter_build_node_labels` | string | _(none)_ | Comma-separated `key=value`; no double quotes; `convox-build` and `convox.io/nodepool` reserved | Extra labels added alongside default `convox-build=true` and `convox.io/nodepool=build` labels. |
 
 ### Build Node Behavior with Karpenter
 
 When Karpenter is enabled and `build_node_enabled=true`:
 
-- The EKS managed build node group's minimum drops to zero. Nodes the group is already running stay: Convox does not lower a node group's running size, and Cluster Autoscaler no longer targets that group. Builds keep landing on them, because the static group and the Karpenter build NodePool both carry the `convox-build=true` label. Remove them by setting [`build_node_enabled=false`](/configuration/rack-parameters/aws/build_node_enabled) or by changing [`build_node_type`](/configuration/rack-parameters/aws/build_node_type), either of which replaces the group
+- The EKS managed build node group's minimum drops to zero. Convox does not lower a node group's running size, so nodes the group is already running stay. From Rack version `3.26.2`, Cluster Autoscaler removes such a node once it has been idle for 10 minutes and never adds one; on earlier versions nothing removes it. Until a node goes, Builds can land on it, because the static group and the Karpenter build NodePool both carry the `convox-build=true` label. Setting [`build_node_enabled=false`](/configuration/rack-parameters/aws/build_node_enabled) or changing [`build_node_type`](/configuration/rack-parameters/aws/build_node_type) replaces the group and removes them at once
 - Karpenter's build NodePool provisions nodes on-demand when build pods are scheduled
 - Build nodes have a `dedicated=build:NoSchedule` taint, so only build pods run on them
 - Build nodes scale back to zero after the last build completes. Two parameters govern the turndown: `karpenter_build_consolidate_after` (default `60s`) sets **when** empty build nodes are reclaimed, and [`karpenter_build_disruption_budget_nodes`](/configuration/rack-parameters/aws/karpenter_build_disruption_budget_nodes) (default `100%`) sets **how many** go at once
@@ -402,7 +402,7 @@ A `budgets` list whose entries carry different keys, as this one does, requires 
 
 Creates additional NodePools beyond the built-in workload and build pools. Each entry in the JSON array produces its own NodePool + EC2NodeClass pair with the same infrastructure settings (subnet discovery, security groups, IAM role) as the workload pool.
 
-Use this for dedicated GPU pools, tenant isolation, specialized instance requirements, or batch processing pools.
+Use this for dedicated GPU pools, tenant isolation, specialized instance requirements, batch processing pools, or gVisor pools for Convox Sandboxes.
 
 **Input formats:** Raw JSON string, base64-encoded JSON, or a `.json` file path.
 
@@ -426,6 +426,7 @@ Use this for dedicated GPU pools, tenant isolation, specialized instance require
 | `volume_iops` | integer | _(the Rack's `karpenter_node_volume_iops`)_ | no | Provisioned IOPS for this pool's root volume. `0`, or 3000 to 80000. gp3 only. Clamped at 500 IOPS per GiB of this pool's `disk`. From Rack version `3.25.7`. |
 | `volume_throughput` | integer | _(the Rack's `karpenter_node_volume_throughput`)_ | no | Provisioned throughput in MiB/s for this pool's root volume. `0`, or 125 to 1000. gp3 only. Clamped at a quarter of this pool's IOPS, so above 750 also needs `volume_iops`. From Rack version `3.25.7`. |
 | `ami_id` | string | _(none)_ | no | Custom AMI for this pool's nodes, e.g. `ami-0123456789abcdef0`. The pool renders `amiFamily: AL2023`, so the AMI must be AL2023-based. See [GPU Nodes and Custom AMIs](/configuration/scaling/gpu-nodes). |
+| `gvisor` | bool | `false` | no | Installs gVisor on this pool's nodes for [Convox Sandboxes](/configuration/rack-parameters/aws/additional_karpenter_nodepools_config#gvisor-for-convox-sandboxes). Cannot be combined with `ami_id`. From Rack version `3.26.2`. |
 | `weight` | integer | _(unset)_ | no | Scheduling weight (0-100). Higher = preferred. |
 | `labels` | string | _(none)_ | no | Comma-separated `key=value`. `convox.io/nodepool` is reserved. |
 | `taints` | string | _(none)_ | no | Comma-separated `key=value:Effect`. Valid effects: `NoSchedule`, `PreferNoSchedule`, `NoExecute`. Prevents pods without matching tolerations from scheduling on these nodes. See [Using Taints to Protect Nodes](#using-taints-to-protect-nodes) below. |
@@ -612,7 +613,9 @@ Convox runs three system node groups on a `high_availability` Rack, one per avai
 
 The value applies to each group, so `karpenter_system_node_min_count_per_az=2` runs six system nodes on a `high_availability` Rack and two on a Rack with `high_availability=false`.
 
-Nothing scales these groups while Karpenter is enabled. Cluster Autoscaler targets additional node groups only, and Convox never lowers a node group's running size, so nodes the Rack was already running when Karpenter was enabled keep running and lowering the parameter removes none of them.
+From Rack version `3.26.2`, Cluster Autoscaler adds a system node when a system pod cannot schedule, up to 100 nodes per group, and never removes one. A system node it adds stays until the system node groups are replaced, for example by a [`node_type`](/configuration/rack-parameters/aws/node_type) or [`node_disk`](/configuration/rack-parameters/aws/node_disk) change. On earlier versions nothing scales these groups while Karpenter is enabled.
+
+Convox never lowers a node group's running size, so nodes the Rack was already running when Karpenter was enabled keep running, and lowering `karpenter_system_node_min_count_per_az` removes none of them.
 
 When `karpenter_enabled=true`:
 
@@ -623,7 +626,7 @@ When `karpenter_enabled=true`:
   - Router, public and internal. On a [`router_type=contour`](/configuration/rack-parameters/aws/router_type) Rack both the Contour control plane and the Envoy data plane are pinned
   - Resolver
   - Metrics server
-  - Cluster Autoscaler (if running)
+  - Cluster Autoscaler, which runs on every Karpenter Rack from Rack version `3.26.2`
   - Karpenter controller
   - CoreDNS
   - EBS CSI controller
@@ -638,14 +641,20 @@ When `karpenter_enabled=true`:
 
 ## Cluster Autoscaler Coexistence
 
-Karpenter and Cluster Autoscaler (CAS) can coexist when additional (non-Karpenter) node groups are present. Only [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) counts here: the CAS replica count and the explicit `--nodes` flags both read that parameter alone, and [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) reaches neither.
+Karpenter and Cluster Autoscaler (CAS) run side by side. With Karpenter enabled, CAS runs one replica pinned to system nodes and targets an explicit list of EKS node groups instead of discovering them. With Karpenter disabled, CAS discovers every node group.
 
-| Scenario | CAS state | CAS targeting |
-|----------|----------|---------------|
-| Karpenter enabled, no additional node groups | Scaled to 0 replicas | N/A |
-| Karpenter enabled, additional build groups only | Scaled to 0 replicas | N/A. Those groups stay at their configured size and nothing scales them |
-| Karpenter enabled, additional node groups (all `dedicated=true`) | Running (1 replica, pinned to system nodes) | Explicit `--nodes` per additional ASG (no auto-discovery) |
-| Karpenter disabled | Running (normal) | Auto-discovery |
+From Rack version `3.26.2`, CAS runs on every Karpenter Rack and manages these node groups:
+
+| Node group (`karpenter_enabled=true`) | From Rack version `3.26.2` | Before `3.26.2` |
+|---------------------------------------|----------------------------|-----------------|
+| System node groups | Adds a node when a system pod cannot schedule, up to 100 per group. Never removes one | Not scaled |
+| EKS build node group ([`build_node_enabled=true`](/configuration/rack-parameters/aws/build_node_enabled)) | Removes a node once it has been idle for 10 minutes. Never adds one | Not scaled |
+| [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) groups | Adds and removes nodes; a node at or below the [scale-down threshold](/configuration/rack-parameters/aws/scale_down_utilization_percentage) is removed after 10 minutes | Adds and removes nodes |
+| [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) groups | Not scaled; they stay at their configured size | Not scaled |
+
+Before `3.26.2`, CAS ran on a Karpenter Rack only when `additional_node_groups_config` had entries, and was scaled to 0 replicas otherwise.
+
+From `3.26.2`, on a Karpenter Rack a scale-up of any of these groups starts once a pod has been Pending for about a minute, so a pod that waits briefly, such as during a Karpenter controller roll, adds no node. After any scale-up, CAS removes no node for 10 minutes, the build node included. An `additional_node_groups_config` entry keeps its own removal timing when its `tags` set `k8s.io/cluster-autoscaler/node-template/autoscaling-options/scaledownunneededtime` or `k8s.io/cluster-autoscaler/node-template/autoscaling-options/scaledownunreadytime`.
 
 Enabling Karpenter requires all existing [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) entries to have `dedicated=true`. This prevents scheduling overlap between CAS-managed and Karpenter-managed nodes.
 
@@ -658,14 +667,15 @@ $ convox rack params set karpenter_enabled=false node_type=t3.xlarge -r rackName
 Updating parameters... OK
 ```
 
-This triggers the following sequence:
+The update does the following:
 
-1. Karpenter controller drains workload and build nodes (5-minute graceful drain window)
-2. All Karpenter NodePools, EC2NodeClasses, IAM resources, and SQS queue are destroyed
-3. The system node groups are replaced rather than scaled up: the new `node_type` changes their names, so Convox creates the new groups and then drains and deletes every existing system node in the same apply
-4. The managed build node group's minimum returns to `build_node_min_count` and Cluster Autoscaler resumes managing it
-5. Cluster Autoscaler resumes normal auto-discovery mode
-6. System pod `nodeSelector` for `convox.io/system-node` is removed
+1. Terraform deletes the Karpenter NodePools and EC2NodeClasses, then uninstalls the Karpenter controller and removes its IAM resources and SQS queue. Nothing waits for the Karpenter nodes to drain, so some can remain; see [Cleaning Up Orphaned Nodes](#cleaning-up-orphaned-nodes)
+2. The system node groups are replaced rather than scaled up: the new `node_type` changes their names, so Convox creates the new groups and then drains and deletes every existing system node in the same apply
+3. The managed build node group's minimum returns to `build_node_min_count`
+4. Cluster Autoscaler returns to auto-discovery and manages every node group
+5. System pod `nodeSelector` for `convox.io/system-node` is removed
+
+A running [Convox Sandbox](/sandboxes) keeps its node: the Rack sets `karpenter.sh/do-not-disrupt` on sandbox pods, and Karpenter does not remove a node while one runs on it. Stop the sandboxes on a pool before disabling Karpenter or removing that pool. See [Sandbox Lifetime on Karpenter Nodes](/configuration/rack-parameters/aws/additional_karpenter_nodepools_config#sandbox-lifetime-on-karpenter-nodes).
 
 ### Cleaning Up Orphaned Nodes
 

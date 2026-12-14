@@ -1,6 +1,6 @@
 ---
 title: "rack"
-description: "The convox rack command shows rack info and manages rack operations including install, update, params, scale, access, audit, Karpenter cleanup, and kubeconfig."
+description: "The convox rack command shows rack info and node pool cost and manages install, update, params, scale, access, audit, Karpenter cleanup, and kubeconfig."
 slug: rack
 url: /reference/cli/rack
 ---
@@ -16,6 +16,7 @@ url: /reference/cli/rack
 | `convox rack ps --all` | List all rack processes including system |
 | `convox rack logs` | Get logs for the rack |
 | `convox rack audit` | Read the Rack API access record |
+| `convox rack cost` | Show node pool cost for the rack |
 | **Installation** | |
 | `convox rack install` | Install a new rack |
 | `convox rack uninstall` | Uninstall a rack |
@@ -133,7 +134,17 @@ With `--tail`, nothing prints until the Rack has read the whole `--since` window
 WARNING: --tail needs rack version 3.25.12 or later; this rack prints every line in the --since window
 ```
 
-With CLI 3.25.12 or later, a `--no-follow` read that ends before the end of its output prints what it received, then `ERROR: log stream ended before the end of output`, and exits 1. A complete read exits 0, so scripts can tell a complete read from a cut one.
+The exit status tells a script whether the read was complete:
+
+| Read | Exit status |
+|------|-------------|
+| A complete read | 0 |
+| A `--no-follow` read that ends before the end of its output (CLI 3.25.12 or later). The command prints what it received, then `ERROR: log stream ended before the end of output` | 1 |
+| The Rack answers with a single line that starts with `ERROR: ` or `error: ` instead of logs, such as `error: tail cannot be more than 10000 lines` (CLI 3.26.2 or later) | 1 |
+| A `--no-follow` read whose last line starts with `ERROR: ` or `error: ` (CLI 3.26.2 or later) | 1 |
+| A followed stream whose last line is an error after log lines | 0 |
+
+The Rack's error line prints on stdout with the logs.
 
 From Rack version 3.26.1, `convox rack logs` leaves out the Rack API access records, for every role. Read them with [`convox rack audit`](/reference/cli/rack#rack-audit).
 
@@ -189,14 +200,14 @@ Read the Rack API access record. From Rack version 3.26.1, the Rack API writes o
 |-------|---------|
 | Type | `token`: access token creation and signing key rotation. `exec`: `convox exec`, `convox run`, `convox instances ssh`, `convox resources console`, `convox proxy`, `convox resources proxy` and `convox cp`. `kubernetes`: calls through the Rack's Kubernetes API proxy, such as `kubectl` with a kubeconfig from `convox rack kubeconfig`. `api`: every other request |
 | Status | The HTTP status. `101` when an exec or other session opened. `-` for a Kubernetes proxy call that was let through |
-| `auth` | `password` (the Rack API password), `jwt` (an access token from `convox rack access`) or `none` |
+| `auth` | `password` (the Rack API password), `jwt` (an access token from `convox rack access`, or the registry token of an external Build) or `none` |
 | `role` | `r`, `rw` or `rwa`: read, write or admin |
-| `actor` | For an access token, the token's fixed user: `system-read`, `system-write` or `system-admin`. For the Rack API password, the name the caller sent in the `X-Convox-Actor` header, else `rack-password`. The Console sends the user's email, and the CLI sends the value of `CONVOX_ACTOR` when it is set. `(claimed)` marks a name the Rack cannot verify |
+| `actor` | For an access token, the token's fixed user: `system-read`, `system-write` or `system-admin`. For the Rack API password, the name the caller sent in the `X-Convox-Actor` header, else `rack-password`. The Console sends the user's email, and the CLI sends the value of `CONVOX_ACTOR` when it is set. For a registry request made with an external Build's token, the actor of the request that created the Build. `(claimed)` marks a name the Rack cannot verify |
 | `token` | The fingerprint of the access token used: the first 12 hex characters of its SHA-256 |
 | `ip`, `peer` | The caller's address and the direct source of the connection. See below |
 | `pid` | On a `convox run` record, the Process ID. An attached `convox run` records `sleep` as its command, and the exec record that follows, whose path carries the same Process ID, has the real command |
 | `command` | The full command of an exec, run or instance shell, up to 512 bytes |
-| `minted`, `granted`, `hours` | On a token creation: the new token's fingerprint, role and duration in hours. `--token <fingerprint>` shows the creation and every use |
+| `minted`, `granted`, `hours` | On a token creation: the new token's fingerprint, role and duration in hours. `--token <fingerprint>` shows the creation and every use. From Rack version 3.26.2, also on the `POST "/apps/<app>/builds"` record of an external Build (`convox build --external`, `convox start --external`), with `granted=registry` and `hours=24`; `--token <fingerprint>` then lists the Build and its registry requests. That record has type `api`, so `--type token` does not list it |
 
 To find the fingerprint of a token you hold, for use with `--token`:
 
@@ -205,11 +216,15 @@ To find the fingerprint of a token you hold, for use with `--token`:
     ba9876543210
 ```
 
-`ip` is the caller's address only on AWS Racks with [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) set to `true` or [`router_type`](/configuration/rack-parameters/aws/router_type) set to `contour`. On other AWS Racks, and on GCP, Azure, DigitalOcean and metal Racks, it is a node or load balancer address, and the command prints this warning on stderr:
+`ip` is the caller's address only on AWS Racks with [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) set to `true` or [`router_type`](/configuration/rack-parameters/aws/router_type) set to `contour`. On other AWS Racks, and on GCP, Azure, DigitalOcean and metal Racks, it is a node or load balancer address. The CLI reads the Rack's parameters to decide which warning to print on stderr:
 
-```text
-WARNING: ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address
-```
+| Rack | stderr |
+|------|--------|
+| AWS with `proxy_protocol=true` or `router_type=contour` | nothing |
+| Other AWS Racks, and GCP, Azure, DigitalOcean and metal Racks | `WARNING: ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address` |
+| AWS Rack whose parameters the CLI cannot read: one reached through `RACK_URL`, such as with a token from `convox rack access`, or a Console-managed Rack while it is updating (CLI 3.26.2 or later) | `WARNING: could not read this rack's parameters; ip is the caller's address only on AWS racks with proxy_protocol=true or router_type=contour, otherwise a node or load balancer address` |
+
+An older CLI prints the second line in place of the third. Through `RACK_URL` the third line prints on every AWS Rack, because the Rack API does not report its parameters. Through the Console (`-r <org>/<rack>`), or from the machine that installed a self-managed Rack, the CLI can read the parameters.
 
 Requests made through the Console show the Console's address. `peer` is the direct source of the connection to the Rack API. A call from inside the cluster to the Rack API service shows the calling pod as `peer`, and its `ip` is whatever that caller sent.
 
@@ -228,6 +243,56 @@ The admin-only rule applies to the Rack API. Anyone who can read the Rack's Clou
 Commands are recorded in full, so a secret typed on a command line ends up in the record.
 
 After a downgrade below 3.26.1, records still within retention appear in `convox rack logs` on the older Rack.
+
+## rack cost
+
+Show what each node pool on the Rack costs, split into what App pods requested, what other pods requested and what no pod requested. Needs Rack version 3.26.2 or later and CLI 3.26.2 or later, on an AWS, Azure or GCP Rack with [`cost_tracking_enable`](/configuration/rack-parameters/aws/cost_tracking_enable) set to `true`. See [Node pool cost](/management/cost-tracking#node-pool-cost) for how each column is computed and how pools are named.
+
+### Usage
+```bash
+    convox rack cost [--start YYYY-MM-DD] [--end YYYY-MM-DD] [--format table|json]
+```
+
+### Flags
+
+| Flag | Short | Description |
+|------|-------|-------------|
+| `--end` | | Last UTC day to include, as `YYYY-MM-DD`. Defaults to the current UTC day |
+| `--format` | | `table` (default) or `json` |
+| `--rack` | `-r` | Rack name |
+| `--start` | | First UTC day to include, as `YYYY-MM-DD`. Defaults to the first day stored |
+
+Without `--start` or `--end`, the command shows month-to-date totals. With either flag, `NODE-HOURS` and the dollar columns are summed from the daily history the Rack keeps for [`cost_tracking_history_days`](/configuration/rack-parameters/aws/cost_tracking_history_days) days, `62` by default, and `LABEL`, `INSTANCE`, `CAPACITY` and `NODES` show current values. Both days are included. The CLI refuses a `--start` after `--end`, and any date not in `YYYY-MM-DD` form.
+
+### Examples
+```bash
+    $ convox rack cost
+    POOL            LABEL    INSTANCE   CAPACITY   NODES  NODE-HOURS  SPEND-USD  APPS-USD  OTHER-USD  IDLE-USD
+    default                  t3.large   mixed      6      864.00      $61.92     $34.10    $14.62     $13.20
+    additional-101  workers  t3.medium  on-demand  2      288.00      $11.98     $6.40     $1.85      $3.73
+    TOTAL: $73.90
+
+    $ convox rack cost --start 2026-12-01 --end 2026-12-03
+    Range: 2026-12-01 to 2026-12-03 (UTC)
+    POOL            LABEL    INSTANCE   CAPACITY   NODES  NODE-HOURS  SPEND-USD  APPS-USD  OTHER-USD  IDLE-USD
+    default                  t3.large   mixed      6      432.00      $30.96     $17.05    $7.31      $6.60
+    additional-101  workers  t3.medium  on-demand  2      144.00      $5.99      $3.20     $0.93      $1.86
+    TOTAL: $36.95
+```
+
+Rows are sorted by `SPEND-USD`, highest first. Other lines the command can print:
+
+| Line | When |
+|------|------|
+| `Range: <start> to <end> (UTC)` | `--start` or `--end` is given |
+| `Node pool history starts <date>` | The range starts before the first stored day |
+| `No node pool history stored yet` | `--start` or `--end` is given and no daily history is stored |
+| `<n> node(s) have no list price for their instance type; their cost shows as $0` | A node's instance type is not in the price table. See [Unpriced instance types](/management/cost-tracking#unpriced-instance-types) |
+| `Cost tracking is disabled on this rack. ...` | `cost_tracking_enable` is off. The values are the last stored totals |
+
+`--format json` prints the full response: `month-start`, `as-of`, `spend-usd`, `pricing-source`, `pricing-table-version`, a `pools` array with one object per row (`pool`, `label`, `instance-type`, `capacity-type`, `nodes`, `node-hours`, `spend-usd`, `apps-usd`, `other-usd`, `idle-usd`), `tracking-enabled` while cost tracking runs, `warning-count` when it is above zero, and with a range, `range-start`, `range-end` and `history-start`.
+
+Against a Rack older than 3.26.2, the command exits with `ERROR: node pool cost requires rack version 3.26.2 or later`.
 
 ## rack install
 
@@ -281,6 +346,30 @@ Uninstalls a Rack
     ...
     Destroy complete! Resources: 35 destroyed.
 ```
+
+With CLI 3.26.2 or later, Terraform's destroy does not read the local kubeconfig, on every provider.
+
+### Karpenter Racks
+
+On an AWS Rack with [`karpenter_enabled`](/configuration/rack-parameters/aws/karpenter_enabled) or [`karpenter_auth_mode`](/configuration/rack-parameters/aws/karpenter_auth_mode) set to `true`, CLI 3.26.2 or later removes the Rack's Karpenter nodes and resources before Terraform's destroy starts, on a Rack of any version. It deletes the NodePools, NodeClaims and EC2NodeClasses, terminates the EC2 instances Karpenter launched for the Rack, and waits up to 5 minutes for a running Karpenter controller to finish. An uninstall that failed on the Karpenter resources with an older CLI completes when run again with this one. A Console-managed Rack gets the same cleanup once the Console runs CLI 3.26.2 or later.
+
+| Output | When |
+|--------|------|
+| `NOTICE: terminated Karpenter instances before uninstall: i-...` | Instances were terminated |
+| `NOTICE: released Karpenter resources the controller did not finalize: ...` | Karpenter resources were left after the wait, and their finalizers were cleared |
+| `WARNING: could not terminate Karpenter instances before uninstall: <error>` | Termination failed. Printed after the destroy output; the uninstall continues |
+| `WARNING: could not clean up Karpenter before uninstall: <error>` | Any other failure. Printed after the destroy output; the uninstall continues |
+
+### Leftover Network Interfaces on AWS
+
+From Rack version 3.26.2, an AWS uninstall deletes VPC CNI network interfaces left `available` in the Rack's VPC, and the EKS cluster security group, after the cluster is gone and before the subnets and VPC. The security group delete is retried for up to about 15 minutes. When something still cannot be deleted, usually because something else in the VPC references the security group, the uninstall stops with:
+
+```text
+could not delete <ids> in <vpc id>, delete them and retry the uninstall
+```
+
+Delete the listed interfaces and security groups, then run the uninstall again. On a Rack installed into an existing VPC with [`vpc_id`](/configuration/rack-parameters/aws/vpc_id), the cleanup never stops the uninstall, but an interface it could not delete can still block the delete of a subnet Convox created in that VPC. On a Rack older than 3.26.2, delete the `available` interface, then the `eks-cluster-sg-<rack>-<n>` security group, then retry. See [A rack uninstall is stuck or failed](/help/troubleshooting#a-rack-uninstall-is-stuck-or-failed).
+
 ## rack update
 
 Updates a Rack to a new version.
@@ -632,8 +721,20 @@ The CLI validates parameters before sending them to the Rack. This catches commo
   WARNING: apps already using -snippet ingress annotations keep them until their next deploy, which is then refused. Remove the annotations first.
   WARNING: router_user_snippets_disable does not stop apps that call the rack API through RACK_URL. Set app_rack_url_disable=true as well.
   ```
+- **Instance metadata hop limits** are range-checked on AWS by CLI 3.26.2 or later, and `--force` does not skip the check. [`imds_http_hop_limit`](/configuration/rack-parameters/aws/imds_http_hop_limit) must be an integer from 1 to 64, and [`karpenter_build_imds_hop_limit`](/configuration/rack-parameters/aws/karpenter_build_imds_hop_limit) an integer from 0 to 64. Only values in the command are checked, except that a command with `karpenter_enabled=true` also checks the stored `karpenter_build_imds_hop_limit`:
+  ```text
+  ERROR: imds_http_hop_limit must be an integer from 1 to 64
+  ERROR: karpenter_build_imds_hop_limit must be an integer from 0 to 64
+  ```
+- **Webhook signing key** is checked on every provider by CLI 3.26.2 or later, and `--force` does not skip the check. A [`webhook_signing_key`](/configuration/rack-parameters/aws/webhook_signing_key) value the Rack cannot sign webhooks with is refused with the first rule it fails, such as:
+  ```text
+  ERROR: webhook_signing_key: key #1 is too short (12 chars = 6 bytes); minimum is 32 bytes (64 hex chars). Generate with: openssl rand -hex 32
+  ```
+  Only the value in the command is checked, so setting a valid key replaces a stored key that fails the check.
 
-Use `--force` to bypass the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type` and restricted instance metadata guards. Install-only, empty-value, and type validators, including the `syslog`, `fluentd_memory`, Hyperdisk, `rotate_api_password` and native multi-architecture build checks, cannot be overridden.
+The Console applies the hop limit ranges and the `webhook_signing_key` check to a Console-managed Rack for every CLI version.
+
+Use `--force` to bypass the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type` and restricted instance metadata guards. Install-only, empty-value, and type validators, including the `syslog`, `fluentd_memory`, Hyperdisk, `rotate_api_password`, native multi-architecture build, hop limit range and `webhook_signing_key` checks, cannot be overridden.
 
 > The `schedule_rack_scale_down` and `schedule_rack_scale_up` parameters must be set together.
 

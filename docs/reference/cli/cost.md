@@ -37,10 +37,10 @@ Aggregated app totals via `--aggregate`:
 ```bash
     $ convox cost --app myapp --aggregate
     APP    SPEND-USD  AS-OF          PRICING-SOURCE
-    myapp  $0.45      2 minutes ago  pricing-table:2026-09-28
+    myapp  $0.45      2 minutes ago  pricing-table:2026-12-04
 ```
 
-`PRICING-SOURCE` shows the date of the Rack's pricing table, which ships with the Rack version: `2026-09-28` from Rack version `3.25.9`.
+`PRICING-SOURCE` shows the date of the Rack's pricing table, which ships with the Rack version: `2026-12-04` from Rack version `3.26.2`.
 
 ### Date ranges
 
@@ -175,3 +175,4 @@ Month-to-date spend resets to zero at the first of each month, UTC. The daily hi
 - [Cost Tracking](/management/cost-tracking): operational guide
 - [Budget Caps](/management/budget-caps): caps that consume the spend signal
 - [convox.yml budget block](/configuration/convox-yml#budget): schema reference
+- [rack cost](/reference/cli/rack#rack-cost): node pool cost for the whole Rack

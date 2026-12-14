@@ -35,7 +35,11 @@ To assign a custom role to a user:
 
 ## Pre-Created Roles
 
-To make role assignment easier, Convox provides a set of **pre-created roles**. These roles come with pre-configured permissions and are managed by Convox to cover common use cases and best practices for platform access. The managed roles apply to both the Console and CLI, ensuring consistent permissions across interfaces. These roles are cumulative, with each level adding more permissions than the last. They are listed below from least to most privileged.
+To make role assignment easier, Convox provides a set of **pre-created roles**. These roles come with pre-configured permissions and are managed by Convox to cover common use cases and best practices for platform access. The managed roles apply to both the Console and CLI, ensuring consistent permissions across interfaces. They are listed below from least to most privileged.
+
+### ReadOnly
+
+The **ReadOnly** role has read access to every resource type and write access to none.
 
 ### DeveloperV2
 
@@ -44,12 +48,12 @@ The **DeveloperV2** role is focused on application development and deployment. T
 A DeveloperV2 can:
 - **Write Applications**: Full control over application deployment and management.
 - **Read Dashboard**: View-only access to the organization dashboard.
-- **Read Jobs**: View-only access to job statuses and logs.
-- **Read Racks**: View-only access to rack details.
+- **Write Jobs**: Full control over jobs.
+- **Read Racks**: View-only access to rack details. Actions that need Rack write are listed under [Rack Read and Rack Write](#rack-read-and-rack-write).
 
 ### OperatorV2
 
-The **OperatorV2** role builds on the **DeveloperV2** role by adding permissions to manage infrastructure and organizational workflows. Operators can perform day-to-day management of key systems and settings without having full control over sensitive areas like billing or user management.
+The **OperatorV2** role builds on the **DeveloperV2** role by adding permissions to manage infrastructure and organizational workflows, with read-only access to Jobs. Operators can perform day-to-day management of key systems and settings without having full control over sensitive areas like billing or user management.
 
 An OperatorV2 can:
 - **Write Applications**: Full control over application deployment and management.
@@ -101,6 +105,21 @@ Here are the available resource types that can be selected when defining permiss
 
 **Rack** permissions and **App** permissions are related. A user must have access to the **Rack** to make use of **App** permissions. If a user is granted app-level permissions but lacks permissions for the associated rack, the app permissions will not grant access. Rack permissions act as a foundational requirement for app-related actions.
 
+### Rack Read and Rack Write
+
+Read access to a Rack shows the Rack, its parameters without credential values such as `docker_hub_password` and `webhook_signing_key`, its update history, and the status of each install, update and uninstall. These actions need write access to the Rack:
+
+| Action | Access needed |
+|--------|---------------|
+| View the logs of a Rack install, update or uninstall | Rack write. With read access, the log dialog says the logs need write access to the Rack |
+| Read the Rack's stored Terraform state through the CLI, which `convox rack mv` copies when it moves a Rack out of the Console | Rack write |
+| Any write action on the App named `system`, which is the Rack's own namespace, such as `convox exec`, `convox run`, `convox scale` or stopping a Process | Rack write, in addition to App write |
+
+| Pre-created role | Rack access |
+|------------------|-------------|
+| Administrator, OperatorV2, and the legacy Operator and Developer roles | Write |
+| DeveloperV2, ReadOnly | Read |
+
 ### Resource Name Options
 
 For resources requiring a name, you can specify the target resource using one of the following options:
@@ -122,6 +141,8 @@ RBAC operates under a zero-trust model. This means if no permission is granted, 
 ### All Resources Type
 
 Permissions set for the **All Resources** type are evaluated last. This allows you to use **All Resources** as a base template (e.g., read access) and then override it with more specific policies like `deny-all` for certain resources, making access management easier and more flexible.
+
+A custom role grants sandbox actions only through its **All Resources** policy, because the role editor has no sandbox resource type. The role also needs Read on the sandbox's Rack. See [Sandbox Authentication](/sandboxes/authentication).
 
 ## Common Role Patterns
 
@@ -149,7 +170,7 @@ These examples showcase the flexibility of RBAC in managing user access based on
 
 ## Admin-Only Operations
 
-A small set of sensitive operations require an **admin** role, which sits above the standard `Read`/`Write` actions. These checks are enforced by the rack itself, not just the Console UI, so they apply equally to Console users, CLI users authenticating with the rack password, and direct API callers using a JWT.
+A small set of sensitive operations require an **admin** role, which sits above the standard `Read`/`Write` actions. These checks are enforced by the rack itself, not only the Console UI, so they apply equally to Console users, CLI users authenticating with the rack password, and direct API callers using a JWT.
 
 Only the **Administrator** role satisfies these checks. The pre-created **OperatorV2** and **DeveloperV2** roles do not, and a custom role does not satisfy them even if it grants `Write` access on the **All Resources** type. Administrator is the top-level role for sensitive operations such as billing, budget cap changes, and webhook signing key rotation; `Write` permissions cover day-to-day resource work without granting these.
 

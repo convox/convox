@@ -1,12 +1,12 @@
 ---
 title: "Cost Tracking"
-description: "Cost Tracking estimates per-app spend from built-in cloud price tables and pod resource requests, feeding budget caps and the convox cost CLI."
+description: "Cost Tracking estimates App spend and node pool cost from built-in cloud price tables, feeding budget caps, convox cost and convox rack cost."
 slug: cost-tracking
 url: /management/cost-tracking
 ---
 # Cost Tracking
 
-Convox estimates each App's compute spend from built-in cloud-provider price tables and the resource requests of the App's running pods. Spend is the input to budget caps (see [Budget Caps](/management/budget-caps)) and surfaces in the Console and the `convox cost` CLI.
+Convox estimates each App's compute spend from built-in cloud-provider price tables and the resource requests of the App's running pods. Spend is the input to budget caps (see [Budget Caps](/management/budget-caps)) and surfaces in the Console and the `convox cost` CLI. From Rack version 3.26.2 the Rack also records what each node pool costs, capacity no pod requested included; see [Node pool cost](#node-pool-cost).
 
 ## Enabling cost tracking
 
@@ -54,15 +54,15 @@ The App's pricing adjustment, set with `convox budget set --pricing-adjustment` 
 
 Spend is attributed to each `(instance-type, capacity-type)` variant a service runs on across the month. A service that started the month on `g4dn.xlarge` on-demand and was Karpenter-replaced to `g4dn.xlarge` spot mid-month produces two rows in `convox cost --app myapp`: an on-demand row with the spend from before the move and no active replicas, and a spot row with the spend since the move and the current pod count. Rows are sorted by descending spend.
 
-Active replicas are the pod count at the most recent tick, not a count over the month. A row with no active replicas, shown as a dash in the table, means pods previously ran on that variant but have since migrated or been removed; the accumulated spend for the variant is preserved through the rest of the month so the rollup reflects the actual cloud bill.
+Active replicas are the pod count at the most recent tick, not a count over the month. A row with no active replicas, shown as a dash in the table, means pods previously ran on that variant but have since migrated or been removed; the accumulated spend for the variant is preserved through the rest of the month. App spend counts only what pods request, never idle capacity; for the cost of whole nodes, see [Node pool cost](#node-pool-cost).
 
-Spot rows are priced at the table entry's spot factor times its on-demand rate. The table is compiled into the Rack and cannot be edited. No AWS entry has its own factor, so AWS spot uses the `0.30` default; 19 Azure GPU sizes and every GCP machine type carry their own factor.
+Spot rows are priced at the table entry's spot factor times its on-demand rate. The table is compiled into the Rack and cannot be edited. No AWS entry has its own factor, so AWS spot uses the `0.30` default; 19 Azure GPU sizes and every GCP machine type other than `z4m-highmem-192-metal` carry their own factor.
 
 The pricing adjustment applies to the variant rows too. A value of `0.7` models a 30% discount from an AWS Enterprise Discount Program, Savings Plans or Reserved Instances, so Convox-reported spend tracks your contract pricing rather than the list rate. A value of `1.10` adds a 10% buffer for cap headroom.
 
 ## Unpriced instance types
 
-The built-in price table covers the common instance families on each provider. When a pod runs on an instance type the table does not list (a brand-new AWS family, an instance type from a custom Karpenter NodePool, or a GCP custom machine type), the Rack adds no spend for it and counts the pod in `warning-count`. The pod still runs; only its cost is missing.
+The built-in price table covers the common instance families on each provider. When a pod runs on an instance type the table does not list (a brand-new AWS family, an instance type from a custom Karpenter NodePool, a GCP custom machine type, or an Azure constrained-core size such as `Standard_HB120-32rs_v3`), the Rack adds no spend for it and counts the pod in `warning-count`. The pod still runs; only its cost is missing. [Node pool cost](#node-pool-cost) uses the same table: a node on an unpriced instance type adds its node-hours at `$0`, and `convox rack cost` prints the number of such nodes under its table.
 
 A node whose instance type the table prices without GPUs, but which has GPUs attached, is charged for CPU and memory only, and its pods are counted in `warning-count`. GCP node pools that attach GPUs to N1 machine types are priced this way, so their GPU cost is missing.
 
@@ -112,6 +112,59 @@ From Rack version `3.25.10`, the Rack keeps each App's spend per UTC day, per Se
 | Retention | lowering `cost_tracking_history_days` drops older days; raising it keeps more from then on |
 | Downgrade below `3.25.10` | the stored days stay, but no days are recorded while the Rack runs the older version, so the range shows a gap for that period |
 
+## Node pool cost
+
+From Rack version `3.26.2`, a Rack with cost tracking on also records what each node pool costs, and [`convox rack cost`](/reference/cli/rack#rack-cost), with CLI version `3.26.2` or later, reads it. On each tick the Rack charges every node in the cluster for the interval at its instance type's list price, and splits that charge by what the running pods on the node request:
+
+| Column | Meaning |
+|---|---|
+| `SPEND-USD` | the whole node at list price, for every tick it was present |
+| `APPS-USD` | the share requested by pods in App namespaces |
+| `OTHER-USD` | the share requested by every other running pod: the Rack's own services, DaemonSets such as Fluentd, cluster add-ons, and pods in namespaces that are not Convox Apps |
+| `IDLE-USD` | the rest: capacity no running pod requested, including node time before pods start and after they finish |
+| `NODE-HOURS` | the node time charged |
+
+A pod's share follows the same rule as App spend: the larger of its CPU and memory requests as a share of the node's allocatable capacity, or its share of the node's GPUs when it requests GPUs. The shares on one node are capped at the whole node, and `APPS-USD`, `OTHER-USD` and `IDLE-USD` add up to `SPEND-USD`. Idle means unrequested, not unused: a pod with small requests on a busy node leaves most of the node idle in this view, and a pod with no requests counts as idle.
+
+### Pool names
+
+Each row is a node pool as the Rack's configuration names it, not the cloud's generated name:
+
+| Nodes | `POOL` |
+|---|---|
+| Karpenter (AWS) | the NodePool name: `workload`, `build`, or a pool from [`additional_karpenter_nodepools_config`](/configuration/rack-parameters/aws/additional_karpenter_nodepools_config) |
+| EKS node groups (AWS) | `default` for the system node groups of every availability zone, `build` for the build node group, `additional-<id>` for [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) and `build-additional-<id>` for [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) |
+| AKS (Azure) | `default`, `np<id>` for additional node pools and `bp<id>` for additional build node pools. The temporary pool AKS uses while it replaces a pool counts toward the pool it replaces |
+| GKE (GCP) | `default` for the primary node pool and `np<id>` for additional node pools |
+| A node that belongs to no node pool | `_unknown` |
+
+A pool keeps one row through node type changes and node group rotations. `LABEL` is the pool's `convox.io/label` node label, empty when its nodes differ or carry none. `INSTANCE` and `CAPACITY` show the current nodes' instance type and capacity type (`on-demand`, `spot` or `unknown`), or `mixed` when the nodes differ. `NODES` is the node count at the last tick. A pool whose nodes are all gone keeps its row, with `NODES` at `0`, until the month ends.
+
+### Node pool cost and App spend
+
+- Node pool cost and App spend are two views of the same nodes. `SPEND-USD` already includes `APPS-USD`, so do not add node pool totals to `convox cost` totals.
+- `APPS-USD` can differ from the sum of `convox cost` across Apps. An App's pricing adjustment does not apply to node pools, and requests that add up to more than a whole node are capped at the node here but not in the per-App numbers.
+- Prices are list prices, with the same spot rules as App spend. Discounts, Savings Plans and reservations are not reflected.
+- Each tick charges every node present for the time since the previous tick, up to one hour. A node that lives for less than one tick interval can be charged up to one interval more or less than its lifetime; over many nodes the difference averages out.
+
+### Node pool history
+
+| Behavior | Detail |
+|---|---|
+| First numbers | the first tick after the Rack updates to `3.26.2` records a starting point, and rows appear from the next tick, about 10 minutes later. Nothing is backfilled, so the update month is partial |
+| Date ranges | `--start` and `--end` sum UTC days from a daily history kept for [`cost_tracking_history_days`](/configuration/rack-parameters/aws/cost_tracking_history_days) days, like App history. `LABEL`, `INSTANCE`, `CAPACITY` and `NODES` show current values |
+| Month rollover | month-to-date totals start again on the first tick of the month, UTC. The daily history is kept |
+| Cost tracking off | nothing is recorded, and `convox rack cost` shows the last stored totals under the tracking-disabled notice |
+| Downgrade below `3.26.2` | node pool cost stops. The stored totals stay and are used again after a later update, without the days spent on the older version |
+
+### In the Console
+
+The Console's **Cost Overview** shows a **Node pools** table below the App table, with one row per node pool on each Rack in the organization: Rack, Pool, Label, Instance, Capacity, Nodes, Node hours, Spend, Used by apps, Other and Idle, followed by the node pool total. The numbers are the Rack's own, the same as `convox rack cost`, for the month to date or for the selected date range. With a range set, the Nodes column is headed **Nodes now** and shows the current count.
+
+![The Node pools table in the Cost Overview, with one row per node pool](/images/documentation/management/cost-tracking/node-pools.png)
+
+The table appears once a Rack in the organization reports node pools. Racks older than 3.26.2 are named in one line under it, `Node pool cost needs rack version 3.26.2 or later`, and show App cost only. Month to date, a Rack with cost tracking off shows no node pool rows. A warning names any Rack with nodes on instance types the price table does not cover.
+
 ## Per-month rollover
 
 Spend resets to zero at the first of each month, UTC, and caps that tripped in the previous month are cleared with it. The rollover does not restore Services that auto-shutdown scaled to zero. With `recoveryMode: auto-on-reset` they stay at zero until `convox budget reset`; with `manual`, scale them back up yourself. The 24-hour flap-suppression cooldown is not tied to the month: it ends 24 hours after the restore that started it. The daily history is not reset at rollover.
@@ -121,4 +174,5 @@ Spend resets to zero at the first of each month, UTC, and caps that tripped in t
 - [Budget Caps](/management/budget-caps): operational management of caps
 - [convox.yml budget block](/configuration/convox-yml#budget): schema reference
 - [cost CLI reference](/reference/cli/cost): command reference
+- [rack cost CLI reference](/reference/cli/rack#rack-cost): node pool cost command reference
 - [Budget Management](/console/budget-management): Console UI for cost and budget management

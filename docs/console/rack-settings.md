@@ -14,7 +14,7 @@ A badge in the Rack header shows your effective role on the current Rack:
 
 | Badge | Access Level |
 |-------|-------------|
-| Read-only | View Rack, Apps, and settings. Cannot modify. |
+| Read-only | View Rack, Apps, settings, and the Rack's update history. Cannot modify, and cannot open install, update or uninstall logs. |
 | Read+Write | Full operational access (deploy, scale, configure). |
 | Administrator | All permissions including member management and destructive actions. |
 
@@ -97,6 +97,10 @@ Every key change is a Rack update. While the Rack is updating, the key actions a
 
 See [Webhook Signing](/console/webhook-signing) for receiver verification instructions.
 
+## Sandboxes
+
+The Sandboxes card makes the Rack a target for [Convox Sandboxes](/sandboxes). An organization admin turns sandboxes on, chooses whether the Rack is the default target, and can set node labels, a limit on sandboxes running at once, a runtime class and the largest sandbox. The card shows the isolation level the Rack gives sandboxes. Sandboxes need Rack version 3.26.2 or later. See [Sandbox Targets](/sandboxes#sandbox-targets).
+
 ## Rack API Password
 
 The Rack API Password card replaces the password that the Console and the CLI use to reach the Rack API. It appears to users with write access to the Rack, on Racks the Console can rotate. Click **Rotate API Password**, then **Rotate** in the dialog. The Console runs a Rack update at the Rack's current version that generates a new password and stores it.
@@ -113,6 +117,8 @@ The button is disabled while the Rack is updating. See [rotate_api_password](/co
 The Uninstall Rack card is a destructive action that permanently removes all Apps, resources, and infrastructure associated with the Rack. This action cannot be undone.
 
 Click **Uninstall Rack** to open a confirmation dialog. The uninstall process tears down all Terraform-managed infrastructure for the Rack.
+
+The uninstall log needs write access to the Rack. From Rack version 3.26.2, an AWS uninstall deletes network interfaces and the EKS cluster security group that the cluster delete leaves behind. On a Rack whose VPC Convox created, when one of them cannot be deleted, the log ends with `could not delete <ids> in <vpc id>, delete them and retry the uninstall`; delete them in the AWS console, then uninstall again. On a Rack installed with [`vpc_id`](/configuration/rack-parameters/aws/vpc_id), the cleanup does not stop the uninstall, though an interface it could not delete can still hold up the delete of a subnet Convox created. See [Leftover Network Interfaces on AWS](/reference/cli/rack#leftover-network-interfaces-on-aws).
 
 ## See Also
 

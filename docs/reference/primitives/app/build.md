@@ -118,7 +118,7 @@ Starting from version 3.22.0, Convox provides the following managed build argume
 | Argument | Description |
 |----------|-------------|
 | `BUILD_APP` | The application name |
-| `BUILD_AUTH` | Docker registry authentication credentials (contains sensitive data). Not available on Convox Cloud |
+| `BUILD_AUTH` | Docker registry authentication credentials (contains sensitive data). From Rack version 3.26.2, on Azure, GCP, DigitalOcean, local and metal Racks it holds only the registries added with [`convox registries add`](/reference/cli/registries). See [Security Warning for BUILD_AUTH](/reference/primitives/app/build#security-warning-for-build_auth). Not available on Convox Cloud |
 | `BUILD_DEVELOPMENT` | Development environment flag |
 | `BUILD_GENERATION` | Build generation identifier |
 | `BUILD_ID` | Unique build identifier |
@@ -139,6 +139,8 @@ Combine Convox-managed arguments with custom build arguments:
 ```
 
 On Convox Cloud, `--build-args NAME` without a value reads only the managed arguments above other than `BUILD_AUTH`. Any other bare name is ignored, and an App environment variable with that name still reaches a matching `ARG`. Values given as `NAME=VALUE` are passed exactly as typed, including `$` and `$(...)`. See [Convox Cloud limitations](/cloud/machines/limitations#build-arguments).
+
+From Rack version 3.26.2, `--build-args RACK_URL` without a value is not passed on any Rack, and the build log prints `Skipping build argument RACK_URL: pass RACK_URL=<url> to set it`. `--build-args RACK_URL=<url>` and an App environment variable named `RACK_URL` still set it. On a Rack, `$(RACK_URL)` and `$(BUILD_AUTH)` inside a `NAME=VALUE` value, the `--manifest` path or the git SHA are passed as literal text. Other `$(NAME)` references that name a variable of the build Process are still expanded.
 
 ### Dockerfile Configuration
 
@@ -170,7 +172,15 @@ ENV APP_NAME=${BUILD_APP}
 - Embedded in final images
 - Exposed in build output
 
-Example of `BUILD_AUTH` content structure (contains sensitive data):
+The registries in `BUILD_AUTH` depend on the provider:
+
+| Rack | `BUILD_AUTH` holds |
+|------|--------------------|
+| AWS | The registries added with [`convox registries add`](/reference/cli/registries) and the Rack's own registry |
+| Azure, GCP, DigitalOcean, local and metal, Rack version 3.26.2 or later | The registries added with `convox registries add` only, or `{}` when none was added |
+| Convox Cloud | Not available |
+
+Example of `BUILD_AUTH` content structure on AWS (contains sensitive data):
 ```text
 BUILD_AUTH: {"registry.url":{"Username":"AWS","Password":"[base64-encoded-token]"}}
 ```
@@ -258,3 +268,4 @@ This will list the current parameters for the rack, including the Docker credent
 - Convox-managed build arguments: Version 3.22.0+
 - `convox builds cancel`: Version 3.25.7+
 - Registry Build cache on Azure: Rack version 3.25.12 or later
+- `BUILD_AUTH` with only the added registries outside AWS, `RACK_URL` not passed by name, and `$(RACK_URL)` and `$(BUILD_AUTH)` passed as text: Rack version 3.26.2 or later

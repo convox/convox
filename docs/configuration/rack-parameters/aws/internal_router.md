@@ -8,13 +8,15 @@ url: /configuration/rack-parameters/aws/internal_router
 # internal_router
 
 ## Description
-The `internal_router` parameter installs an internal load balancer within the VPC. This load balancer is not exposed to the public internet and is used for internal traffic routing.
+The `internal_router` parameter installs an internal load balancer within the VPC. This load balancer is not exposed to the public internet. Services with [`internalRouter: true`](/reference/primitives/app/service) are reached through it instead of the Rack's public load balancer.
+
+On a Rack whose subnets Convox created, `internal_router` requires [`private=true`](/configuration/rack-parameters/aws/private), the default. The internal load balancer is placed only in subnets tagged `kubernetes.io/role/internal-elb`, Convox puts that tag on private subnets only, and with `private=false` Convox creates no private subnets. On such a Rack, `convox rack params set internal_router=true` is accepted, and the Rack update then fails while it creates the internal router Service.
 
 ## Default Value
 The default value for `internal_router` is `false`.
 
 ## Use Cases
-- **Rack-to-Rack Communication**: Facilitates communication between different racks via VPC peering and routing.
+- **Rack-to-Rack Communication**: Facilitates communication between different racks via VPC peering and routing. See [Rack-to-Rack Communication](/configuration/rack-to-rack).
 - **Internal AWS Services**: Enables routing and data flows to other AWS services that are within the same VPC or connected through AWS backbone network.
 
 ## Setting Parameters
@@ -26,7 +28,12 @@ Updating parameters... OK
 This command installs an internal load balancer within the VPC.
 
 ## Additional Information
-Using an internal load balancer can improve security by keeping internal traffic within the private network. This setup is beneficial for applications that need to communicate across different racks or utilize other AWS services internally.
+- The internal load balancer is a Network Load Balancer listening on ports 80 and 443.
+- [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) does not apply to the internal load balancer.
+- Inside the Rack, the Convox resolver answers the hostnames of `internalRouter: true` Services with the internal load balancer's addresses.
 
-By setting `internal_router` to `true`, you gain the benefits of internal load balancing, such as reduced latency and enhanced security for internal communications.
-
+## See Also
+- [private](/configuration/rack-parameters/aws/private)
+- [proxy_protocol](/configuration/rack-parameters/aws/proxy_protocol)
+- [Rack-to-Rack Communication](/configuration/rack-to-rack)
+- [Service](/reference/primitives/app/service)

@@ -123,7 +123,7 @@ services:
 | **deployment**  | map        |                     | Manual control over deployment parameters                                                                                                  |
 | **domain**      | string     |                     | A custom domain(s) (comma separated) to route to this Service                                                                              |
 | **dnsConfig**      | map     |                     | DNS configuration for the service |
-| **environment** | list       |                     | A list of environment variables (with optional defaults) to populate from the [Release](/reference/primitives/app/release) environment                            |
+| **environment** | list       |                     | A list of environment variables from the [Release](/reference/primitives/app/release) environment, each `KEY` (must be set) or `KEY=default`. See [Environment Variables](/configuration/environment) |
 | **grpcHealthEnabled** | boolean   |      false          | Enables gRPC health checking (configures both readiness and liveness probes). Must follow the [gRPC health protocol](https://github.com/grpc/grpc/blob/master/doc/health-checking.md). See [Health Checks](/configuration/health-checks#grpc-health-checks). |
 | **health**      | string/map | /                   | Health check definition (see below)                                                                                                        |
 | **liveness** | map |      | Liveness check definition (see below). By default it is disabled. If it fails then service will restart |
@@ -135,7 +135,7 @@ services:
 | **internal**    | boolean    | false               | Set to **true** to make this Service only accessible inside the Rack                                                                         |
 | **internalRouter** | boolean    | false               | Set to **true** to make this Service only accessible using the internal load balancer. Requires the rack parameter [internal_router](/configuration/rack-parameters/aws/internal_router) to also be **true**. |
 | **init**        | boolean    | true                | Set to **false** to disable the init process for this Service. When enabled, an init process runs as PID 1 and handles signal forwarding and zombie process reaping |
-| **labels** |  map  |       | Custom labels for k8s resources. See here for [syntax and character set](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set). The following keys are reserved: `system`, `rack`, `app`, `name`, `service`, `release`, `type` |
+| **labels** |  map  |       | Custom labels for k8s resources. See here for [syntax and character set](https://kubernetes.io/docs/concepts/overview/working-with-objects/labels/#syntax-and-character-set). The following keys are reserved: `system`, `rack`, `app`, `name`, `service`, `release`, `type`. From Rack version 3.26.2, a key or value that breaks the Kubernetes label syntax fails the Build and the promote with an error naming the label and the reason. `convox build --external`, `convox deploy --external` and `convox start` run the Build check on your machine, which needs CLI 3.26.2; with an older CLI the check runs in the Rack, at Build or at promote |
 | **lifecycle** |  map  |       | The prestop and poststart hooks enable running commands before terminating and after starting the container, respectively |
 | **configMounts** | list |     | Mount configuration files into the container filesystem. See [Config Mounts](/configuration/config-mounts) |
 | **nodeAffinityLabels** | map |  | Node affinity rules for workload placement. See [Workload Placement](/configuration/scaling/workload-placement) |
@@ -160,7 +160,7 @@ services:
 | **volumeOptions**  | list    |                     | List of volumes to attach with service (advanced configuration, see below) |
 | **whitelist**   | string     |                     | Comma delimited list of CIDRs, e.g. `10.0.0.0/24,172.10.0.1`, to allow access to the service                                                                                                                  |
 
-> Environment variables declared on `convox.yml` will be populated for a Service.
+> By default a Service receives every variable set with `convox env set`. The [EnvironmentScope](/configuration/app-parameters/aws/EnvironmentScope) app parameter limits each Service to the variables its own `environment` and the top-level `environment` declare (Rack version 3.26.2 or later).
 
 > The `drain` attribute is deprecated. Use `termination.grace` instead.
 
@@ -548,7 +548,7 @@ Container-level security settings. These settings control Linux security feature
 | **runAsNonRoot**             | boolean |         | Require the container to run as a non-root user                                                             |
 | **runAsUser**                | number  |         | The UID to run the container as                                                                             |
 | **runAsGroup**               | number  |         | The GID to run the container as                                                                             |
-| **fsGroup**                  | number  |         | The GID that owns mounted volumes. Applies to the whole pod, not just the container. See [Volumes](/configuration/volumes#volume-ownership-for-non-root-images) |
+| **fsGroup**                  | number  |         | The GID that owns mounted volumes. Applies to the whole pod, not only the container. See [Volumes](/configuration/volumes#volume-ownership-for-non-root-images) |
 | **readOnlyRootFilesystem**   | boolean |         | Mount the root filesystem as read-only                                                                      |
 | **allowPrivilegeEscalation** | boolean |         | Whether a process can gain more privileges than its parent process. Set to **false** for security hardening |
 | **capabilities**             | map     |         | Linux capabilities to add or drop (see below)                                                               |

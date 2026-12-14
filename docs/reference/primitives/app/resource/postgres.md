@@ -93,8 +93,27 @@ services:
 | **masterUserPassword**        | string  | Convox generated | The password for the master user. Set as an environment variable to avoid hardcoding                         |
 | **allowMajorVersionUpgrade**  | boolean | `true`           | Whether major version upgrades are allowed                                                                   |
 | **autoMinorVersionUpgrade**   | boolean | `true`           | Whether minor version upgrades are applied automatically                                                     |
+| **dbParameterGroupName**      | string  | AWS default      | The name of an existing DB parameter group for the instance. See [Connection URL](#connection-url) for the `sslmode` a custom group gives|
 | **readSourceDB**              | string  |                  | Makes this Resource a read replica of `#convox.resources.<name>` (an RDS Resource in the same App, Rack version `3.26.1` or later) or of an RDS instance identifier or ARN. See [Read Replicas](/reference/primitives/app/resource#read-replicas) |
 | **import**                    | string  |                  | The database identifier for importing an existing RDS instance. Requires `masterUserPassword`                |
+
+### Connection URL
+
+From Rack version 3.26.2, the `sslmode` at the end of an `rds-postgres` Resource's URL follows the running RDS instance:
+
+| RDS instance | URL ends in |
+|--------------|-------------|
+| PostgreSQL 15 or later on an AWS default parameter group (`default.*`) | `?sslmode=require` |
+| PostgreSQL 14 or earlier | `?sslmode=disable` |
+| any version on a custom DB parameter group, set with the `dbParameterGroupName` option or carried by an instance brought in with `import` | `?sslmode=disable` |
+
+The URL is the `<NAME>_URL` variable in linked Services, the URL `convox resources` and `convox resources url` show, and the connection `convox resources export` and `convox resources import` use. The engine version and parameter group are read from the instance, not from the `version` option, so read replicas, snapshot restores and imported instances follow the database they run. An existing Resource's URL changes at the App's next deploy or promote, including the re-promote that `convox apps params set`, `convox apps lock` and `convox apps unlock` run. A Rack update alone does not change it. The `<NAME>_USER`, `<NAME>_PASS`, `<NAME>_HOST`, `<NAME>_PORT` and `<NAME>_NAME` variables carry no TLS setting.
+
+Convox does not read the settings of a custom parameter group. If yours sets `rds.force_ssl=1`, or the Rack runs a version before 3.26.2 and the instance runs PostgreSQL 15 or later on a default parameter group, the server refuses `sslmode=disable` with `no pg_hba.conf entry ... no encryption`. Replace `sslmode=disable` with `sslmode=require` in the application, or build the connection from the `<NAME>_USER`, `<NAME>_PASS`, `<NAME>_HOST`, `<NAME>_PORT` and `<NAME>_NAME` variables.
+
+`sslmode=require` encrypts the connection without verifying the server certificate in libpq-based clients (`psql`, Ruby `pg`, psycopg), Go pgx and lib/pq, and asyncpg. node-postgres (`pg`) treats `require` as `verify-full`, so a Node.js App fails with `self-signed certificate in certificate chain` until it trusts the RDS certificate bundle. Add the bundle from `https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem` to the image and set `NODE_EXTRA_CA_CERTS` to its path. An `ssl` object passed in code does not help, because `pg` applies the URL's `sslmode` over it. Libraries that connect through `pg` with the URL behave the same.
+
+[`convox resources export`](/reference/cli/resources#resources-export) cannot dump an instance running PostgreSQL 17 or later: the Rack runs `pg_dump` 16, which refuses a newer server.
 
 ## Command Line Interface
 
@@ -102,7 +121,7 @@ services:
 ```bash
 $ convox resources -a myapp
 NAME      TYPE          URL
-database  rds-postgres  postgres://username:password@host.name:port/database
+database  rds-postgres  postgres://username:password@host.name:port/database?sslmode=require
 ```
 
 ### Getting Information about a Resource
@@ -110,13 +129,13 @@ database  rds-postgres  postgres://username:password@host.name:port/database
 $ convox resources info database -a myapp
 Name  database
 Type  rds-postgres
-URL   postgres://username:password@host.name:port/database
+URL   postgres://username:password@host.name:port/database?sslmode=require
 ```
 
 ### Getting the URL for a Resource
 ```bash
 $ convox resources url database -a myapp
-postgres://username:password@host.name:port/database
+postgres://username:password@host.name:port/database?sslmode=require
 ```
 
 ### Launching a Console

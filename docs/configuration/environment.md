@@ -1,6 +1,6 @@
 ---
 title: "Environment Variables"
-description: "Environment variables keep application secrets out of your codebase, defined in convox.yml at the application level or per service for different deployments."
+description: "Declare environment variables in convox.yml, set their values with convox env, and control which Services receive them."
 slug: environment-variables
 url: /configuration/environment
 ---
@@ -48,9 +48,7 @@ services:
 ```
 This application would require three environment variables to be set: `ALLOWED_IPS`, `COOKIE_SECRET`, and `QUEUE`.
 
-> Environment variables defined at the service level will only be available to that service. In the example above,
-> the `web` service would not have a value set for the `QUEUE` environment variable as that variable is only defined
-> on the `worker` service.
+> By default every Service receives every variable set with `convox env set`, whether or not its `environment` section lists it. In the example above, `web` also receives `QUEUE`. The `environment` sections decide which variables must be set and which defaults apply. To limit each Service to the variables it declares, see [Service-Scoped Environment](#service-scoped-environment).
 
 ### Default Values
 
@@ -59,6 +57,18 @@ You can set a default value for any environment variable in the manifest:
 environment:
   - QUEUE=main
 ```
+
+### Service-Scoped Environment
+
+With the [`EnvironmentScope`](/configuration/app-parameters/aws/EnvironmentScope) app parameter set to `service`, each Service receives only the variables that its own `environment` section or the top-level `environment` section declares. Requires Rack version 3.26.2 or later.
+
+```bash
+$ convox apps params set EnvironmentScope=service -a myapp
+Updating parameters... OK
+```
+
+In the [Application Level](#application-level) example, `web` then receives `ENCRYPTION_KEY`, `ALLOWED_IPS` and `COOKIE_SECRET`, and `worker` receives `ENCRYPTION_KEY` and `QUEUE`. List `*` in a Service's `environment` to give it every variable. [System Variables](#system-variables), defaults and [Resource](/reference/primitives/app/resource) variables are not affected. See [EnvironmentScope](/configuration/app-parameters/aws/EnvironmentScope) for timers, `convox run` and the other cases.
+
 ### Interpolation
 
 You can also use environment variables to add dynamic configuration to your `convox.yml`:
@@ -90,15 +100,15 @@ services:
 
 You can set values for your environment variables using `convox env set`:
 ```bash
-    $ convox env set ALLOWED_IPS=1.2.3.4 COOKIE_SECRET=foo QUEUE=main
-    Setting ALLOWED_IPS, COOKIE_SECRET, QUEUE... OK
-    Release: RABCDEFGHI
+$ convox env set ALLOWED_IPS=1.2.3.4 COOKIE_SECRET=foo QUEUE=main
+Setting ALLOWED_IPS, COOKIE_SECRET, QUEUE... OK
+Release: RABCDEFGHI
 ```
 Setting environment variables will cause a new [Release](/reference/primitives/app/release) to be created. In order to deploy
 your changes you will need to promote this release.
 ```bash
-    $ convox releases promote RABCDEFGHI
-    Promoting RABCDEFGHI... OK
+$ convox releases promote RABCDEFGHI
+Promoting RABCDEFGHI... OK
 ```
 
 > Environment variables can be set using the CLI or through the Console and their values will be available to the
@@ -112,31 +122,31 @@ You can manage environment variables for a specific release by using the `--rele
 
 View environment variables for a specific release:
 ```bash
-    $ convox env -a myapp --release RXYZ123
-    ALLOWED_IPS=1.2.3.4
-    COOKIE_SECRET=foo
-    QUEUE=main
+$ convox env -a myapp --release RXYZ123
+ALLOWED_IPS=1.2.3.4
+COOKIE_SECRET=foo
+QUEUE=main
 ```
 
 Set environment variables for a specific release:
 ```bash
-    $ convox env set FEATURE_FLAG=true -a myapp --release RXYZ123
-    Setting FEATURE_FLAG... OK
-    Release: RXYZ123
+$ convox env set FEATURE_FLAG=true -a myapp --release RXYZ123
+Setting FEATURE_FLAG... OK
+Release: RXYZ123
 ```
 
 Unset environment variables for a specific release:
 ```bash
-    $ convox env unset LEGACY_MODE -a myapp --release RXYZ123
-    Unsetting LEGACY_MODE... OK
-    Release: RXYZ123
+$ convox env unset LEGACY_MODE -a myapp --release RXYZ123
+Unsetting LEGACY_MODE... OK
+Release: RXYZ123
 ```
 
 Edit environment variables interactively for a specific release:
 ```bash
-    $ convox env edit -a myapp --release RXYZ123
-    Setting ... OK
-    Release: RXYZ123
+$ convox env edit -a myapp --release RXYZ123
+Setting ... OK
+Release: RXYZ123
 ```
 
 This release-specific environment management ensures that environment changes are only applied to the intended release, preventing unintentional modifications to other releases in your workflow.
@@ -150,9 +160,10 @@ The following environment variables are automatically set by Convox.
 | **APP**               | Name of the [App](/reference/primitives/app)                                                |
 | **BUILD**             | ID of the currently-promoted [Build](/reference/primitives/app/build)                    |
 | **BUILD_DESCRIPTION** | Description of the currently-promoted [Build](/reference/primitives/app/build)           |
+| **BUILD_GIT_SHA**     | Git commit of the currently-promoted [Build](/reference/primitives/app/build), when it was built from a Git checkout |
 | **PORT**              | The value of the **port:** attribute for this [Service](/reference/primitives/app/service) |
 | **RACK**              | The name of the [Rack](/reference/primitives/rack)                                       |
-| **RACK_URL**          | URL of the Rack API from inside the cluster, including the Rack API password. Not set when [app_rack_url_disable](/configuration/rack-parameters/aws/app_rack_url_disable) is `true` (Rack version 3.26.1 or later). A `RACK_URL` set with `convox env set` takes precedence |
+| **RACK_URL**          | URL of the Rack API from inside the cluster, including the Rack API password. Not set when [app_rack_url_disable](/configuration/rack-parameters/aws/app_rack_url_disable) is `true` (Rack version 3.26.1 or later). A `RACK_URL` set with `convox env set` takes precedence; with `EnvironmentScope=service`, only in a Service that declares `RACK_URL` |
 | **RELEASE**           | ID of the currently-promoted [Release](/reference/primitives/app/release)                |
 | **SERVICE**           | Name of the [Service](/reference/primitives/app/service)                                 |
 
@@ -161,4 +172,5 @@ The following environment variables are automatically set by Convox.
 - [convox.yml](/configuration/convox-yml) for the full configuration reference
 - [Deploying Changes](/deployment/deploying-changes) for how environment changes create new releases
 - [App Settings](/configuration/app-settings) for app-level configuration
+- [EnvironmentScope](/configuration/app-parameters/aws/EnvironmentScope) for limiting each Service to the variables it declares
 - [env mask](/reference/cli/env#env-mask) for masking sensitive env values in terminal output

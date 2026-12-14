@@ -10,11 +10,7 @@ url: /help/known-issues
 
 ### AWS
 
-* EKS Node groups currently leak ENIs when they are being destroyed. This may cause failures when
-  uninstalling AWS Racks. To work around this issue you must manually delete the ENIs in the VPC
-  created for the Rack that are left behind in an "available" state.
-  [aws/amazon-vpc-cni-k8s#608](https://github.com/aws/amazon-vpc-cni-k8s/issues/608)
-  * Update: Convox has applied a fix that extends the delete operation timeout for public and private subnets (6-hour timeout plus a 5-minute delay). This works around the issue in most cases, but the underlying AWS ENI/subnet deletion race condition has not been fixed by AWS. Users may still encounter this in edge cases during rack uninstallation.
+* EKS node groups can leave VPC CNI network interfaces in the `available` state when they are destroyed ([aws/amazon-vpc-cni-k8s#608](https://github.com/aws/amazon-vpc-cni-k8s/issues/608)), which can block an AWS Rack uninstall. From Rack version 3.26.2, the uninstall deletes those interfaces and the EKS cluster security group after the cluster is gone. On a Rack whose VPC Convox created, it stops with `could not delete <ids> in <vpc id>, delete them and retry the uninstall` when one cannot be deleted. On older Racks, delete the `available` interfaces in the Rack's VPC, then the `eks-cluster-sg-<rack>-<n>` security group, and run the uninstall again. See [Leftover Network Interfaces on AWS](/reference/cli/rack#leftover-network-interfaces-on-aws).
 
 ### Local
 

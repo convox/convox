@@ -54,7 +54,7 @@ See [Enablement Validation Guards](/configuration/scaling/karpenter#enablement-v
 
 ## Additional Information
 
-- **Bidirectional.** Can be toggled on and off freely. Disabling cleanly removes all Karpenter resources and restores Cluster Autoscaler.
+- **Bidirectional.** Can be toggled on and off. Disabling removes the Karpenter controller, NodePools and EC2NodeClasses and returns scaling to Cluster Autoscaler. Nodes Karpenter launched can remain after the update; [`convox rack karpenter cleanup`](/configuration/scaling/karpenter#cleaning-up-orphaned-nodes) removes them.
 - **Requires `karpenter_auth_mode=true`.** If `karpenter_auth_mode` is not already enabled, include it in the same call.
 - **Additional node groups constraint.** All existing [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) entries must have `dedicated=true` when Karpenter is enabled.
 - **What it deploys:** Karpenter controller, workload NodePool + EC2NodeClass, build NodePool (if `build_node_enabled=true`), IAM roles, SQS interruption queue, and EventBridge rules.

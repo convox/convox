@@ -34,6 +34,8 @@ Rewriting last active release...
 OK
 ```
 
+After the cancel, the CLI creates a new Release that copies the Release the App rolls back to, without promoting it, so the next `convox cloud env set` builds on the code the App runs. This requires CLI 3.26.2 or later. See [apps cancel](/reference/cli/apps#apps-cancel) for the full reference.
+
 ### apps create
 
 Create a new application on a machine.
@@ -85,6 +87,8 @@ Exporting app myapp... OK
 
 With CLI 3.26.1 or later, if a Resource's data cannot be exported, the command stops with the dump tool's error and exits 1 before packaging. With `--file`, the file is left empty, and an archive that was already at that path is overwritten.
 
+If the App's Build cannot be exported, the command stops with the export error and exits 1 before packaging, and with `--file` the file is left empty. See [builds export](/reference/cli/builds#builds-export).
+
 ### apps import
 
 Import an application from an export file.
@@ -99,7 +103,10 @@ $ convox cloud apps import [app] -i <machine>
 **Example:**
 ```bash
 $ convox cloud apps import -a myapp -i staging --file myapp-backup.tgz
-Importing app myapp... OK
+Creating app myapp... OK
+Importing build... OK, RIHGFEDCBA
+Importing env... OK, RJIHGFEDCB
+Promoting RJIHGFEDCB... OK
 ```
 
 ### apps info

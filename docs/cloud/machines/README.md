@@ -83,6 +83,8 @@ Each machine has fixed CPU and memory limits that are shared among all services 
 2. Services can burst above their requests if unused capacity is available
 3. Services will be throttled if they exceed the machine's total capacity
 
+A one-off Process started with `convox cloud run` or `convox cloud test` gets its Service's CPU and memory and counts against the machine's capacity like a Service Process. On a machine close to its capacity, give the run smaller `--cpu` and `--memory` values; a machine with no capacity left refuses the run. See [run](/cloud/cli-reference/processes#run).
+
 ### Example Multi-Service Configuration
 
 For a Small machine (1 vCPU, 2 GB RAM):

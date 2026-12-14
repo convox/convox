@@ -42,7 +42,7 @@ The accumulator stops once the update has rolled the Rack API. Stored spend is k
 |------|----------|
 | Price basis | us-central1 Linux list prices. us-east1, the default GCP Rack region, has the same prices. Other regions differ, and the per-App pricing adjustment below corrects for them |
 | Machine type | Read from the node's `node.kubernetes.io/instance-type` label, for example `n1-standard-2` |
-| Families | E2, F1, G1, N1, N2, N2D, N4, N4A, N4D, C2, C2D, C3, C3D, C4, C4A, C4D, C4N, T2A, T2D, H3, M1, M2, M3, M4, Z3 and Z4D, and the GPU families G2, A2, A3, A4 and G4 |
+| Families | E2, F1, G1, N1, N2, N2D, N4, N4A, N4D, C2, C2D, C3, C3D, C4, C4A, C4D, C4N, T2A, T2D, H3, M1, M2, M3, M4, Z3, Z4D and Z4M, and the GPU families G2, A2, A3, A4 and G4 |
 | Spot and preemptible nodes | A node labeled `cloud.google.com/gke-spot=true` or `cloud.google.com/gke-preemptible=true` is priced at its machine type's spot rate, because Google prices the two the same. Every other GKE node is priced on-demand |
 | Spot rates | One rate per machine type, current as of the pricing table date. Google changes spot prices as often as daily, so the estimate drifts from the live price |
 | GPUs on an N1 machine type | A node pool that attaches GPUs with `gpu_type` and `gpu_count` is priced at the N1 machine type's rate only, without the GPU. Its pods are counted in `warning-count` |
@@ -68,8 +68,9 @@ Downgrading below `3.25.9` removes the parameter. Parameter reconciliation delet
 On a Rack managed through the Console the value stays in the Console's stored parameters, so `convox rack params` keeps listing it while the Rack is on the older version even though nothing is applying it, and it is applied again when you upgrade back to `3.25.9` or later. On a self-managed Rack the value is removed from the stored parameters, so set it again after the upgrade.
 
 ## Additional Information
-- The pricing table ships with the Rack version. `convox cost --aggregate` shows its date: `pricing-table:2026-09-28` from `3.25.9`.
+- The pricing table ships with the Rack version. `convox cost --aggregate` shows its date: `pricing-table:2026-12-04` from `3.26.2`.
 - Budget caps, alerts and auto-shutdown work the same on GCP as on AWS and Azure. See [Budget Caps](/management/budget-caps) and [Cost Tracking](/management/cost-tracking).
+- From Rack version `3.26.2` the accumulator also records the cost of each node pool, including capacity no pod requested, which [`convox rack cost`](/reference/cli/rack#rack-cost) shows. See [Node pool cost](/management/cost-tracking#node-pool-cost).
 
 ## Related Parameters
 - [cost_tracking_history_days](/configuration/rack-parameters/gcp/cost_tracking_history_days): Days of daily App cost history kept for `convox cost --start` and `--end` and the Console date ranges.

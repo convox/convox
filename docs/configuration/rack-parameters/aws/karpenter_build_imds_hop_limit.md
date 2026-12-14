@@ -43,7 +43,7 @@ This restores the inherited options with no manual cleanup.
 
 This parameter is available on AWS Racks only and requires Rack version `3.24.10` or later.
 
-- **Validation:** must be a non-negative integer. The CLI rejects negative values, non-integer values, and an empty value. Revert with `0`, not an empty string.
+- **Validation:** must be an integer from `0` to `64`. The CLI refuses negative values, non-integer values such as `1.0`, and an empty value. From CLI version `3.26.2` it also refuses values above `64`, and a range refusal, which applies with `--force` too, reads `karpenter_build_imds_hop_limit must be an integer from 0 to 64`. A command that sets `karpenter_enabled=true` checks the stored value as well. Revert with `0`, not an empty string.
 - **Before setting `1`:** confirm your Build steps do not read instance metadata from inside the Build container (for example, an SDK resolving AWS credentials from the node role during `docker build`). Build steps that need AWS credentials should receive them through Build arguments or environment configuration rather than the node's instance metadata.
 - **Parameter groups:** listed under both the `build` and `security` groups (`convox rack params -g security -r rackName`).
 

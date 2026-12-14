@@ -10,17 +10,17 @@ The Console provides a per-Service autoscale configuration that lets you enable,
 
 ## Autoscale States
 
-Each Service displays one of three autoscale states in its Scaling tab:
+Each Service displays one of three autoscale states under **Autoscale Settings** in its Scaling tab:
 
 | State | Badge | Action |
 |---|---|---|
-| Not configured | `Autoscale: Not configured` | Enable triggers |
-| From `convox.yml` | `Autoscale: From convox.yml` | Override triggers |
-| Override active | `Autoscale: Override active` | Disable override |
+| Not configured | `Not configured` | Enable autoscale |
+| From `convox.yml` | `From convox.yml` | Override autoscale |
+| Override active | `Override active` | Disable override |
 
 **Not configured:** The Service has no autoscaling defined in `convox.yml` and no Console override. The Service runs at a fixed replica count.
 
-**From convox.yml:** The Service has autoscaling defined in `convox.yml` (via `scale.autoscale`, `scale.targets`, or `scale.count: N-M`). The Console displays the configured thresholds and offers an Override triggers action.
+**From convox.yml:** The Service has autoscaling defined in `convox.yml` (via `scale.autoscale`, `scale.targets`, or `scale.count: N-M`). A Service that scales through `scale.keda` triggers shows this state from Rack version 3.26.2, on a Rack with `keda_enable=true`, once its ScaledObject exists. The Console displays the configured thresholds and offers an Override autoscale action. Raw KEDA triggers (`scale.autoscale.custom` or `scale.keda.triggers`) appear as a read-only **Custom KEDA triggers** row that reads `N in convox.yml`; the Console does not edit them, and the row is hidden while an override is active.
 
 **Override active:** A Console-driven autoscaler is managing this Service. The `convox.yml` autoscale configuration is preserved but inactive until the override is disabled.
 
@@ -30,28 +30,28 @@ Each Service displays one of three autoscale states in its Scaling tab:
 |---|---|
 | CPU utilization | Works on every Rack |
 | Memory utilization | Works on every Rack |
-| GPU utilization | Requires `keda_enable=true` and `scale.gpu.count >= 1` in `convox.yml` |
-| Queue depth | Requires `keda_enable=true` |
+| GPU utilization | `keda_enable=true`, [`prometheus_url`](/configuration/rack-parameters/aws/prometheus_url) set on the Rack, and `scale.gpu.count >= 1` in `convox.yml` |
+| Inference queue depth | `keda_enable=true` and `prometheus_url` set on the Rack |
 
-CPU and memory triggers work on any Rack. GPU and queue depth triggers require [KEDA](/configuration/scaling/keda) to be enabled.
+CPU and memory triggers work on any Rack. GPU utilization and inference queue depth triggers require [KEDA](/configuration/scaling/keda) and a Prometheus URL on the Rack.
 
-GPU triggers also require the Service to declare GPU resources in `convox.yml`. Without a GPU reservation, the trigger has no metrics to scale on. The Console displays an error if GPU triggers are selected without a GPU reservation.
+GPU triggers also require the Service to declare GPU resources in `convox.yml`. Without a GPU reservation, the trigger has no metrics to scale on. The dialog disables a trigger whose requirements are not met and names the missing one, for example `Requires KEDA. Enable via the card above.` or `Enable GPU Telemetry on the rack settings page to use this trigger.`
 
 ## Enable / Override / Disable
 
-### Enable Triggers
+### Enable Autoscale
 
-Click **Enable triggers** on a Service with no autoscale configuration. The dialog asks for:
+Click **Enable autoscale** on a Service with no autoscale configuration. The dialog asks for:
 
-- **Min replicas** (defaults to current replica count)
-- **Max replicas** (defaults to 3x current count or 5, whichever is higher)
-- **Trigger checkboxes:** Select the trigger types to enable. Each row has a threshold input with a default value (CPU 70%, Memory 80%, GPU utilization 75%, Queue depth 100).
+- **Min replicas** (defaults to the Service's minimum count, or its current replica count)
+- **Max replicas** (defaults to the highest of the Service's maximum count, three times its current replica count, and 5)
+- **Trigger checkboxes:** Select the trigger types to enable. Each row has a threshold input with a default value (CPU 70%, Memory 80%, GPU utilization 75%, Inference queue depth 100).
 
 At least one trigger must be selected to save.
 
-### Override Triggers
+### Override Autoscale
 
-Click **Override triggers** on a Service with existing `convox.yml` autoscale settings. The dialog pre-populates with the current thresholds from the manifest. Uncheck a trigger to remove it from the override.
+Click **Override autoscale** on a Service with existing `convox.yml` autoscale settings. The dialog pre-populates with the current thresholds from the manifest. Uncheck a trigger to remove it from the override, then click **Save override**.
 
 ### Edit Thresholds
 
@@ -59,7 +59,7 @@ When an override is active, each threshold cell in the Scaling tab shows a penci
 
 ### Disable Override
 
-Click **Disable override** to remove the Console-driven autoscaler. On the next deploy, the `convox.yml` autoscale configuration (if any) takes effect again. If the manifest has no autoscale block, the Service returns to a fixed replica count.
+Click **Disable override** to remove the Console-driven autoscaler. The Rack then recreates the autoscaler `convox.yml` declares, if any, without a deploy; if it cannot, the next deploy does. If the manifest has no autoscale block, the Service returns to a fixed replica count.
 
 ## CLI Commands
 
@@ -77,7 +77,7 @@ The `--type` argument accepts `cpu`, `memory`, `gpu`, or `queue`.
 
 Console-driven autoscale settings persist across deploys. The autoscaler continues running with the same thresholds and replica bounds regardless of new releases.
 
-When the override is disabled, the Console-driven autoscaler is removed and the next deploy restores the `convox.yml` autoscale configuration (or removes autoscaling if the manifest has none).
+When the override is disabled, the Console-driven autoscaler is removed and the `convox.yml` autoscale configuration is restored, at the latest by the next deploy (or autoscaling is removed if the manifest has none).
 
 ## Limitations
 
@@ -87,7 +87,7 @@ The Console override covers the four trigger types listed above. Advanced autosc
 - Custom KEDA triggers (`scale.keda.triggers` block for SQS, Pub/Sub, custom Prometheus queries)
 - Vertical Pod Autoscaler (independent of triggers)
 
-**Important for `scale.keda.triggers` users:** Enabling a Console override replaces any custom KEDA triggers with the four Console-managed trigger types. Custom triggers are restored on the next deploy after you disable the override.
+**Important for `scale.keda.triggers` users:** Enabling a Console override replaces any custom KEDA triggers with the four Console-managed trigger types. Disabling the override restores them, as described in [Disable Override](#disable-override).
 
 ## Authorization
 

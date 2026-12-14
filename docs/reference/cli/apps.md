@@ -37,7 +37,16 @@ Cancel an app update
     OK
 ```
 
-`convox apps cancel` cancels a deploy that is in progress and rolls the App back to the Release it was running before. On AWS that includes a deploy still waiting for a new RDS or ElastiCache resource to become available, on Rack version `3.25.10` or later; an earlier Rack returns `not currently updating` during that wait. It returns `app is not updating` when no deploy is running, including while a failed deploy is already rolling back. After the cancel, the CLI creates a new Release with the same build, environment and description as the App's most recent Release, without promoting it. It does not affect Builds. To cancel a Build the Rack is still running, use [`convox builds cancel`](/reference/cli/builds#builds-cancel).
+`convox apps cancel` cancels a deploy that is in progress and rolls the App back to the Release it was running before. On AWS that includes a deploy still waiting for a new RDS or ElastiCache resource to become available, on Rack version `3.25.10` or later; an earlier Rack returns `not currently updating` during that wait. It returns `app is not updating` when no deploy is running, including while a failed deploy is already rolling back. It does not affect Builds. To cancel a Build the Rack is still running, use [`convox builds cancel`](/reference/cli/builds#builds-cancel).
+
+After the cancel, the CLI creates a new Release with the same build, environment and description as the Release the App rolls back to, without promoting it, so the next `convox env set` or other new Release builds on the code the App runs. This requires CLI 3.26.2 or later, on any Rack version. Earlier CLIs copy the App's most recent Release, which is the cancelled one; after a cancel with an earlier CLI, check `convox releases` and promote the Release you want. A cancel from the Console also leaves a copy of the running Release as the latest Release.
+
+| Case on a V3 Rack | Result |
+| ----------------- | ------ |
+| Cancel during a promote | `OK` after about 10 seconds, once the rollback starts |
+| Cancel of a promote of the Release that is already active, such as the one `convox apps params set` runs | `OK` once the rollback finishes, typically 30 to 60 seconds |
+| Cancel of the App's first deploy | `OK`, and no Release is created, because the App has no earlier Release |
+| Rollback not seen within 5 minutes | `ERROR: <app> is still rolling back after 5m, the last active release was not rewritten`, exit 1. The cancel itself has gone through |
 
 A cancel does not remove an RDS or ElastiCache resource the cancelled deploy added. The instance keeps provisioning and is billed, `convox resources` does not list it, and the next promote whose `convox.yml` omits it deletes it, including the re-promote that `convox apps params set`, `convox apps lock` and `convox apps unlock` run. A resource the cancelled deploy removed from `convox.yml` is still deleted.
 
@@ -98,6 +107,8 @@ With CLI 3.26.1 or later:
 
 - If a Resource's data cannot be exported, the command stops with the dump tool's error and exits 1 before packaging. With `--file`, the file is left empty, and an archive that was already at that path is overwritten.
 - Resource data is exported from V3 Racks and Cloud machines only. For a V2 App with Resources, the command prints `WARNING: resource data is not exported from V2 racks` and writes the archive with the App, its environment and its Build. Earlier CLIs fail on a V2 App that has Resources.
+
+With Rack version 3.26.2 or later, or with CLI 3.26.2 or later, if the App's Build cannot be exported, the command stops with the export error and exits 1 before packaging, and with `--file` the file is left empty. See [builds export](/reference/cli/builds#builds-export) for the error each combination prints.
 
 ## apps import
 
@@ -186,6 +197,15 @@ Set app parameters
 ```
 
 The App is selected with `-a`. Setting a parameter re-promotes the App's current Release, so the command streams that rollout and prints `OK` once the App is running again.
+
+To give each Service only the environment variables its own or the top-level `environment:` list declares, set [`EnvironmentScope`](/configuration/app-parameters/aws/EnvironmentScope) to `service` (Rack version 3.26.2 or later):
+
+```bash
+    $ convox apps params set EnvironmentScope=service -a myapp
+    Updating parameters...
+    ...
+    OK
+```
 
 ## apps unlock
 

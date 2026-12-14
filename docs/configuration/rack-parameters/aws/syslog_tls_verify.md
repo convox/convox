@@ -9,7 +9,14 @@ url: /configuration/rack-parameters/aws/syslog_tls_verify
 
 ## Description
 
-The `syslog_tls_verify` parameter controls whether Fluentd verifies the certificate of a `tcp+tls` endpoint set in [`syslog`](/configuration/rack-parameters/aws/syslog). When it is `true`, Fluentd checks the endpoint's certificate chain against the public certificate authorities trusted by the log forwarder image and does not send logs to an endpoint that fails the check. Set it to `false` to forward to an endpoint with a self-signed or private-CA certificate.
+The `syslog_tls_verify` parameter controls whether Fluentd verifies the certificate of a `tcp+tls` endpoint set in [`syslog`](/configuration/rack-parameters/aws/syslog). When it is `true`, Fluentd checks the endpoint's certificate chain against the public certificate authorities trusted by the log forwarder image and does not send logs to an endpoint that fails the check. Set it to `false` to forward to an endpoint with a self-signed or private-CA certificate. From Rack version `3.26.2`, `false` also skips the check that the certificate names the host in the `syslog` URL.
+
+| Endpoint certificate | `true` | `false` |
+|:---------------------|:-------|:--------|
+| issued by a public CA, names the host in the URL | delivered | delivered |
+| issued by a public CA, names another host | refused | delivered from Rack version `3.26.2` |
+| self-signed or issued by a private CA, names the host in the URL | refused | delivered |
+| self-signed or issued by a private CA, names another host | refused | delivered from Rack version `3.26.2` |
 
 ## Default Value
 
@@ -40,7 +47,7 @@ $ convox rack params -r rackName
 ## Additional Information
 
 - **Scope:** applies only to `tcp+tls` endpoints. It has no effect on `tcp` or `udp` endpoints, or when `syslog` is not set.
-- **Hostname check:** with either value, the endpoint's certificate must name the host in the `syslog` URL. Fluentd sends the hostname as SNI unless the URL uses an IP address, and connects with TLS 1.2 or later.
+- **Hostname check:** with `true`, the endpoint's certificate must name the host in the `syslog` URL, or the IP address when the URL uses one. With `false`, from Rack version `3.26.2`, Fluentd checks neither the chain nor the name. Before `3.26.2` the certificate still had to name the host with `false`, and a downgrade below `3.26.2` brings that check back. Fluentd sends the hostname as SNI unless the URL uses an IP address, and connects with TLS 1.2 or later.
 - **Intermediate certificates:** verification uses only the certificate authorities in the image. An endpoint must send its intermediate certificates; one that sends only its leaf certificate fails even when its CA is public.
 - **Failing endpoint:** an endpoint that fails verification receives nothing. Fluentd logs one warning per minute naming the TLS error and keeps writing to CloudWatch, so `convox logs` and `convox rack logs` are unaffected.
 - **Validation:** boolean. The CLI rejects other values with `param 'syslog_tls_verify' must be 'true' or 'false' (got "<value>")`.

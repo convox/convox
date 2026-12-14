@@ -267,6 +267,8 @@ For detailed configuration options and defaults for each type of AWS RDS resourc
 - [MySQL](/reference/primitives/app/resource/mysql)
 - [PostgreSQL](/reference/primitives/app/resource/postgres)
 
+From Rack version 3.26.2, the URL of an `rds-postgres` Resource ends in an `sslmode` that follows the RDS instance's engine version and parameter group. See [Connection URL](/reference/primitives/app/resource/postgres#connection-url).
+
 ### Advisory
 
 If an application is deleted, it will delete its created RDS databases. We advise enabling `deletionProtection` for any production or critical databases to avoid any accidental removal; with it set, the database and its groups are left in place. If a database is imported, the database will not be removed if the application is deleted and it will need to be manually deleted.
@@ -316,6 +318,8 @@ The replica uses the source's instance class and storage, and for a source in th
 The source needs automated backups: `backupRetentionPeriod` of `1` or more, which is the default.
 
 Add the source in one deploy and the replica in a later one. When both are added in the same deploy, that deploy fails with `InvalidDBInstanceState` because the source is still being created. Deploy again once the source has finished creating, commonly 10 to 15 minutes later.
+
+From Rack version 3.26.2, a deploy provisions each source before its replica wherever each is declared in `convox.yml`. On Racks before 3.26.2, a replica added in the same deploy as its source must be declared below it.
 
 **Immutable Attributes for Read Replicas**:
 - `readSourceDB`, including a switch between an RDS identifier and the `#convox.resources.<name>` form

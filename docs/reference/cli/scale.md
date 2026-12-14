@@ -56,7 +56,7 @@ If the supplied service does not exist in the app, `convox scale <name>` exits n
 | `--memory` | Memory allocation in MB |
 | `--gpu` | Number of GPU devices to reserve per pod |
 | `--gpu-vendor` | GPU vendor. Supported: `nvidia` (default), `amd`, and `google` for Cloud TPUs on GKE. An unrecognized value falls back to `nvidia`. See [Important Notes About GPU Scaling](/configuration/scaling/autoscaling#important-notes-about-gpu-scaling) before changing the vendor of a deployed service |
-| `--min` | Minimum replica count. With autoscale configured, sets the autoscale floor. Without autoscale (3.24.6+), patches the deployment replica count directly, useful for short-lived overrides without editing convox.yml. |
+| `--min` | Minimum replica count. With autoscale configured, sets the autoscale floor. Without autoscale (3.24.6+), patches the deployment replica count directly, useful for short-lived overrides without editing convox.yml. `--min 0` requires a Service the Rack reports as autoscaled; a `scale.keda` Service qualifies from Rack version 3.26.2, once its ScaledObject exists. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service) |
 | `--max` | Maximum replica count when autoscale is configured. Combined with `--min`, requires the service to declare `scale.autoscale` (or `scale.keda`) in convox.yml. Without an autoscale block the rack returns an error directing you to add one or use `--count` for a fixed replica count. Services with a Console-driven [triggers override](/console/autoscale-triggers) accept `--min`/`--max` via the HPA bounds (3.24.6+) without requiring a manifest autoscale block. |
 
 On Racks 3.25.13 to 3.26.0, `--count 0` on a Service that KEDA scales is refused with an error naming `maxReplicaCount`, and the Service keeps running. Racks before 3.25.13 accept it, and an idle Service goes to 0 only until the KEDA operator restarts.
@@ -95,7 +95,7 @@ When no flags are passed, `convox scale` prints a table of the configured scale 
 
 The `vllm` row above is at rest with zero replicas. The cold-start hint (`COLD (~2-5m first req)`) only renders when both `DESIRED=0` and `RUNNING=0` on a service whose autoscale `min` is 0 (a `min: 0` service that has scaled back down to zero). Once a request triggers the first replica, `DESIRED` and `RUNNING` become 1+ and the STATUS cell clears. A paused Service shows `paused` instead of the cold-start hint.
 
-The `AUTOSCALE` column appears between `MAX` and `STATUS` when at least one service in the app has autoscaling enabled. Its cell summarizes the configured trigger (e.g. `cpu>70`, `gpu-util>80 queue>10`). Services without autoscale render `-` in that column.
+The `AUTOSCALE` column appears between `MAX` and `STATUS` when at least one service in the app has autoscaling enabled. Its cell summarizes the configured triggers (e.g. `cpu>70`, `mem>80`, `gpu-util>80 queue>10`). `custom=N` counts raw KEDA triggers: the `scale.autoscale.custom` entries, or, for a Service that scales only through `scale.keda` triggers, those triggers once its ScaledObject exists, from Rack version 3.26.2. Services without autoscale render `-` in that column.
 
 The trailing `STATUS` column carries the cold-start hint (`COLD (~2-5m first req)` for services with `min: 0` autoscale) or `paused`, followed by the per-service budget token (`armed-Nm`, `at-cap-keda`, `at-cap-auto`, `at-cap`) while the app's budget cap is tripped or an auto-shutdown is armed or has fired, for example `paused at-cap-keda`. See [What you see when a cap is hit](/management/budget-caps#what-you-see-when-a-cap-is-hit) for the tokens.
 
@@ -111,8 +111,8 @@ The trailing `STATUS` column carries the cold-start hint (`COLD (~2-5m first req
 | 4 | `CPU` | CPU allocation in millicores | 3.24.5 |
 | 5 | `MEMORY` | memory allocation in MB | 3.24.5 |
 | 6 | `GPU` | GPU count per pod (or `-`) | 3.24.5 |
-| 7 | `MIN` | min replica count from `scale.autoscale` (or `-`) | 3.24.6 |
-| 8 | `MAX` | max replica count from `scale.autoscale` (or `-`) | 3.24.6 |
+| 7 | `MIN` | minimum replica count from the `convox.yml` scale settings, or the autoscaler's current minimum when one runs (`-` from a Rack before 3.24.6) | 3.24.6 |
+| 8 | `MAX` | maximum replica count, from the same sources as `MIN` | 3.24.6 |
 | 9 (optional) | `AUTOSCALE` | configured trigger summary | 3.24.6 |
 | trailing | `STATUS` | cold-start hint or `paused`, then the budget sub-state | 3.24.6 |
 

@@ -28,19 +28,21 @@ Each receiver gets every event from every App on the Rack. A Rack managed throug
 
 Budget events reach the same receivers. On a Rack managed through the Console, Console integrations such as Slack and Discord also receive them. The `budget.atCapWebhookUrl` field in `convox.yml` is a label: Convox sends nothing to it, and copies its scheme and host into the `:armed` and `:fired` payloads as `webhook_url`.
 
-Every webhook is delivered as an HTTP POST with `Content-Type: application/json`, signed via the rack's `webhook_signing_key` (see [Webhook Signing](/console/webhook-signing)).
+Every webhook is delivered as an HTTP POST with `Content-Type: application/json`. When the Rack's `webhook_signing_key` is set, each delivery carries a `Convox-Signature` header (see [Webhook Signing](/console/webhook-signing)).
 
 ### Receiver addresses
 
-The Rack checks a receiver's URL when the receiver is created and again before each event is sent. The URL must use `http` or `https`, and its host must resolve to public addresses or be a `*.svc.cluster.local` name for a receiver inside the cluster. The check applies to the addresses the host resolves to inside the Rack.
+The Rack checks a receiver's URL when the receiver is created and again before each event is sent. The URL must use `http` or `https`, and its host must resolve to public addresses or be a `*.svc.cluster.local` name for a receiver inside the cluster. The check applies to the addresses the host resolves to inside the Rack. The Rack API looks hosts up through the Convox resolver, also on an AWS Rack with [`disable_convox_resolver=true`](/configuration/rack-parameters/aws/disable_convox_resolver).
 
-| Receiver URL | Result |
-|:-------------|:-------|
-| a host with public addresses, or a `*.svc.cluster.local` name | accepted |
-| `https://` and an App domain on the same Rack | accepted from Rack version 3.26.1, except on an AWS Rack with [`proxy_protocol=true`](/configuration/rack-parameters/aws/proxy_protocol) |
-| `http://` and an App domain on the same Rack | refused |
-| the domain of an `internalRouter: true` Service | refused |
-| any other private, loopback, link-local or CGNAT address | refused |
+| Receiver URL | AWS Rack with [`proxy_protocol=true`](/configuration/rack-parameters/aws/proxy_protocol) | Any other Rack |
+|:-------------|:-----------------------------|:---------------|
+| a host with public addresses, or a `*.svc.cluster.local` name | accepted | accepted |
+| `https://` and an App domain on the same Rack | accepted from Rack version 3.26.2 | accepted from Rack version 3.26.1 |
+| `http://` and an App domain on the same Rack | accepted from Rack version 3.26.2 | refused |
+| the domain of an `internalRouter: true` Service | refused | refused |
+| any other private, loopback, link-local or CGNAT address | refused | refused |
+
+On an AWS Rack with `proxy_protocol=true`, from Rack version 3.26.2, an App domain on the same Rack resolves to the load balancer's public addresses, so deliveries to it leave through the NAT gateway and come back in through the load balancer. A Rack `whitelist` or [`nlb_security_group`](/configuration/rack-parameters/aws/nlb_security_group) must admit the NAT gateway addresses on ports 80 and 443. See [Calls Between Services on the Rack](/configuration/rack-parameters/aws/proxy_protocol#calls-between-services-on-the-rack).
 
 Creating a receiver with a refused URL fails with:
 
@@ -48,14 +50,14 @@ Creating a receiver with a refused URL fails with:
 ERROR: url: URL resolves to a non-routable address; for an in-cluster target, use a *.svc.cluster.local hostname
 ```
 
-After a downgrade below 3.26.1, a receiver for an App domain on the same Rack stays listed but receives no events.
+After a downgrade below the version in the table, a receiver for an App domain on the same Rack stays listed but receives no events.
 
 ## Event catalog
 
 Each event has a stable string `action` field. Receivers should switch on this
-field for routing. The list below enumerates the events emitted by 3.24.6.
-Receivers should ignore unknown actions to remain forward-compatible with
-future rack versions.
+field for routing. The tables below list the events a Rack sends. Receivers
+should ignore unknown actions to remain forward-compatible with future Rack
+versions.
 
 Webhook events fall into two classes:
 
@@ -259,10 +261,10 @@ dispatch. The skip-on-bad-config rule prevents that mode.
 To rotate a receiver to the JSON form:
 
 ```bash
-$ kubectl -n convox-system get configmap webhooks -o yaml > webhooks.yaml
+$ kubectl -n <rack>-system get configmap webhooks -o yaml > webhooks.yaml
 $ # edit webhooks.yaml, change the value for the target receiver from a
 $ # plain URL string to a JSON-encoded object with timeout
-$ kubectl -n convox-system apply -f webhooks.yaml
+$ kubectl -n <rack>-system apply -f webhooks.yaml
 ```
 
 The informer detects the change and the next event dispatched after the

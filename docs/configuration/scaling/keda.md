@@ -59,6 +59,16 @@ A `scale.keda` block needs a `count` range. With a fixed count, or no count at a
 WARNING: service "worker": scale.keda triggers are ignored because scale.count is fixed at 1; set a range such as 0-10 to let KEDA scale this service.
 ```
 
+The Rack creates the Service's ScaledObject when it promotes a Release in which the Service has a count range, on a Rack with `keda_enable=true`. From Rack version 3.26.2, once the ScaledObject exists, the Service reports autoscale like a `scale.autoscale` Service:
+
+| Surface | Shows |
+|---------|-------|
+| `convox scale`, `convox services` | `custom=N` in the AUTOSCALE column, N being the number of `scale.keda` triggers |
+| `convox scale <service> --min 0 --max N` | accepted; see [Pausing a KEDA Service](#pausing-a-keda-service) |
+| Console Scaling panel | `From convox.yml`, with a read-only **Custom KEDA triggers** row that reads `N in convox.yml`, the **Range (min-max)** scale mode, and **Pause** |
+
+The Console does not edit `scale.keda` triggers. Overriding autoscale in the Console replaces them until the override is disabled; see [Autoscale Triggers Override](/console/autoscale-triggers).
+
 ### keda
 
 | Attribute | Type | Default | Description |
@@ -66,10 +76,14 @@ WARNING: service "worker": scale.keda triggers are ignored because scale.count i
 | **triggers** | list | | **Required.** List of KEDA trigger definitions (see below) |
 | **pollingInterval** | number | 30 | How often KEDA checks the triggers (seconds). It drives scaling only when the minimum count is 0 or `idleReplicaCount` is set; between the minimum and the maximum, the HPA that KEDA creates reads the trigger metrics on its own schedule |
 | **cooldownPeriod** | number | 300 | Time to wait after the last trigger activation before scaling back to zero or to `idleReplicaCount` (seconds). It has no effect when the minimum count is 1 or more and `idleReplicaCount` is not set |
-| **initialCooldownPeriod** | number | | Cooldown period before the first scale-down after deployment (seconds) |
+| **initialCooldownPeriod** | number | 0 | Seconds after the Service's ScaledObject is created during which KEDA does not scale the Service to 0 or to `idleReplicaCount`. It holds only until a trigger first becomes active. Applied from Rack version 3.26.2; earlier Racks ignore it |
 | **idleReplicaCount** | number | | Number of replicas when no triggers are active. Must be lower than the minimum count, and `0` when the minimum is 0 or 1. Set to `0` to scale to zero |
 | **advanced** | map | | Advanced KEDA ScaledObject configuration |
 | **fallback** | map | | Fallback behavior when metrics are unavailable |
+
+KEDA counts `initialCooldownPeriod` from the creation of the ScaledObject, not from each deploy. A deploy updates an existing ScaledObject in place, so the value takes effect on the deploy that creates one: a new Service, a Service that moves from a fixed count to a range, or a Service whose scaling block was removed and added back. A Service whose range starts at 0 starts with no Processes, so the value matters for a range starting at 1 or more with `idleReplicaCount` set.
+
+A Service can have both `scale.autoscale` and a `scale.keda` block. This is how an autoscale Service sets `idleReplicaCount` or `initialCooldownPeriod`, which have no `scale.autoscale` key. From Rack version 3.26.2, a `cooldownPeriod` or `pollingInterval` set under `scale.keda` wins, and one set only under `scale.autoscale` applies. On earlier Racks any `scale.keda` block replaced both, so a key it did not set fell back to KEDA's default.
 
 ### Trigger Definition
 
@@ -88,16 +102,20 @@ From Rack version 3.25.13, KEDA checks each ScaledObject when Convox writes it. 
 | Field | Rule | Checked |
 |-------|------|---------|
 | `scale.keda.idleReplicaCount` | lower than the minimum count, and `0` when the minimum is 0 or 1 | at build from Rack version 3.26.1, on every provider; at promote on Racks 3.25.13 to 3.26.0 |
+| `scale.keda.initialCooldownPeriod` | not negative | at build from Rack version 3.26.2, on every provider |
 | `scale.keda.pollingInterval`, `scale.autoscale.pollingInterval` | at least 1 | at promote, when the Service's ScaledObject is created |
 | `scale.keda.cooldownPeriod`, `scale.autoscale.cooldownPeriod`, `scale.keda.fallback.replicas`, `scale.keda.fallback.failureThreshold` | not negative | at promote |
 
-The build error for `idleReplicaCount` reads:
+The build errors read:
 
 ```text
 service worker: scale.keda.idleReplicaCount must be lower than scale.min, and 0 when scale.min is 0 or 1
+service worker: scale.keda.initialCooldownPeriod must be >= 0
 ```
 
-The build check applies to every Service with a count range and `scale.keda` triggers or a `scale.autoscale` block, including on Racks with `keda_enable=false`, where the value used to be ignored. Fix or remove the value before deploying to a Rack on version 3.26.1 or later.
+The build checks apply to every Service with a count range and `scale.keda` triggers or a `scale.autoscale` block, including on Racks with `keda_enable=false`, where the values used to be ignored. Fix or remove the value before deploying to a Rack on version 3.26.1 or later, or 3.26.2 or later for `initialCooldownPeriod`. `convox build --external`, `convox deploy --external` and `convox start` also run the checks in the CLI, at the CLI's version.
+
+From Rack version 3.26.2, a `scale.autoscale` `pollingInterval` below 1 or a negative `scale.autoscale` `cooldownPeriod` reaches KEDA even when the Service also has a `scale.keda` block, and fails at promote as it does for a Service without one.
 
 ## Examples
 
@@ -147,7 +165,9 @@ services:
               desiredReplicas: "10"
 ```
 
-This scales the API to 10 replicas during weekday business hours (8 AM - 6 PM ET) and back to the minimum of 2 outside those windows.
+This scales the API to 10 replicas during weekday business hours (8 AM to 6 PM ET) and back to the minimum of 2 outside those windows.
+
+With a range starting at 0, such as `count: 0-20`, a cron trigger scales the Service to zero outside the window, after `cooldownPeriod`. A Service that also has a `scale.autoscale` block with `scale.min: 0` builds with a cron trigger from Rack version 3.26.2. See [Scale to Zero](/configuration/scaling/autoscaling#scale-to-zero).
 
 ### AWS CloudWatch Metrics
 
@@ -224,7 +244,7 @@ What happens to a Service paused with `convox scale <service> --count 0`:
 | Action | Result |
 |--------|--------|
 | `convox scale <service> --count N` | resumes at N replicas; the minimum and maximum are both N until the next deploy |
-| `convox scale <service> --min A --max B`, with A of 1 or more | resumes, and KEDA scales between A and B |
+| `convox scale <service> --min A --max B` | resumes, and KEDA scales between A and B. A of 0 works for `scale.autoscale` Services, and for `scale.keda` Services from Rack version 3.26.2, except a Service whose only triggers are cpu or memory: KEDA refuses a minimum of 0 for those, so the command fails and changes nothing |
 | A deploy of another Release (`convox deploy`, `convox releases promote`, `convox releases rollback`, `convox env set --promote`) | resumes once the Release is applied, and the Service follows its `convox.yml` scale again. A deploy refused before it is applied leaves the Service paused; a deploy that is applied and then rolls back has already resumed it |
 | A deploy while a Console scale override is on for the Service | stays paused |
 | `convox apps params set`, `convox apps lock`, `convox apps unlock`, promoting the Release that is already current | stays paused |

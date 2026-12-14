@@ -188,6 +188,8 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode)           | Selects how the Pod Security Standard set by `pod_security_standard` is applied to App namespaces: `warn`, `audit`, or `enforce`. |
 | [pod_security_standard](/configuration/rack-parameters/aws/pod_security_standard)   | Applies a Kubernetes Pod Security Standard, `baseline` or `restricted`, to every App namespace. |
 | [rotate_api_password](/configuration/rack-parameters/aws/rotate_api_password) | Generates a new Rack API password in a Rack update. One-shot; does not revoke access tokens. |
+| [sandbox_runtime_classes](/configuration/rack-parameters/aws/sandbox_runtime_classes) | Lists the runtime classes, besides `gvisor`, that sandboxes on the Rack may ask for. |
+| [sandbox_storage_class](/configuration/rack-parameters/aws/sandbox_storage_class) | Sets the StorageClass for sandbox volumes when the sandbox request names none. |
 | [seccomp_default_enabled](/configuration/rack-parameters/aws/seccomp_default_enabled) | Applies the RuntimeDefault seccomp profile to the Convox system deployments (api, atom, resolver, metrics-server). |
 | [ssl_ciphers](/configuration/rack-parameters/aws/ssl_ciphers)                       | Specifies the SSL ciphers to use for Nginx.                              |
 | [ssl_protocols](/configuration/rack-parameters/aws/ssl_protocols)                   | Specifies the SSL protocols to use for Nginx.                            |

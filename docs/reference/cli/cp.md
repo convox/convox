@@ -27,6 +27,8 @@ The path format uses `<pid>:<path>` to reference files inside a running process.
     $ convox cp ./local-file.txt web-0123456789-abcde:/tmp/file.txt
 ```
 
+From Rack version 3.26.2, `convox cp` is not available on build processes, the `build` entries that `convox ps` lists while a Build runs. The Rack returns `ERROR: exec and file copy are not available on build processes`.
+
 ## See Also
 
 - [exec](/reference/cli/exec) for running commands in a process
