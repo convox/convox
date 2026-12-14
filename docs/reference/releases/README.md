@@ -31,7 +31,7 @@ Each Convox minor version targets a specific Kubernetes version. Upgrading your 
 
 ## Release History
 
-- [3.26 Releases](/reference/releases/3-26): K8s 1.36, current containerized Resource versions, native multi-arch Builds, GCP Filestore volumes, Rack audit records, API password rotation, KEDA pause
+- [3.26 Releases](/reference/releases/3-26): K8s 1.36, current containerized Resource versions, native multi-arch Builds, GCP Filestore volumes, Rack audit records, API password rotation, KEDA pause, Sandboxes, node pool cost, `EnvironmentScope`
 - [3.25 Releases](/reference/releases/3-25): K8s 1.35, stateful services, Azure and GCP cost tracking, Karpenter NodeOverlays, GCP GPU and Cloud TPU node pools, App network isolation, deploy failure detection, custom AMIs, node volume tuning, CloudWatch log retention, node spread, cost date ranges, router log masking, Elasticsearch log retention, GCP and Azure Arm node groups, ingress-nginx v1.15.1
 - [3.24 Releases](/reference/releases/3-24): K8s 1.34, deploy-debug, mixed ARM/x86, Karpenter, KEDA autoscaling, Contour router
 - [3.23 Releases](/reference/releases/3-23): VPA, KEDA, K8s 1.33, Azure node groups
@@ -55,7 +55,7 @@ convox rack update
 To update to a specific version:
 
 ```bash
-convox rack update 3.26.1
+convox rack update 3.26.2
 ```
 
 For detailed update instructions, see [Updating a Rack](/management/cli-rack-management#updating-to-the-latest-version).

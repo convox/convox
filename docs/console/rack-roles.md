@@ -21,12 +21,26 @@ Non-administrators who attempt to reveal a sensitive value receive an access den
 
 ## What the Administrator Gate Covers
 
-The organization administrator gate currently covers:
+The organization administrator gate covers:
 
-- **Revealing `webhook_signing_key` plaintext** in Console > Rack > Settings > Webhook Signing. Members see a masked value only.
-- Future Rack-level secret reveals will use the same gate.
+- **Revealing `webhook_signing_key` plaintext** in Console > Rack > Settings > Webhook Signing, and changing the key there. Members see a masked value only.
+- **Setting, clearing or raising the cap of an App budget** in the Console.
+- **Resetting the monitoring and GPU telemetry circuit breakers.**
+- **`convox rack audit`, `convox rack access` and `convox rack access key rotate`** through the Console. Deploy keys are refused.
 
-App-level operations (deploy, scale, env, Releases) continue to use per-App RBAC roles (`Administrator`, `Operator`, `Developer`, `ReadOnly`, plus V2 variants) documented at [Console RBAC](/management/rbac). The organization administrator gate is in addition to those roles, not a replacement.
+App-level operations (deploy, scale, env, Releases) use the RBAC roles (`Administrator`, `OperatorV2`, `DeveloperV2`, `ReadOnly`, the legacy `Operator` and `Developer`, and custom roles) documented at [Console RBAC](/management/rbac). The organization administrator gate is in addition to those roles, not a replacement.
+
+## Read and Write Access to a Rack
+
+A member's role gives read or write access to each Rack. Read access shows the Rack, its parameters with credential values withheld, its update history and the status of each install, update and uninstall. These need write access to the Rack:
+
+| Action | Access needed |
+|--------|---------------|
+| View the logs of a Rack install, update or uninstall | Rack write. With read access, the log dialog says the logs need write access to the Rack |
+| Read the Rack's stored Terraform state through the CLI, which `convox rack mv` copies when it moves a Rack out of the Console | Rack write |
+| Any write action on the App named `system`, which is the Rack's own namespace, such as `convox exec`, `convox run`, `convox scale` or stopping a Process | Rack write, in addition to App write |
+
+Administrator and OperatorV2 have write access to Racks. DeveloperV2 and ReadOnly have read access. See [Console RBAC](/management/rbac#rack-read-and-rack-write).
 
 ## Audit
 

@@ -79,6 +79,8 @@ $ convox cloud builds export <build> -a <app> -i <machine>
 **Options:**
 - `--file`: Output file path
 
+When an image of the Build cannot be exported, the command prints the error, such as `ERROR: failed to export image for service <service> - <error>`, and exits 1. With CLI 3.26.2 or later, the file named by `--file` is removed. See [builds export](/reference/cli/builds#builds-export) for the full reference.
+
 ### builds import
 
 Import a build.

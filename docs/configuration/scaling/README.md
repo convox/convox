@@ -1,6 +1,6 @@
 ---
 title: "Scaling"
-description: "Convox scaling approaches for services, from manual replica counts to event-driven autoscaling, VPA, KEDA, Karpenter, GPU nodes with custom AMIs, and workload placement."
+description: "Convox scaling approaches for Services, from manual replica counts to autoscaling, VPA, KEDA, Karpenter, GPU nodes with custom AMIs, and workload placement."
 slug: scaling
 url: /configuration/scaling
 ---
@@ -25,7 +25,7 @@ services:
           threshold: 70
 ```
 
-This scales the service between 2 and 10 replicas, targeting 70% CPU utilization. Scale-to-zero is supported with `min: 0`. See [Autoscaling](/configuration/scaling/autoscaling) for the full trigger reference and examples, or [Observing Cluster Autoscaler Scale-Ups](/configuration/scaling/autoscaling#observing-cluster-autoscaler-scale-ups) for how the default Cluster Autoscaler picks a per-zone node group and how to see where it added nodes.
+This scales the service between 2 and 10 replicas, targeting 70% CPU utilization. A Service can scale to zero with `min: 0` when one of its triggers reads a signal from outside its pods, such as `queueDepth` or a `cron` schedule; CPU and memory triggers alone cannot wake it ([Scale to Zero](/configuration/scaling/autoscaling#scale-to-zero)). See [Autoscaling](/configuration/scaling/autoscaling) for the full trigger reference and examples, or [Observing Cluster Autoscaler Scale-Ups](/configuration/scaling/autoscaling#observing-cluster-autoscaler-scale-ups) for how the default Cluster Autoscaler picks a per-zone node group and how to see where it added nodes.
 
 > `scale.autoscale` requires `keda_enable=true` on the rack (AWS only). CPU and memory autoscaling via `scale.targets` works on all providers without KEDA.
 

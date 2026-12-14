@@ -84,6 +84,23 @@ Export a build
     $ convox builds export BABCDEFGHIJ --file build.tgz
     Exporting build... OK
 ```
+
+When an image of the Build cannot be exported, the command prints the error and exits 1:
+
+```bash
+    $ convox builds export BABCDEFGHIJ --file build.tgz
+    Exporting build... ERROR: failed to export image for service worker - exit status 1
+    <image copy output>
+```
+
+| Rack | CLI | Export of a Build whose image cannot be exported |
+| ---- | --- | ------------------------------------------------ |
+| 3.26.2 or later | any | `ERROR: failed to export image for service <service> - <error>` and the image copy output, exit 1 |
+| earlier | 3.26.2 or later | `ERROR: invalid build export: <error>`, exit 1 |
+| earlier | earlier | `OK`, exit 0, with an incomplete archive. Update the CLI with `sudo convox update` |
+
+With CLI 3.26.2 or later, the file named by `--file` is removed when the export fails. `--file` empties an existing file before the export starts, so a failed export never leaves an earlier archive at that path.
+
 ## builds import
 
 Import a build

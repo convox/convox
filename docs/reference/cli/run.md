@@ -27,7 +27,7 @@ Execute a command in a new process
 | `--gpu` | number | Number of GPUs to allocate (requires rack >= 3.21.3) |
 | `--gpu-vendor` | string | GPU vendor for the allocation: `nvidia` (default), `amd`, or `google` for Cloud TPUs on GKE |
 | `--id` | bool | With `--detach`, put the process id alone on stdout and all other output on stderr |
-| `--labels` | string | Pod labels as comma-separated `key=value` pairs (requires rack >= 3.25.1) |
+| `--labels` | string | Pod labels as comma-separated `key=value` pairs (requires rack >= 3.25.1). The keys `convox.com/sandbox`, `convox.com/sandbox-id` and `convox.com/sandbox-egress` belong to Convox Sandboxes, and `convox.com/sandbox` accepts only `true` (requires rack >= 3.26.2) |
 | `--memory` | number | Memory request in MB |
 | `--memory-limit` | number | Memory limit in MB |
 | `--node-affinity` | string | Preferred node affinity terms as comma-separated `key=value[:weight]` entries (requires rack >= 3.25.1) |
@@ -54,6 +54,8 @@ Run against a specific release:
     $ convox run --release RABCDEFGHIJ web sh
     /usr/src/app #
 ```
+
+From Rack version `3.26.2`, a run of a Service whose service account does not exist yet, such as a Service added in a Release that was never promoted, starts under the App namespace's default service account. Promoting the Release creates the Service's own account.
 
 ## Detached Runs
 
@@ -299,8 +301,9 @@ Add pod annotations or labels as comma-separated `key=value` pairs.
 ```
 
 - Annotation keys already set by Convox are left unchanged.
-- Convox-reserved label keys (`app`, `rack`, `service`, `system`, `type`, `name`, `release`, `service-type`) are rejected.
-- On Karpenter racks, `--annotations karpenter.sh/do-not-disrupt=true` keeps the run pod's node from being voluntarily consolidated until the process finishes.
+- Convox-reserved label keys (`app`, `rack`, `service`, `system`, `type`, `name`, `release`, `service-type`) are rejected. From Rack version `3.26.2`, so is `convox.com/sandbox-egress`.
+- From Rack version `3.26.2`, `convox.com/sandbox` accepts only `true`, and a run that sets it is a [Convox Sandbox](/sandboxes) run. It gets the sandbox pod settings, labels the App's namespace for sandboxes, and on a Rack with [network_policy_enable](/configuration/rack-parameters/aws/network_policy_enable#sandboxes) set to `true` adds the sandbox network policies there. `convox.com/sandbox-id` must then be a valid DNS label.
+- On Karpenter racks, `--annotations karpenter.sh/do-not-disrupt=true` keeps the run pod's node from being voluntarily consolidated until the process finishes. A sandbox run carries that annotation unless it sets its own value; see [Sandbox Lifetime on Karpenter Nodes](/configuration/rack-parameters/aws/additional_karpenter_nodepools_config#sandbox-lifetime-on-karpenter-nodes).
 
 ### `--use-service-lifecycle`
 
@@ -406,6 +409,7 @@ Running with `--use-service-volume` ensures the `/data` directory is available i
 - Process output under `--wait`: Requires CLI version >= 3.25.11. It is handled by the CLI, so it works on any rack that supports `--wait`
 - `--id`: Handled by the CLI, so it applies to any rack version
 - Failing on a missing exit status: The CLI catches a stream lost in transit on its own; an error the rack raises before the command starts requires rack version >= 3.25.5
+- Sandbox label keys and the default service account for a Service whose account does not exist yet: Requires rack version >= 3.26.2. Both are handled on the rack, so they apply to any CLI version
 
 ## See Also
 

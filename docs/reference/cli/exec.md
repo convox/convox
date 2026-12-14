@@ -20,6 +20,8 @@ Execute a command in a running process
     bash-3.2$
 ```
 
+From Rack version 3.26.2, `convox exec` is not available on build processes, the `build` entries that `convox ps` lists while a Build runs. The Rack returns `ERROR: exec and file copy are not available on build processes`. On an App with its own Service named `build`, `convox exec build <command>` reaches that Service's Processes.
+
 ## Piped Input
 
 `convox exec` forwards piped standard input to the command and signals end of input when the pipe closes, so a command that reads until end of input finishes on its own:
@@ -89,7 +91,13 @@ ERROR: the rack did not report an exit status for this command, so it may not ha
        A command that must gate a deploy should write its own success marker to the output for the caller to check
 ```
 
-Earlier CLI versions exited `0` here, so a CI step gated on `convox exec` passed while the command's outcome was unknown.
+CLI versions before 3.25.5 exited `0` here, so a CI step gated on `convox exec` passed while the command's outcome was unknown.
+
+With CLI 3.26.2 or later, when the Rack refuses the request and its `ERROR:` line is the only output, the CLI prints that line alone and exits `1`:
+
+```text
+ERROR: exec and file copy are not available on build processes
+```
 
 A stream lost in transit is caught by the CLI on its own and needs no Rack upgrade. An error the Rack raises before the command starts needs Rack 3.25.5 or later; earlier Racks send `0` as the exit status even when the command never ran.
 
@@ -100,6 +108,8 @@ A stream lost in transit is caught by the CLI on its own and needs no Rack upgra
 - End of input signaled to a command with nothing piped in, on a Rack reached through the Console or a Cloud machine: Requires CLI version >= 3.25.9 and, on a V3 Rack, rack version >= 3.25.5
 - Error output returned from a command run without a terminal: Requires rack version >= 3.25.5. The change is on the rack, so it applies to any CLI version
 - Failing on a missing exit status: The CLI catches a stream lost in transit on its own; an error the rack raises before the command starts requires rack version >= 3.25.5
+- A Rack refusal printed alone: Requires CLI version >= 3.26.2, against any rack version
+- Build processes refused: Requires rack version >= 3.26.2
 
 ## See Also
 

@@ -29,7 +29,8 @@ The practical reasons to migrate are usually one of: you want the cluster to run
 | `[http_service] internal_port` | Service `port` |
 | `[http_service] force_https` | Service [`tls.redirect`](/reference/primitives/app/service#tls) (default `true`) |
 | `[[services]]` + `[[services.ports]]` (raw TCP/UDP) | Service `port` / `ports`, or a custom [Balancer](/reference/primitives/app/balancer) |
-| `min_machines_running` / `auto_stop_machines` | [`scale.min` / `scale.max`](/configuration/scaling/autoscaling) (set `min: 0` for scale-to-zero) |
+| `min_machines_running` | [`scale.count`](/configuration/scaling/autoscaling), or `scale.min` with autoscaling |
+| `auto_stop_machines` / `auto_start_machines` | No request-driven equivalent. [`scale.min: 0`](/configuration/scaling/autoscaling#scale-to-zero) with a trigger that reads a signal outside the Service's pods, such as a queue or a schedule |
 | `[[vm]] cpus` / `memory` | [`scale.cpu`](/reference/primitives/app/service#scale) (1000 units = 1 CPU) / `scale.memory` (MB) |
 | `[env]` | [`environment`](/configuration/environment) (non-secret defaults) |
 | `flyctl secrets set` | [`convox env set`](/configuration/environment) |
@@ -107,7 +108,7 @@ Notes on the translation:
 - Each Fly `[processes]` entry becomes its own Convox [Service](/reference/primitives/app/service) with the same `command`. Both share the one `build: .` because Fly runs every process group from the same image.
 - The `web` service gets a `port`, which puts it behind the rack load balancer and terminates TLS automatically. The `worker` has no `port`, so it is not exposed, which matches a Fly process group with no service mapping.
 - `force_https = true` is the Convox default ([`tls.redirect`](/reference/primitives/app/service#tls)), so you do not need to set anything for it.
-- `min_machines_running = 2` becomes `scale.count: 2`. To reproduce Fly's `auto_stop_machines` scale-to-zero behavior, use [`scale.min: 0`](/configuration/scaling/autoscaling#scale-to-zero) with an autoscale trigger instead of a static count.
+- `min_machines_running = 2` becomes `scale.count: 2`. Fly's `auto_stop_machines` stops Machines when requests stop and starts one on the next request; Convox has no request-driven equivalent. A Service scales to zero with [`scale.min: 0`](/configuration/scaling/autoscaling#scale-to-zero) only when a trigger reads a signal from outside its pods, such as queue depth or a cron schedule, on a Rack with KEDA enabled. CPU and memory triggers cannot wake a Service at zero, so a request-serving `web` Service keeps a `count` of 1 or more.
 - `[[vm]]` sizing maps to `scale.cpu` (in CPU units, where `1000` is one full CPU) and `scale.memory` (in MB). A Fly `shared-cpu-1x` with `512mb` is roughly `cpu: 250`, `memory: 512`; size these against observed usage rather than the Fly preset name.
 
 > The static `count` in `convox.yml` is only applied on the first deploy. After that, change replica counts with `convox scale` or an autoscale block. See [Autoscaling](/configuration/scaling/autoscaling).
@@ -236,7 +237,7 @@ timers:
 
 - **Regions.** Fly's `primary_region` and edge placement have no direct equivalent. A Convox rack runs in one cloud region; for multi-region you run multiple racks. There is no `primary_region` key in `convox.yml`.
 - **One image, many services.** Fly process groups all run the same image and differ only by command. Convox can do the same (`build: .` on each service), but it can also build different services from different paths or Dockerfiles. There is no shared global `command`; each service sets its own.
-- **Scale-to-zero is opt-in.** Fly stops idle Machines by default with `auto_stop_machines`. Convox runs a static `count` unless you configure `scale.min: 0` with an autoscale trigger. See [Scale to Zero](/configuration/scaling/autoscaling#scale-to-zero).
+- **Scale-to-zero is opt-in and not request-driven.** Fly stops idle Machines by default with `auto_stop_machines` and starts them on the next request. Convox runs a static `count` unless you configure `scale.min: 0` with a trigger that wakes the Service from outside its pods, such as a queue depth or cron trigger, on a Rack with [`keda_enable=true`](/configuration/rack-parameters/aws/keda_enable). See [Scale to Zero](/configuration/scaling/autoscaling#scale-to-zero).
 - **Internal vs public.** On Fly, a process group is public only if it has a `[http_service]` or `[[services]]` mapping. On Convox, a service is public if it has a `port`. Use [`internal: true`](/reference/primitives/app/service) to keep a service with a port reachable only inside the rack.
 - **TLS.** Convox provisions and renews certificates for service domains automatically and redirects HTTP to HTTPS by default. You do not configure handlers the way Fly does with `["tls", "http"]`.
 - **Process listen address.** Make sure your app binds to `0.0.0.0` and the `port` you declare (Convox sets the `PORT` environment variable), the same requirement Fly has with `internal_port`.

@@ -29,7 +29,9 @@ The `private` parameter must be configured at rack installation. Example:
 ## Additional Information
 When the `private` parameter is set to `true`, nodes are placed in private subnets, which enhances security by preventing direct access from the internet.
 
-With `private=false`, Convox creates no private subnets, so a Rack whose subnets Convox created cannot use [eks_control_plane_private_subnets](/configuration/rack-parameters/aws/eks_control_plane_private_subnets).
+With `private=false`, Convox creates no private subnets, so a Rack whose subnets Convox created cannot use [eks_control_plane_private_subnets](/configuration/rack-parameters/aws/eks_control_plane_private_subnets) or [internal_router](/configuration/rack-parameters/aws/internal_router). The internal router's load balancer needs a subnet tagged `kubernetes.io/role/internal-elb`, which Convox puts on private subnets only, so the Rack update that turns `internal_router` on fails.
 
-Proper configuration of private subnets is essential to ensure network connectivity and security for your applications. By setting the `private` parameter, you can improve the security posture of your Convox rack.
-
+## See Also
+- [internal_router](/configuration/rack-parameters/aws/internal_router)
+- [eks_control_plane_private_subnets](/configuration/rack-parameters/aws/eks_control_plane_private_subnets)
+- [private_subnets_ids](/configuration/rack-parameters/aws/private_subnets_ids)

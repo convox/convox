@@ -75,14 +75,14 @@ The `convox` CLI at `3.26.1` or later enforces this order:
 | `pod_identity_agent_enable=false` while restricted, or together with any other parameter | Refused with a message that begins `pod_identity_agent_enable=false must be set in a call of its own` |
 | `convox rack update <version>` from `3.26.1` or later to an earlier version while restricted | Refused with `cannot downgrade to <version> while imds_http_hop_limit=1 and imds_http_tokens=required are set.` Set `imds_http_hop_limit=3` first |
 
-`--force` skips each of these checks. The checks read the stored parameters, not the Rack version, so on a Rack earlier than `3.26.1` the CLI accepts restricted options once the agent is set, and the controllers on that Rack still stop working. `convox rack install` does not run the checks.
+`--force` skips each of the checks in this table, though not the range check under [Additional Information](#additional-information). The checks read the stored parameters, not the Rack version, so on a Rack earlier than `3.26.1` the CLI accepts restricted options once the agent is set, and the controllers on that Rack still stop working. `convox rack install` does not run the checks.
 
 ## Additional Information
 This parameter is available on AWS Racks since Rack version `3.13.8`.
 
 Before lowering the value to `1` with `imds_http_tokens=required`, verify that workloads do not depend on IMDS. Pods that rely on the AWS SDK falling back to the node role for credentials, or that read the region or instance identity from IMDS, lose that access, whatever the `pod_identity_agent_enable` setting. Move them to IRSA or EKS Pod Identity ([`accessControl.awsPodIdentity`](/reference/primitives/app/service#accesscontrolawspodidentity)) first. To block pod access to IMDS without changing node-level metadata options, see [pod_imds_block_enabled](/configuration/rack-parameters/aws/pod_imds_block_enabled), and for build pods, [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled).
 
-- **Value range**: EC2 accepts hop limit values from `1` to `64`.
+- **Value range**: EC2 accepts hop limit values from `1` to `64`. From CLI version `3.26.2`, `convox rack params set` refuses any other value, a decimal such as `1.0` included, before the Rack update starts, also with `--force`: `imds_http_hop_limit must be an integer from 1 to 64`. The check is in the CLI; run [`sudo convox update`](/reference/cli/update) to get it.
 - **Build node override**: [karpenter_build_imds_hop_limit](/configuration/rack-parameters/aws/karpenter_build_imds_hop_limit) sets a separate hop limit for Karpenter build nodes. At its default of `0`, build nodes inherit the `imds_http_hop_limit` value.
 - **Karpenter config override**: a `metadataOptions` block in [karpenter_config](/configuration/rack-parameters/aws/karpenter_config) replaces the default metadata options on the workload `EC2NodeClass`, including this hop limit.
 - **Non-HA Racks**: on a Rack with `high_availability=false`, the CLI rejects setting `imds_http_hop_limit` in the same call as `karpenter_enabled=true`. Apply the hop limit change first, wait for the update to complete, then enable Karpenter.

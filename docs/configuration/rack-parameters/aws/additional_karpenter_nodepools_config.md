@@ -11,7 +11,7 @@ url: /configuration/rack-parameters/aws/additional_karpenter_nodepools_config
 
 The `additional_karpenter_nodepools_config` parameter creates custom [Karpenter](/configuration/scaling/karpenter) NodePools beyond the built-in workload and build pools. Each entry in the JSON array produces its own NodePool + EC2NodeClass pair with the same infrastructure settings (subnet discovery, security groups, IAM role) as the workload pool.
 
-Use this for dedicated GPU pools, tenant isolation, specialized instance requirements, or batch processing pools.
+Use this for dedicated GPU pools, tenant isolation, specialized instance requirements, batch processing pools, or gVisor pools for Convox Sandboxes.
 
 ## Default Value
 
@@ -71,22 +71,69 @@ The guard triggers on any change that drops a pool name, which includes renaming
 
 This check runs in the `convox` CLI as of `3.25.4` and returns before any Terraform apply, so it arrives with an updated CLI rather than with a Rack update, and it does not cover a parameter change made through Console. Services left pinned to a pool that no longer exists cannot schedule, and a deploy that targets a missing pool is rejected up front. See [Node Pool Validation](/configuration/scaling/karpenter#node-pool-validation).
 
+Stop any Convox Sandboxes running on a pool before you remove it. Karpenter does not remove a node while a sandbox runs on it, so the node and the sandbox stay until the sandbox ends. See [Sandbox Lifetime on Karpenter Nodes](#sandbox-lifetime-on-karpenter-nodes).
+
 ## gVisor for Convox Sandboxes
 
-Set `"gvisor": true` on a pool to run Convox Sandboxes on it under [gVisor](https://gvisor.dev), which gives each sandbox its own user-space kernel instead of sharing the node's.
+Set `"gvisor": true` on a pool to run [Convox Sandboxes](/sandboxes) on it under [gVisor](https://gvisor.dev), which gives each sandbox its own user-space kernel in place of the node's.
 
-- Nodes boot with a pinned, checksum-verified gVisor release registered with containerd, and get the label `convox.io/sandbox-runtime=gvisor`.
-- The rack creates a `gvisor` RuntimeClass that schedules only onto those nodes, and adds `gvisor` to the runtime classes sandboxes may use (`sandbox_runtime_classes` is merged, not replaced).
-- Ordinary Services are unaffected. Pods without the runtime class keep running as standard containers, so combine `gvisor` with `dedicated` (and a ``name``) to keep the nodes for sandboxes.
-- Needs the default AL2023 AMI (not Bottlerocket); `gvisor` can't be combined with `ami_id`.
-- Nodes download the release from `storage.googleapis.com` when they boot. If that fails, the node still joins, but gvisor sandboxes fail to start there rather than running without gVisor.
-- Turning `gvisor` on or off for an existing pool replaces its nodes.
+| Field | Type | Default | Description |
+|-------|------|---------|-------------|
+| `gvisor` | bool | `false` | When `true`, installs gVisor on the pool's nodes so sandboxes can run under it. Cannot be combined with `ami_id`. Needs Rack version `3.26.2` or later |
 
 ```json
 [{"name": "sandbox", "dedicated": true, "gvisor": true, "cpu_limit": 64, "memory_limit_gb": 256}]
 ```
 
-Then set **Runtime class** to `gvisor` on the rack's Sandboxes card in the Convox console (rack → **Settings** → **Sandboxes**). The RuntimeClass places sandboxes on the gVisor nodes by itself, so the card needs no node labels for this.
+Then set **Runtime class** to `gvisor` on the **Sandboxes** card of the Rack's **Settings** page in Convox Console. The RuntimeClass places sandboxes on the gVisor nodes, so the card needs no node labels for this.
+
+| What | Detail |
+|------|--------|
+| Install | Each node downloads a pinned gVisor release from `storage.googleapis.com` at boot, checks its SHA-512 checksum, and registers the `runsc` runtime with containerd. x86 and Arm instance types both work |
+| Failed install | The node still joins the cluster. Sandboxes that ask for `gvisor` do not start on it, and never run there without gVisor. A node with no route to `storage.googleapis.com` ends up in this state |
+| Node label | `convox.io/sandbox-runtime=gvisor` |
+| RuntimeClass | The Rack creates a RuntimeClass named `gvisor` (handler `runsc`) that schedules only onto nodes with that label and tolerates the `dedicated-node` taint. The Rack allows `gvisor` for sandboxes on its own, with no entry in [sandbox_runtime_classes](/configuration/rack-parameters/aws/sandbox_runtime_classes) |
+| Other pods | Pods that do not ask for the runtime class run as standard containers and can still schedule onto the pool. Set `dedicated` to keep the nodes for sandboxes |
+| Node OS | A gVisor pool works on a Rack with [karpenter_node_os](/configuration/rack-parameters/aws/karpenter_node_os) set to `bottlerocket`, because additional pools always run Amazon Linux 2023 |
+
+gVisor is a kernel boundary only. Network isolation for sandboxes comes from [network_policy_enable](/configuration/rack-parameters/aws/network_policy_enable#sandboxes) set to `true`; without it, a sandbox on a gVisor node can still reach other pods, the Rack API, and the VPC.
+
+Under gVisor, `/tmp` is held in memory and counts against the sandbox's memory limit, not its disk. A gVisor sandbox started with no memory limit gets one from the Rack: its memory request, or `1Gi` when it has no request.
+
+`gvisor` cannot be combined with `ami_id`, because the Rack installs gVisor only on the default AMI. The CLI refuses the combination:
+
+```text
+ERROR: karpenter nodepool 'sandbox': gvisor needs the default AL2023 AMI; remove ami_id
+```
+
+Turning `gvisor` on or off for an existing pool changes its EC2NodeClass, and Karpenter replaces the pool's nodes as drifted. A node that holds a running sandbox is replaced after the sandbox ends, as described below.
+
+Edit this list with CLI `3.26.2` or later once `gvisor` is in use. An older CLI decodes the list, re-encodes it, and writes back the parameter without the field.
+
+### Sandbox Lifetime on Karpenter Nodes
+
+From Rack version `3.26.2`, every sandbox pod carries the annotation `karpenter.sh/do-not-disrupt: "true"`, on gVisor pools and on every other pool. A sandbox run that sends its own `karpenter.sh/do-not-disrupt` annotation keeps its value in place of the Rack's.
+
+| Value | Karpenter treats the sandbox as |
+|-------|---------------------------------|
+| `"true"` (the Rack's value) | protected for as long as it runs |
+| a duration, such as `"30m"` | protected for that long after the pod starts |
+| anything else, `"false"` included | an invalid value: Karpenter records an event on the pod and ignores the annotation |
+
+While a protected sandbox runs on a node:
+
+| Event | What happens |
+|-------|--------------|
+| Consolidation | Karpenter does not consolidate the node |
+| Drift, such as after a Rack update that changes the pool | Karpenter does not replace the node until the sandbox ends |
+| Expiry (`node_expiry`, or [karpenter_node_expiry](/configuration/rack-parameters/aws/karpenter_node_expiry)) | The node stops taking new pods and is removed once its sandboxes end. Additional pools set no `terminationGracePeriod`, so nothing cuts the wait short |
+| Spot interruption, node repair | The sandbox ends with the node |
+
+On the workload pool, a `terminationGracePeriod` set through [karpenter_config](/configuration/rack-parameters/aws/karpenter_config) limits this wait: once it passes, drift and expiry end the sandbox.
+
+A node stays up, and is billed, as long as one sandbox runs on it, warm pool sandboxes included.
+
+Stop the sandboxes on a pool before an update that removes the pool or sets [karpenter_enabled](/configuration/rack-parameters/aws/karpenter_enabled) to `false`. Karpenter does not remove a node while a sandbox runs on it, so those nodes and their sandboxes stay until the sandboxes end. Uninstalling the Rack is not affected.
 
 ## Additional Information
 
@@ -114,3 +161,4 @@ Then set **Runtime class** to `gvisor` on the rack's Sandboxes card in the Convo
 - [Workload Placement](/configuration/scaling/workload-placement) for node targeting with `nodeSelectorLabels`
 - [GPU Nodes and Custom AMIs](/configuration/scaling/gpu-nodes) for the `ami_id` field and the NVIDIA driver it carries
 - [karpenter_node_volume_iops](/configuration/rack-parameters/aws/karpenter_node_volume_iops) and [karpenter_node_volume_throughput](/configuration/rack-parameters/aws/karpenter_node_volume_throughput) for the Rack-wide values a pool inherits
+- [sandbox_runtime_classes](/configuration/rack-parameters/aws/sandbox_runtime_classes) and [sandbox_storage_class](/configuration/rack-parameters/aws/sandbox_storage_class) for the other Rack settings Convox Sandboxes use

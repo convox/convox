@@ -24,6 +24,7 @@ The overview displays:
 - **Total spend** across all tracked Apps, month to date or for the selected range
 - **Per-App table** sortable by App name, Rack, Service count, MTD spend, and last updated time
 - **Date range pickers** for a range of UTC days, defaulting to the current month (see [Date ranges](#date-ranges))
+- **Node pools** table with the cost of each node pool, on Racks at version 3.26.2 or later (see [Node Pool Cost](/management/cost-tracking#node-pool-cost))
 - **CSV export** for the displayed data
 
 Click any row to navigate to that App's Budget tab.

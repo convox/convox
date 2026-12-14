@@ -109,7 +109,7 @@ Azure Files provides scalable, persistent NFS storage that every Process of a Se
 ### Supported Access Modes
 
 - **ReadWriteOnce (RWO)**: Read-write access from a single node.
-- **ReadOnlyMany (ROM)**: Many nodes can mount the volume. Suitable for distributing read-only content like model weights or configuration files across a Service's Processes.
+- **ReadOnlyMany (ROM)**: Many nodes can mount the volume. Every container of the Service still mounts it read-write: `ReadOnlyMany` does not stop a Process from writing to the share.
 - **ReadWriteMany (RWM)**: Read-write access from many nodes. Useful for files that every Process of the Service reads and writes.
 
 ### Enabling Azure Files Volumes
@@ -264,7 +264,7 @@ AWS EFS (Elastic File System) provides a scalable, persistent storage solution t
 ### Supported Access Modes
 
 - **ReadWriteOnce (RWO)**: Read-write access from a single node.
-- **ReadOnlyMany (ROM)**: Many nodes can mount the volume. Suitable for distributing read-only content like configuration files across a Service's Processes.
+- **ReadOnlyMany (ROM)**: Many nodes can mount the volume. Every container of the Service still mounts it read-write: `ReadOnlyMany` does not stop a Process from writing to the volume.
 - **ReadWriteMany (RWM)**: Read-write access from many nodes. Useful for files that every Process of the Service reads and writes.
 
 ### Enabling AWS EFS Volumes
@@ -298,10 +298,10 @@ services:
       - awsEfs:
           id: "efs-2"
           accessMode: ReadOnlyMany
-          mountPath: "/my/read-only/data/"
+          mountPath: "/my/shared/data/"
 ```
 
-- **awsEfs.id**: The EFS volume ID.
+- **awsEfs.id**: A name for the volume.
 - **awsEfs.accessMode**: Specifies ReadWriteMany, ReadOnlyMany, or ReadWriteOnce.
 - **awsEfs.mountPath**: Defines the mount point for the volume inside the service.
 - **awsEfs.volumeHandle**: (Optional) Specifies an existing EFS access point handle (format: `fs-id::fsap-id`). Use this to mount a pre-existing EFS access point instead of dynamically provisioning one.

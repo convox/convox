@@ -82,20 +82,46 @@ services:
 
 ### Scale to Zero
 
-Scale a worker to zero when idle, spinning up automatically when CPU load increases:
+A Service with `min: 0` scales to zero while every trigger is inactive, and needs a trigger that can wake it again. CPU and memory are measured from the Service's own pods, so with no pods they have nothing to report and never wake it. Use a trigger that reads a signal from outside the pods:
+
+| Triggers at `min: 0` | Build |
+|----------------------|-------|
+| `cpu` or `memory` only, or `custom` triggers of type `cpu` or `memory` only | Refused |
+| `queueDepth`, `gpuUtilization`, or a `custom` trigger other than `cpu`, `memory` or `cron`, such as `prometheus` or `aws-sqs-queue` | Accepted |
+| A `cron` trigger in `custom`, alone or with `cpu` or `memory` | Accepted from Rack version 3.26.2 |
+| `cpu` or `memory`, with a `scale.keda.triggers` entry other than cpu or memory | Accepted from Rack version 3.26.2 |
+
+`cpu` and `memory` can be combined with a trigger that wakes the Service, never used alone. A refused Service fails the Build with:
+
+```text
+service worker: scale.min: 0 combined with only always-active autoscale triggers (cpu/memory) will never scale to zero; add scale.autoscale.queueDepth, scale.autoscale.gpuUtilization, or a scale.autoscale.custom[] trigger such as prometheus or cron, or raise scale.min to 1
+```
+
+The [GPU Inference](#gpu-inference-autoscaling) and [Queue Depth](#queue-depth-autoscaling) examples below scale to zero. To run a Service only during business hours, use a `cron` trigger, from Rack version 3.26.2:
 
 ```yaml
 services:
   worker:
     build: .
-    command: bin/process
     scale:
       min: 0
-      max: 5
+      max: 3
       autoscale:
-        cpu:
-          threshold: 50
+        custom:
+          - type: cron
+            name: business-hours
+            metadata:
+              timezone: UTC
+              start: "0 8 * * 1-5"
+              end: "0 18 * * 1-5"
+              desiredReplicas: "2"
 ```
+
+Inside the window the cron trigger asks for `desiredReplicas`; with `cpu` or `memory` also set, the higher count wins. After the window KEDA waits for `cooldownPeriod` (300 seconds by default) and scales the Service to zero.
+
+The Build check runs on the Rack, and also in the CLI for `convox build --external`, `convox deploy --external` and `convox start`. Those commands need CLI version 3.26.2 or later (`sudo convox update`) for the `cron` and `scale.keda.triggers` cases above; an older CLI still refuses them. A Rack before 3.26.2 refuses them at Build, and downgrading below 3.26.2 refuses the next Build of a Service that uses them while its running Release keeps running.
+
+Scaling on any of these triggers needs KEDA (`keda_enable=true`, AWS). Without it, nothing wakes a Service at `min: 0`.
 
 Services at zero replicas show a `COLD` status indicator in `convox scale` output. The first request or trigger activation incurs a cold-start delay while a replica provisions. A Service paused with `convox scale <service> --count 0` shows `paused` instead, is not reported as cold, and stays at zero whatever its triggers report. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
 
@@ -172,9 +198,11 @@ services:
 | **memory** | map | | Memory utilization trigger. Sub-key: `threshold` (1-100, percent) |
 | **gpuUtilization** | map | | GPU utilization trigger via Prometheus/DCGM. Sub-keys: `threshold` (1-100), optional `metricName`, `prometheusUrl`, `query` |
 | **queueDepth** | map | | Queue depth trigger via Prometheus. Sub-keys: `threshold` (> 0), optional `metricName` (default: `vllm:num_requests_waiting`), `prometheusUrl`, `query` |
-| **custom** | list | | Raw KEDA ScaleTriggers for advanced use cases beyond the four built-in types |
-| **cooldownPeriod** | number | 300 | Seconds to wait after the last trigger activation before scaling down |
+| **custom** | list | | Raw KEDA ScaleTriggers for advanced use cases beyond the four built-in types. A `cron` trigger here can scale a Service to zero outside its window; see [Scale to Zero](#scale-to-zero) |
+| **cooldownPeriod** | number | 300 | Seconds to wait after the last trigger activation before scaling to zero, or to `idleReplicaCount`. No effect when `min` is 1 or more and `idleReplicaCount` is not set |
 | **pollingInterval** | number | 30 | Seconds between trigger checks |
+
+A Service can also carry a `scale.keda` block beside `scale.autoscale`, which is how an autoscale Service sets `idleReplicaCount` or `initialCooldownPeriod`. From Rack version 3.26.2, a `cooldownPeriod` or `pollingInterval` set under `scale.keda` wins, and one set only under `scale.autoscale` applies. On earlier Racks any `scale.keda` block replaced both, so a key it did not set fell back to KEDA's default. See [KEDA Autoscaling](/configuration/scaling/keda#keda).
 
 For raw KEDA trigger configuration (SQS, CloudWatch, Datadog, cron, and 60+ other scalers), see [KEDA Autoscaling](/configuration/scaling/keda).
 
@@ -202,7 +230,7 @@ For raw KEDA trigger configuration (SQS, CloudWatch, Datadog, cron, and 60+ othe
 ```
 > Changes to `cpu`, `memory`, or `gpu` should be done in your `convox.yml`, and a new release of your app deployed.
 
-On a Service that KEDA scales (`scale.keda`, or `scale.autoscale` with a count range, on a Rack with `keda_enable=true`), `--count N` sets the minimum and maximum to N until the next deploy. From Rack version 3.26.1, `--count 0` pauses the Service instead and leaves its minimum and maximum unchanged. Resume it with `convox scale <service> --count N`, with `convox scale <service> --min A --max B` where A is 1 or more, or with a deploy. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
+On a Service that KEDA scales (`scale.keda`, or `scale.autoscale` with a count range, on a Rack with `keda_enable=true`), `--count N` sets the minimum and maximum to N until the next deploy. From Rack version 3.26.1, `--count 0` pauses the Service instead and leaves its minimum and maximum unchanged. Resume it with `convox scale <service> --count N`, with `convox scale <service> --min A --max B`, or with a deploy. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
 
 ## Horizontal Autoscaling (HPA)
 
@@ -312,9 +340,11 @@ The service will scale based on CPU utilization while ensuring that each process
 
 ## Troubleshooting Cluster Scale-Down
 
-> If you are using [Karpenter](/configuration/scaling/karpenter) for node provisioning, Karpenter handles node consolidation automatically based on `karpenter_consolidation_enabled` and `karpenter_consolidate_after`. The Cluster Autoscaler troubleshooting below applies only to Racks using the default Cluster Autoscaler.
+> If you are using [Karpenter](/configuration/scaling/karpenter) for node provisioning, Karpenter consolidates its own nodes based on `karpenter_consolidation_enabled` and `karpenter_consolidate_after`. On a Karpenter Rack the Cluster Autoscaler troubleshooting below applies to the additional node groups and, from Rack version 3.26.2, to the EKS build node group. The autoscaler never removes a system node on a Karpenter Rack.
 
 If your cluster is not scaling down despite low resource usage, the Kubernetes Cluster Autoscaler may be blocked from removing nodes. Common causes:
+
+- **Requested utilization above the threshold**: the autoscaler considers removing a node only when the CPU and the memory requested by its pods are both at or below 50% of the node's allocatable capacity. Nodes above that are not candidates, even when their pods would fit on fewer nodes. From Rack version 3.26.2, raise the threshold with [`scale_down_utilization_percentage`](/configuration/rack-parameters/aws/scale_down_utilization_percentage).
 
 - **Restrictive PodDisruptionBudgets (PDBs)**: Each app Service gets a PDB whose `minAvailable` comes from the [`pdb_default_min_available_percentage`](/configuration/rack-parameters/aws/pdb_default_min_available_percentage) rack parameter, `50` percent by default. A high percentage on a Service with few replicas can leave no pod that may be evicted. From Rack version 3.25.0, a Service with one replica gets `maxUnavailable: 1` instead, so its PDB does not block a drain. Unhealthy pods (CrashLoopBackOff, Error) do not block eviction. Convox PDBs use `unhealthyPodEvictionPolicy: AlwaysAllow` so that stuck pods cannot prevent node scale-down. To opt a specific service out of the Convox-managed PDB entirely, set the `convox.com/pdb-disabled=true` annotation on the service (see [Disabling PDB for a Service](#disabling-pdb-for-a-service) below).
 - **System pods**: Pods in the `kube-system` namespace may have rules preventing eviction.
@@ -365,7 +395,7 @@ Both `convox.com/pdb-disabled` (canonical) and `convox.com/pdb-disbaled` (legacy
 
 On AWS Racks, the Kubernetes Cluster Autoscaler adds nodes by raising the desired capacity of an EKS managed node group. Which group it grows depends on the pending pods and on the per-zone layout of the node groups.
 
-> On Racks running [Karpenter](/configuration/scaling/karpenter), the Cluster Autoscaler manages only additional node groups, and a Rack with no additional node groups runs it at zero replicas, so the commands below return nothing and the status ConfigMap goes stale instead of being written. Additional build groups do not count toward that: a Rack whose only extra groups are additional build groups also runs the autoscaler at zero replicas, leaving those groups unmanaged. See [Cluster Autoscaler Coexistence](/configuration/scaling/karpenter#cluster-autoscaler-coexistence) for the full matrix.
+> On Racks running [Karpenter](/configuration/scaling/karpenter), from Rack version 3.26.2, the Cluster Autoscaler runs one replica on every Rack and manages the system node groups (adding nodes only), the EKS build node group (removing nodes only) and the additional node groups, so the commands and the status ConfigMap below work. On earlier versions it manages only additional node groups, and a Rack with no additional node groups runs it at zero replicas, so the commands return nothing and the status ConfigMap goes stale. Additional build groups are not managed on any version. See [Cluster Autoscaler Coexistence](/configuration/scaling/karpenter#cluster-autoscaler-coexistence) for the full matrix.
 
 ### Node Group Layout
 
@@ -411,7 +441,7 @@ For series that do carry a node group, see [Per-Node-Group Gauges](#per-node-gro
 
 ### Per-Node-Group Gauges
 
-From Rack version `3.25.7`, the autoscaler emits five per-node-group gauges on the same pod endpoint, port 8085, one series per node group it has discovered. On a default Rack that is three, one per primary node group, plus one for the [build node group](/configuration/rack-parameters/aws/build_node_enabled) and one for each [additional node group](/configuration/rack-parameters/aws/additional_node_groups_config) on a Rack that has them. On a Karpenter Rack the series cover only the additional node groups the autoscaler manages, and a Karpenter Rack with none runs the autoscaler at zero replicas and emits nothing.
+From Rack version `3.25.7`, the autoscaler emits five per-node-group gauges on the same pod endpoint, port 8085, one series per node group it has discovered. On a default Rack that is three, one per primary node group, plus one for the [build node group](/configuration/rack-parameters/aws/build_node_enabled) and one for each [additional node group](/configuration/rack-parameters/aws/additional_node_groups_config) on a Rack that has them. On a Karpenter Rack the series cover the node groups the autoscaler manages: from Rack version 3.26.2 the system node groups, the build node group and any additional node groups. On earlier versions they cover only the additional node groups, and a Karpenter Rack with none runs the autoscaler at zero replicas and emits nothing.
 
 | Metric | Labels | Reports |
 |--------|--------|---------|

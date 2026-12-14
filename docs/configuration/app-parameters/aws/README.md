@@ -1,6 +1,6 @@
 ---
 title: "AWS App Parameters"
-description: "App parameters available for Convox apps on AWS, including BuildArch, BuildLabels, BuildCpu, and BuildMem for controlling build resources and placement."
+description: "App parameters for Convox apps on AWS: BuildArch, BuildLabels, BuildCpu and BuildMem for Builds, and EnvironmentScope for Service environments."
 slug: aws-app-parameters
 url: /configuration/app-parameters/aws
 ---
@@ -16,6 +16,7 @@ The following parameters are available for configuring your Convox applications 
 | [BuildLabels](/configuration/app-parameters/aws/BuildLabels) | Specifies Kubernetes node selector labels for build pods |
 | [BuildCpu](/configuration/app-parameters/aws/BuildCpu) | Sets the CPU request for build pods in millicores |
 | [BuildMem](/configuration/app-parameters/aws/BuildMem) | Sets the memory request for build pods in megabytes |
+| [EnvironmentScope](/configuration/app-parameters/aws/EnvironmentScope) | Limits each Service to the environment variables its own or the top-level `environment` section declares. Requires Rack version 3.26.2 or later |
 
 > **Warning**: When configuring `BuildLabels`, ensure that the specified labels match a node group defined in the [`additional_build_groups_config`](/configuration/rack-parameters/aws/additional_build_groups_config) or [`additional_node_groups_config`](/configuration/rack-parameters/aws/additional_node_groups_config) rack parameter. With `build_node_enabled=true`, only build node groups qualify. If the labels don't match any node, build pods remain Pending and the Build does not complete until you cancel it.
 
@@ -40,7 +41,8 @@ Updating parameters... OK
 To view the current parameters for an application:
 ```bash
 $ convox apps params -a appName
-BuildCpu     500
-BuildLabels  convox.io/label=app-build
-BuildMem     1024
+BuildCpu          500
+BuildLabels       convox.io/label=app-build
+BuildMem          1024
+EnvironmentScope  service
 ```

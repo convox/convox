@@ -46,6 +46,7 @@ For a quick overview of some commonly used commands, you may find this [blog pos
 | [resources](/reference/cli/resources) | List resources or manage resource-specific operations like imports, exports, and proxies.      |
 | [restart](/reference/cli/restart) | Restart an app.                                                                                |
 | [run](/reference/cli/run)        | Execute a command in a new process.                                                             |
+| [sandbox](/reference/cli/sandbox) | Open an ssh session in a Convox Sandbox, or print its ssh configuration.                        |
 | [scale](/reference/cli/scale)    | Scale a service.                                                                               |
 | [services](/reference/cli/services) | List services for an app or restart services.                                                  |
 | [start](/reference/cli/start)    | Start an application for local development.                                                     |

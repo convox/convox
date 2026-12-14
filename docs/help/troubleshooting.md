@@ -108,6 +108,10 @@ Running `convox rack uninstall` against a Console-managed Rack fails with `conso
 2. **Delete it in your cloud provider's console.** Detach or delete anything that depends on it first. On AWS, a network interface left in the `available` state in the Rack's VPC can block the uninstall; see [Known Issues](/help/known-issues).
 3. **Run the uninstall again.** Terraform deletes the resources that are left. A self-managed Rack keeps its Terraform state until an uninstall completes, so the command can be repeated.
 
+An uninstall of an AWS Rack with [Karpenter](/configuration/scaling/karpenter) that failed on `helm_release.karpenter_crd` with `context deadline exceeded` succeeds when run again with `convox` CLI `3.26.2` or later (`sudo convox update`), on a Rack of any version. That CLI removes the Rack's Karpenter nodes and resources before `terraform destroy`. For a Console-managed Rack, run the uninstall again from the Console once the Console runs that CLI.
+
+From Rack version 3.26.2, an AWS uninstall deletes the network interfaces and the EKS cluster security group that the cluster delete leaves behind. On a Rack whose VPC Convox created, the uninstall stops with `could not delete <ids> in <vpc id>, delete them and retry the uninstall` when one of them cannot be deleted. See [Leftover Network Interfaces on AWS](/reference/cli/rack#leftover-network-interfaces-on-aws).
+
 `convox rack uninstall` has no force option. In the Console, **Force Remove Rack from Console** removes only the Console's record of the Rack and leaves every cloud resource in place for you to delete yourself.
 
 When the uninstall completes, a Console-managed Rack is removed from the Console.

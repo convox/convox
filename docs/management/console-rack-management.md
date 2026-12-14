@@ -29,7 +29,7 @@ You can transfer the Rack state to the Console by using the `rack mv` command. U
     NAME               PROVIDER  STATUS
     acme/staging       gcp       running
 ```
-The Rack will now appear in the Convox Console and your teammates with access and logged into the same organization will now see the Rack from their own CLI, and be able to interact and perform updates against the Rack from their own CLI or from the Console.
+The Rack now appears in the Convox Console, and teammates logged into the same organization see it from their own CLI. Teammates with write access to the Rack can update it from their CLI or the Console and view its update logs. See [Rack Read and Rack Write](/management/rbac#rack-read-and-rack-write) for what read access allows.
 
 ### Moving an AWS Rack
 
@@ -49,7 +49,7 @@ Due to an underlying issue with the way that AWS manages permissions when instal
 
 ## Moving your Rack from the Console
 
-You can move any Console-managed Rack back to being locally managed only with the same command:
+You can move any Console-managed Rack back to being locally managed only with the same command. Moving a Rack out of the Console needs write access to the Rack:
 ```bash
     $ convox rack mv acme/staging staging
     moving rack acme/staging to staging

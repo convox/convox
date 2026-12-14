@@ -1,12 +1,12 @@
 ---
 title: "App Parameters"
-description: "App parameters are per-application settings that control build and deployment behavior for a single app, set with convox apps params."
+description: "App parameters are per-App settings for Builds, deployment and the environment each Service receives, set with convox apps params."
 slug: app-parameters
 url: /configuration/app-parameters
 ---
 # App Parameters
 
-App parameters are per-application configuration settings that control build and deployment behavior for a specific app. Unlike [Rack Parameters](/configuration/rack-parameters), which apply to the entire cluster (node types, networking, storage drivers), app parameters let you customize individual applications, such as directing builds to specific node groups or adjusting build resource limits.
+App parameters are per-application configuration settings that control build and deployment behavior for a specific app. Unlike [Rack Parameters](/configuration/rack-parameters), which apply to the entire cluster (node types, networking, storage drivers), app parameters let you customize individual applications, such as directing builds to specific node groups, adjusting build resource limits, or limiting each Service to the environment variables it declares with [`EnvironmentScope`](/configuration/app-parameters/aws/EnvironmentScope).
 
 ## Managing App Parameters
 

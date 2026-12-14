@@ -114,6 +114,8 @@ Log into your account at [console.convox.com](https://console.convox.com) and op
 
 Give your deploy key a name, optionally set an expiration and a role, and click **Create**. The table lists each key with its expiration and role. Creating, updating and deleting a key is recorded in the audit log.
 
+Set **Key type** to **Sandbox** to create a [Sandbox key](/sandboxes/authentication) for the Sandbox API and `convox sandbox ssh`. Sandbox keys have their own limit, apart from the plan's deploy key limit, and the Console refuses them for Rack and App commands with `sandbox keys work only with the sandbox API`.
+
 > Deploy keys are specific to the organization they are created within. They can only be run against Racks within the same organization.
 
 ## Using a Deploy Key

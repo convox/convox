@@ -13,7 +13,7 @@ The `pod_imds_block_enabled` parameter blocks App pod egress to the EC2 instance
 
 Blocking pod access to IMDS prevents a compromised workload from reading the node instance role credentials, a hardening step recommended by the AWS EKS Best Practices Guide and the CIS Amazon EKS Benchmark. Workloads then authenticate to AWS through their own identities instead of the node role. IRSA does not use IMDS, and the EKS Pod Identity endpoint (`169.254.170.23`) remains reachable, so both continue to work with the block in place.
 
-From Rack version `3.25.14`, a new App's namespace gets the policy when the App is created. The Rack also reconciles the policy every 2 minutes, which covers existing namespaces and changes to the parameter. The block applies to the pods in App namespaces: Service and Resource pods, `convox run` pods, and builds that run in the App namespace. On a Rack with [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) set to `enforce`, builds run in a separate build namespace that this parameter does not cover; [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) blocks builds wherever they run. Timer pods are Job-owned rather than Deployment-backed, and VPC CNI enforcement on Job-owned pods has not been verified, so treat Timers as not covered as well. System and Rack namespaces are exempt and retain IMDS access.
+From Rack version `3.25.14`, a new App's namespace gets the policy when the App is created. The Rack also reconciles the policy every 2 minutes, which covers existing namespaces and changes to the parameter. The block applies to the pods in App namespaces: Service and Resource pods, `convox run` pods, and builds that run in the App namespace. On a Rack with [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) set to `enforce`, builds run in a separate build namespace that this parameter does not cover; [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) blocks builds wherever they run. The policy selects every pod in the App namespace, Timer pods included (for sandboxes, see [Sandboxes](#sandboxes)). For a few seconds after any pod starts, the VPC CNI has not yet applied its policies to it; set [imds_http_tokens](/configuration/rack-parameters/aws/imds_http_tokens) to `required` and [imds_http_hop_limit](/configuration/rack-parameters/aws/imds_http_hop_limit) to `1` to keep the metadata service unreachable from pods whatever the timing; those two settings have prerequisites, see [Restricting Metadata Access](/configuration/rack-parameters/aws/imds_http_hop_limit#restricting-metadata-access). System and Rack namespaces are exempt and retain IMDS access.
 
 This parameter is available on AWS Racks only and requires Rack version `3.24.10` or later.
 
@@ -37,6 +37,16 @@ Before enabling, review the following:
 - Enabling this parameter activates the VPC CNI NetworkPolicy controller cluster-wide, so any NetworkPolicy objects previously applied by hand (and previously not enforced) become live at the same time. Review hand-applied policies before enabling.
 
 Setting the parameter back to `false` removes the policy from all App namespaces, with no node replacement and no manual cleanup. VPC CNI network policy enforcement stays on, as described under [network_policy_enable](/configuration/rack-parameters/aws/network_policy_enable#disabling), so NetworkPolicy objects applied by hand stay enforced.
+
+## Sandboxes
+
+From Rack version `3.26.2`, [Convox Sandboxes](/sandboxes) are kept off the instance metadata service by the sandbox egress policies when [network_policy_enable](/configuration/rack-parameters/aws/network_policy_enable#sandboxes) is `true`, and `convox-imds-block` then leaves sandbox pods out. With `network_policy_enable` off, this parameter's policy covers sandboxes like any other pod.
+
+| `network_policy_enable` | `pod_imds_block_enabled` | Sandbox access to the instance metadata service |
+|-------------------------|--------------------------|-------------------------------------------------|
+| `true` | either | blocked by the sandbox egress policies |
+| `false` | `true` | blocked by `convox-imds-block` |
+| `false` | `false` | not blocked |
 
 ## Additional Information
 

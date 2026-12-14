@@ -121,7 +121,7 @@ The `--external` flag runs the Docker build on your local machine (or CI runner)
 A standard `convox build` packages the source directory into a tarball, uploads it through the rack's load balancer, and builds the image in-cluster. With `--external`, the flow changes:
 
 1. The CLI creates a Build record on the rack via a small API call
-2. The Rack returns its own API endpoint, `api.<rack domain>`, as the registry to push to, with the Rack's credentials
+2. The Rack returns its own API endpoint, `api.<rack domain>`, as the registry to push to, with credentials. From Rack version 3.26.2 the credential is a token that is valid for 24 hours and only for pushing and pulling images
 3. The CLI uploads only the `convox.yml` manifest to the rack
 4. Docker builds the image locally using your source directory
 5. The CLI pushes the built image to the Rack API, which forwards it to the App's registry (ECR on AWS, ACR on Azure, Artifact Registry on GCP, and the registry the Rack runs itself on DigitalOcean and metal)
@@ -134,6 +134,8 @@ The source directory is never uploaded. The image push goes to `api.<rack domain
 - Docker must be installed and running on the machine executing the build
 - Docker on the machine must reach `api.<rack domain>` over HTTPS, including when the CLI reaches the Rack through the Console
 - On GCP, Rack version 3.25.12 or later; the CLI version does not matter
+
+On Rack version 3.26.2 or later, a [`convox rack access key rotate`](/reference/cli/rack#rack-access-key-rotation) between the start of an external Build and the end of its push makes the push fail. Run the Build again.
 
 #### Example
 

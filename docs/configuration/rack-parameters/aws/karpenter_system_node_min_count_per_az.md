@@ -1,6 +1,6 @@
 ---
 title: "karpenter_system_node_min_count_per_az"
-description: "The karpenter_system_node_min_count_per_az AWS rack parameter sets the minimum number of system nodes each availability zone runs while Karpenter is enabled, defaulting to 1."
+description: "The karpenter_system_node_min_count_per_az AWS rack parameter sets the minimum system nodes per availability zone while Karpenter is enabled."
 slug: karpenter_system_node_min_count_per_az
 url: /configuration/rack-parameters/aws/karpenter_system_node_min_count_per_az
 ---
@@ -31,6 +31,8 @@ Convox runs one system node group per availability zone: three on a [`high_avail
 | `high_availability=true` | 3, one per zone | 3 | 6 |
 | `high_availability=false` | 1 | 1 | 2 |
 
+From Rack version `3.26.2` the value is also Cluster Autoscaler's minimum for each group. The autoscaler can run a group above it: it adds a system node when a system pod cannot schedule, up to 100 nodes per group, and never removes one. See [System Node Behavior](/configuration/scaling/karpenter#system-node-behavior).
+
 This is the only node count parameter on an AWS Rack whose value is not a Rack total. [`build_node_min_count`](/configuration/rack-parameters/aws/build_node_min_count) and [`min_on_demand_count`](/configuration/rack-parameters/aws/min_on_demand_count) each land on a single node group.
 
 ## Setting the Parameter
@@ -60,7 +62,7 @@ Raising the parameter adds nodes. Convox raises each system node group's running
 NOTICE: raising node group my-rack-us-east-2a-0a1b2c3d4e5f60718 desired size to 2 before apply
 ```
 
-Lowering the parameter removes nothing. It lowers each group's minimum and stops there. Nothing scales these groups down while Karpenter is enabled: Cluster Autoscaler targets additional node groups only, and Convox never lowers a node group's running size. Remove the nodes by replacing the groups with a [`node_disk`](/configuration/rack-parameters/aws/node_disk) or [`node_type`](/configuration/rack-parameters/aws/node_type) change, or by lowering each group's desired size yourself with `aws eks update-nodegroup-config`.
+Lowering the parameter removes nothing. It lowers each group's minimum and stops there. Nothing scales these groups down while Karpenter is enabled: from Rack version `3.26.2` Cluster Autoscaler manages them but only adds nodes, earlier versions do not scale them at all, and Convox never lowers a node group's running size. Remove the nodes by replacing the groups with a [`node_disk`](/configuration/rack-parameters/aws/node_disk) or [`node_type`](/configuration/rack-parameters/aws/node_type) change, or by lowering each group's desired size yourself with `aws eks update-nodegroup-config`.
 
 ## Downgrading Below 3.25.7
 

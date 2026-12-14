@@ -46,7 +46,7 @@ An App that calls the Rack API through `RACK_URL` loses access at its next deplo
     Promoting RABCDEFGHI... OK
     ```
 
-    The public host that `convox rack access` prints does not work from inside the Rack when [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) is `true`. When [`disable_convox_resolver`](/configuration/rack-parameters/aws/disable_convox_resolver) is `true`, calls to it leave the cluster and go through the internet and the Rack's `whitelist`.
+    When [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) or [`disable_convox_resolver`](/configuration/rack-parameters/aws/disable_convox_resolver) is `true`, calls to the public host that `convox rack access` prints leave the cluster and come back in through the load balancer and the Rack's `whitelist`. On a `proxy_protocol=true` Rack before version `3.26.2`, the public host does not work from inside the Rack.
 
 3. Set a new token before the old one expires. A token also stops working when `convox rack access key rotate` runs.
 

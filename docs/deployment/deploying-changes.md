@@ -77,7 +77,7 @@ $ convox deploy --external -a myapp
 With external builds:
 
 1. The CLI creates a Build record on the rack via a small API call
-2. The Rack returns its own API endpoint, `api.<rack domain>`, as the registry to push to, with the Rack's credentials
+2. The Rack returns its own API endpoint, `api.<rack domain>`, as the registry to push to, with credentials. From Rack version 3.26.2 the credential is a token that is valid for 24 hours and only for pushing and pulling images
 3. Docker builds the image locally using your source directory
 4. The CLI pushes the built image to the Rack API, which forwards it to the App's registry (ECR on AWS, ACR on Azure, Artifact Registry on GCP, and the registry the Rack runs itself on DigitalOcean and metal)
 5. A Release is created on the rack referencing the pushed image (and promoted, if using `convox deploy --external`)

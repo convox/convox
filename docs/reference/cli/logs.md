@@ -4,13 +4,23 @@ description: "The convox logs command streams an app's logs continuously, with f
 slug: logs
 url: /reference/cli/logs
 ---
-# Logs
+# logs
 
-## Logs
+## logs
 
 Get logs for an app. By default, `convox logs` streams logs continuously. Use `--no-follow` to print current logs and exit.
 
 With CLI 3.25.12 or later, a `--no-follow` read that ends before the end of its output prints what it received, then `ERROR: log stream ended before the end of output`, and exits 1, with or without `--service`. A complete read exits 0, so scripts can tell a complete read from a cut one.
+
+With CLI 3.26.2 or later, the command also exits 1 when the Rack answers with an error instead of logs, on any Rack version. The error still prints on stdout.
+
+| Stream from the Rack | Exit status |
+| -------------------- | ----------- |
+| A single line that starts with `ERROR: ` or `error: ` | 1 |
+| Log lines followed by a final `ERROR: ` or `error: ` line, with `--no-follow` | 1 |
+| Log lines followed by a final `ERROR: ` or `error: ` line, following | 0 |
+
+Rack answers that exit 1 include `ERROR: app name is reserved` for `-a system`, `ERROR: no resources found in <namespace> namespace` for a `--service` with no running Processes, `error: tail cannot be more than 10000 lines`, and a `--filter` pattern that CloudWatch rejects. An AWS error that continues on an indented `status code: ...` line counts as a single line.
 
 ### Usage
 ```bash
@@ -89,7 +99,7 @@ A Process that has not started within 20 seconds still ends the whole stream. On
 ERROR: you are attempting to follow 50 log streams, but maximum allowed concurrency is 20, use --max-log-requests to increase the limit
 ```
 
-A `--no-follow` read has no cap and reads each Process in turn. Pass `--max-log-requests N` to raise the concurrency cap when following.
+With CLI 3.26.2 or later, the command exits 1 here. A `--no-follow` read has no cap and reads each Process in turn. Pass `--max-log-requests N` to raise the concurrency cap when following.
 
 ```bash
     $ convox logs --service pii-worker --since 5m --max-log-requests 50

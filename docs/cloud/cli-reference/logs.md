@@ -28,6 +28,8 @@ $ convox cloud logs -a <app> -i <machine> --service <service>
 
 With CLI 3.25.12 or later, a `--no-follow` read that ends before the end of its output prints what it received, then `ERROR: log stream ended before the end of output`, and exits 1. A complete read exits 0, so scripts can tell a complete read from a cut one.
 
+With CLI 3.26.2 or later, the command also exits 1 when the machine answers with an error instead of logs: a single line that starts with `ERROR: ` or `error: `, such as `ERROR: no resources found in <namespace> namespace` for a Service with no running Processes, or, with `--no-follow`, a final error line after log lines. When following, an error after log lines still exits 0. The error prints on stdout. See [logs](/reference/cli/logs) for the full rule.
+
 **Example:**
 ```bash
 $ convox cloud logs -a myapp -i production --service web --since 1h
