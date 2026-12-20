@@ -1,0 +1,57 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  namespace: rack-myapp
+  name: web
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  annotations:
+    alb.ingress.kubernetes.io/scheme: internet-facing
+    cert-manager.io/cluster-issuer: letsencrypt
+    cert-manager.io/private-key-rotation-policy: Never
+    convox.com/backend-protocol: "http"
+    convox.com/idles: "false"
+    nginx.ingress.kubernetes.io/backend-protocol: "http"
+    nginx.ingress.kubernetes.io/proxy-connect-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "60"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "60"
+    nginx.ingress.kubernetes.io/server-snippet: |
+      keepalive_timeout 60s;
+      client_body_timeout 60s;
+    nginx.ingress.kubernetes.io/ssl-redirect: "true"
+  labels:
+    app: myapp
+    service: web
+    system: convox
+    type: service
+spec:
+  ingressClassName: "nginx"
+  tls:
+  - hosts:
+    - web.myapp.example.org
+    secretName: cert-web
+  rules:
+  - host: web.myapp.example.org
+    http:
+      paths:
+      - backend:
+          service:
+            name: web-http
+            port:
+              number: 8080
+        pathType: ImplementationSpecific
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: rack-myapp
+  name: web-http
+spec:
+  type: ExternalName
+  externalName: keda-add-ons-http-interceptor-proxy.keda.svc.cluster.local
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: rack-myapp
+  name: cert-web
+type: kubernetes.io/tls

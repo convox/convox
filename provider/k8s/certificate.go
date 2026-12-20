@@ -253,6 +253,10 @@ func (p *Provider) certFromNamespace(ns ac.Namespace) (structs.Certificates, err
 	cs := structs.Certificates{}
 
 	for _, s := range ss.Items {
+		if routerGatewayOwnedSecret(&s, ns.Name == p.Namespace) {
+			continue
+		}
+
 		c, err := p.certificateFromSecret(&s)
 		if err != nil {
 			return nil, errors.WithStack(err)

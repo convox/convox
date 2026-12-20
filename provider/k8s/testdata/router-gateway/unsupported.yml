@@ -1,0 +1,98 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: snippets
+  namespace: app-u
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  annotations:
+    nginx.ingress.kubernetes.io/backend-protocol: fcgi
+    nginx.ingress.kubernetes.io/configuration-snippet: |
+      more_set_headers "X-Frame-Options: DENY";
+    nginx.ingress.kubernetes.io/enable-access-log: "false"
+    nginx.ingress.kubernetes.io/limit-rpm: "60"
+    nginx.ingress.kubernetes.io/proxy-body-size: 8m
+    nginx.ingress.kubernetes.io/server-snippet: |
+      location /status { return 200; }
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: snippets.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend:
+          service:
+            name: web
+            port:
+              number: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: default
+  namespace: app-u
+  creationTimestamp: "2026-01-01T00:00:01Z"
+spec:
+  ingressClassName: nginx
+  defaultBackend:
+    service:
+      name: web
+      port:
+        number: 3000
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: paths
+  namespace: app-u
+  creationTimestamp: "2026-01-01T00:00:02Z"
+spec:
+  ingressClassName: nginx
+  rules:
+  - http:
+      paths:
+      - path: /
+        pathType: Prefix
+        backend:
+          service:
+            name: web
+            port:
+              number: 3000
+  - host: paths.example.com
+    http:
+      paths:
+      - path: /v1
+        pathType: Prefix
+        backend:
+          service:
+            name: web
+            port:
+              number: 3000
+      - path: /x
+        pathType: Exact
+        backend:
+          service:
+            name: web
+            port:
+              number: 3000
+      - path: /api
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: web
+            port:
+              number: 3000
+      - path: /m
+        pathType: Mixed
+        backend:
+          service:
+            name: web
+            port:
+              number: 3000
+      - path: /named
+        pathType: Prefix
+        backend:
+          service:
+            name: web
+            port:
+              name: http

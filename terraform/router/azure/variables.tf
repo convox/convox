@@ -61,3 +61,13 @@ variable "tags" {
 variable "whitelist" {
   default = ["0.0.0.0/0"]
 }
+
+variable "router_migration" {
+  type    = string
+  default = "auto"
+}
+
+variable "router_type" {
+  type    = string
+  default = "nginx"
+}

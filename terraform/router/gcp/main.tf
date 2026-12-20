@@ -17,6 +17,8 @@ module "nginx" {
   docker_hub_authentication = var.docker_hub_authentication
   namespace                 = var.namespace
   rack                      = var.name
+  router_migration          = var.router_migration
+  router_type               = var.router_type
 }
 
 resource "kubernetes_service" "router" {
@@ -45,6 +47,10 @@ resource "kubernetes_service" "router" {
     }
 
     selector = module.nginx.selector
+  }
+
+  lifecycle {
+    ignore_changes = [spec[0].selector, spec[0].port[0].target_port, spec[0].port[1].target_port]
   }
 }
 

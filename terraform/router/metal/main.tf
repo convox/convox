@@ -12,9 +12,12 @@ module "nginx" {
     kubernetes = kubernetes
   }
 
+  cloud_provider            = "metal"
   docker_hub_authentication = var.docker_hub_authentication
   namespace                 = var.namespace
   rack                      = var.name
+  router_migration          = var.router_migration
+  router_type               = var.router_type
 }
 
 resource "kubernetes_service" "router" {
@@ -46,6 +49,6 @@ resource "kubernetes_service" "router" {
   }
 
   lifecycle {
-    ignore_changes = [metadata[0].annotations]
+    ignore_changes = [metadata[0].annotations, spec[0].selector, spec[0].port[0].target_port, spec[0].port[1].target_port]
   }
 }
