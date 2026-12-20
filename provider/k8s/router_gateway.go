@@ -346,7 +346,7 @@ func (p *Provider) routerGatewayPass(ctx context.Context, st *routerGatewayState
 			return err
 		}
 
-		tr, message := p.routerGatewaySync(ctx, st, &params, rack, c, routers)
+		tr, message := p.routerGatewaySync(ctx, st, &params, rack, c, routers, now)
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
@@ -812,6 +812,8 @@ func routerGatewaySecretTransform(obj interface{}) (interface{}, error) {
 		return obj, nil
 	}
 
+	record, recorded := routerSecretRecord(s)
+
 	keys := map[string][]byte{}
 	for k, v := range s.Data {
 		if len(v) > 0 || v == nil {
@@ -822,6 +824,12 @@ func routerGatewaySecretTransform(obj interface{}) (interface{}, error) {
 	var annotations map[string]string
 	if v, ok := s.Annotations[routerGatewaySourceVersion]; ok {
 		annotations = map[string]string{routerGatewaySourceVersion: v}
+	}
+	if recorded {
+		if annotations == nil {
+			annotations = map[string]string{}
+		}
+		annotations[routerGatewayCertificateRecord] = record
 	}
 
 	s.Data = keys
@@ -937,12 +945,12 @@ func (tr *routerGatewayTranslation) statusGateways() map[string]routerStatusGate
 	return out
 }
 
-func (p *Provider) routerGatewaySync(ctx context.Context, st *routerGatewayState, params *routerParams, rack gatewayRack, c *routerGatewayCluster, routers []*corev1.Service) (routerGatewayTranslation, string) {
+func (p *Provider) routerGatewaySync(ctx context.Context, st *routerGatewayState, params *routerParams, rack gatewayRack, c *routerGatewayCluster, routers []*corev1.Service, now time.Time) (routerGatewayTranslation, string) {
 	if !p.routerGatewayInformers(ctx, st) {
 		return routerGatewayTranslation{}, "waiting for the cluster cache"
 	}
 
-	tr, err := p.routerGatewayTranslate(ctx, st, params, rack, c, routers)
+	tr, err := p.routerGatewayTranslate(ctx, st, params, rack, c, routers, now)
 	if err != nil {
 		return tr, "envoy-gateway translate: " + routerGatewayFirstLine(err.Error(), routerGatewayMessageLength)
 	}
@@ -950,7 +958,7 @@ func (p *Provider) routerGatewaySync(ctx context.Context, st *routerGatewayState
 	return tr, ""
 }
 
-func (p *Provider) routerGatewayTranslate(ctx context.Context, st *routerGatewayState, params *routerParams, rack gatewayRack, c *routerGatewayCluster, routers []*corev1.Service) (tr routerGatewayTranslation, err error) {
+func (p *Provider) routerGatewayTranslate(ctx context.Context, st *routerGatewayState, params *routerParams, rack gatewayRack, c *routerGatewayCluster, routers []*corev1.Service, now time.Time) (tr routerGatewayTranslation, err error) {
 	defer func() {
 		if r := recover(); r != nil {
 			fmt.Printf("ns=router_gateway at=panic recover=%q stack=%q\n", fmt.Sprint(r), debug.Stack())
@@ -966,7 +974,7 @@ func (p *Provider) routerGatewayTranslate(ctx context.Context, st *routerGateway
 
 	ings := routerGatewayStoreIngresses(st.ingresses)
 
-	env, err := p.routerGatewayCertificates(ctx, st, ings, tr.gateways)
+	env, err := p.routerGatewayCertificates(ctx, st, ings, tr.gateways, now)
 	if err != nil {
 		return tr, err
 	}
@@ -1212,13 +1220,17 @@ func routerGatewayStoreList(st *routerGatewayState, kind string) []*unstructured
 	return out
 }
 
-func routerGatewayEnv(namespace string, st *routerGatewayState, failed map[string]bool) gatewayEnv {
+func routerGatewayEnv(namespace string, st *routerGatewayState, failed map[string]bool, now time.Time) gatewayEnv {
 	secrets, services := st.secrets, st.services
 
 	return gatewayEnv{
 		RackNamespace: namespace,
+		Now:           now,
 		SecretExists: func(ns, name string) bool {
 			return !failed[ns+"/"+name] && routerSecretUsable(routerGatewaySecret(secrets, ns, name))
+		},
+		Certificate: func(ns, name string) *gatewayCertificate {
+			return routerSecretCertificate(routerGatewaySecret(secrets, ns, name))
 		},
 		SecretCopy: func(ns, name string) string {
 			if s := routerGatewaySecret(secrets, ns, name); s != nil && s.Type != corev1.SecretTypeTLS {

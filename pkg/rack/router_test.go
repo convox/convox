@@ -16,7 +16,7 @@ import (
 
 const (
 	routerTypeDowngrade    = "cannot downgrade to %s while router_type=envoy-gateway is set.\n  Set router_type=nginx first: convox rack params set router_type=nginx"
-	routerServingDowngrade = "cannot downgrade to %s while Envoy Gateway is installed or serving.\n  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx"
+	routerServingDowngrade = "cannot downgrade to %s while Envoy Gateway is installed or serving.\n  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx, or pass --force once convox rack shows Router Type nginx (removing envoy-gateway)"
 )
 
 func routerGateways(pairs ...string) []structs.SystemRouterGateway {
@@ -74,7 +74,7 @@ func TestRouterDowngradeError(t *testing.T) {
 		{"", "envoy-gateway", returning, ""},
 	} {
 		t.Run(tt.target+"_"+tt.routerType, func(t *testing.T) {
-			err := RouterDowngradeError(tt.target, tt.routerType, tt.router)
+			err := RouterDowngradeError(tt.target, tt.routerType, tt.router, false)
 			if tt.want == "" {
 				require.NoError(t, err)
 				return

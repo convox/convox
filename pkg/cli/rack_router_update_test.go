@@ -53,7 +53,7 @@ func TestRackUpdateRouterDowngrade(t *testing.T) {
 		}},
 		{"rack update 3.26.2", nginxParams, &structs.SystemRouter{Type: "nginx", Gateways: publicEnvoy}, []string{
 			"ERROR: cannot downgrade to 3.26.2 while Envoy Gateway is installed or serving.",
-			"  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx",
+			"  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx, or pass --force once convox rack shows Router Type nginx (removing envoy-gateway)",
 		}},
 	}
 
@@ -106,7 +106,7 @@ func TestRackUpdateRouterDowngradeCurrentVersion(t *testing.T) {
 	returning := &structs.SystemRouter{Type: "nginx", Gateways: []structs.SystemRouterGateway{{Name: "public", Serving: "envoy-gateway"}}}
 	serving := []string{
 		"ERROR: cannot downgrade to 3.26.2 while Envoy Gateway is installed or serving.",
-		"  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx",
+		"  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx, or pass --force once convox rack shows Router Type nginx (removing envoy-gateway)",
 	}
 
 	for _, tt := range []struct {

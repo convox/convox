@@ -4225,8 +4225,12 @@ func RackUpdate(_ sdk.Interface, c *stdcli.Context) error {
 		}
 
 		currentParams, _ := r.Parameters()
-		if err := rack.RouterDowngradeError(newVersion, currentParams["router_type"], s.Router); err != nil {
+		if err := rack.RouterDowngradeError(newVersion, currentParams["router_type"], s.Router, force); err != nil {
 			return err
+		}
+
+		if force && rack.RouterDowngradeError(newVersion, currentParams["router_type"], s.Router, false) != nil {
+			fmt.Fprintf(os.Stderr, "WARNING: Envoy Gateway stays installed and nothing below %s manages or removes it. Update to %s or later to remove it\n", rack.EnvoyGatewayVersion, rack.EnvoyGatewayVersion)
 		}
 	}
 

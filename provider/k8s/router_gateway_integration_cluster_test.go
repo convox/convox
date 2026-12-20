@@ -91,16 +91,17 @@ func (labEngine) IngressClass() string { return "nginx" }
 func (labEngine) IngressInternalClass() string { return "nginx-internal" }
 
 type labApp struct {
-	Name       string
-	Internal   bool
-	Image      string
-	Port       int
-	Target     int
-	Service    manifest.Service
-	Secrets    map[string][]string
-	Solver     bool
-	LoadHost   bool
-	NoRackCert bool
+	Name             string
+	Internal         bool
+	Image            string
+	Port             int
+	Target           int
+	Service          manifest.Service
+	Secrets          map[string][]string
+	Solver           bool
+	LoadHost         bool
+	NoRackCert       bool
+	CertificateHosts []string
 }
 
 type labRack struct {
@@ -225,16 +226,28 @@ func labApps(domain string) []labApp {
 		{Name: "app16", Image: "eglab/backend:2", Port: 8080, Target: 8080, NoRackCert: true,
 			Service: web(manifest.Service{Tls: manifest.ServiceTls{Redirect: true}, Domains: manifest.ServiceDomains{"d.app16.lab.test"}}),
 			Secrets: map[string][]string{"cert-web-domains": {"d.app16.lab.test"}}},
+		{Name: "app17", Image: "eglab/backend:2", Port: 8080, Target: 8080, CertificateHosts: []string{labCoveredHost},
+			Service: web(manifest.Service{Tls: manifest.ServiceTls{Redirect: true}, Domains: manifest.ServiceDomains{labCoveredHost}, Certificate: manifest.Certificate{Id: labCoveredCertificate}})},
 	}
 }
 
 const (
-	labAppCertificate = "lab-cert-app10"
-	labSolver         = "cm-acme-http-solver-rack"
-	labSolverPath     = "/.well-known/acme-challenge/rack-token"
-	labLongTimeout    = 604800
-	labOutside        = "outside"
-	labOutsideSecret  = "cert-outside"
+	labAppCertificate     = "lab-cert-app10"
+	labCoveredCertificate = "lab-cert-app17"
+	labCoveredHost        = "d.app17.lab.test"
+	labSolver             = "cm-acme-http-solver-rack"
+	labSolverPath         = "/.well-known/acme-challenge/rack-token"
+	labLongTimeout        = 604800
+	labOutside            = "outside"
+	labOutsideSecret      = "cert-outside"
+	labExpired            = "expired"
+	labExpiredCert        = "cert-expired"
+	labMismatch           = "mismatch"
+	labMismatchCert       = "cert-mismatch"
+	labExpiring           = "expiring"
+	labExpiringCert       = "cert-expiring"
+	labChain              = "chain"
+	labChainCert          = "cert-chain"
 )
 
 const labFixtureObjects = `
@@ -352,6 +365,30 @@ func (r *labRack) outsideHosts() []string {
 	return []string{"tls-a.app07." + r.p.Domain, "tls-b.app07." + r.p.Domain, "tls-c.app07." + r.p.Domain}
 }
 
+func (r *labRack) certificateHost(name string) string {
+	return name + ".app03." + r.p.Domain
+}
+
+func (r *labRack) createCertificateFixtures(t *testing.T) {
+	t.Helper()
+
+	ns := r.p.AppNamespace("app03")
+
+	expired := r.certificateHost(labExpired)
+	cert, key, err := labCertificateWindow(time.Now().Add(-48*time.Hour), time.Now().Add(-24*time.Hour), expired)
+	require.NoError(t, err)
+	r.createTLSSecretPEM(t, ns, labExpiredCert, cert, key)
+	r.createPathIngress(t, ns, labExpired, expired, "/", "web", 8080, labExpiredCert)
+
+	mismatch := r.certificateHost(labMismatch)
+	cert, _, err = labCertificate(mismatch)
+	require.NoError(t, err)
+	_, key, err = labCertificate(mismatch)
+	require.NoError(t, err)
+	r.createTLSSecretPEM(t, ns, labMismatchCert, cert, key)
+	r.createPathIngress(t, ns, labMismatch, mismatch, "/", "web", 8080, labMismatchCert)
+}
+
 func (r *labRack) createFixtures(t *testing.T) {
 	t.Helper()
 
@@ -359,6 +396,7 @@ func (r *labRack) createFixtures(t *testing.T) {
 	outside := r.outsideHosts()
 
 	r.createTLSSecret(t, r.p.AppNamespace("app07"), labOutsideSecret, outside[0])
+	r.createCertificateFixtures(t)
 
 	r.create(t, r.render(t, labFixtureObjects, map[string]interface{}{
 		"Solver":           labSolver,
@@ -436,7 +474,12 @@ func (r *labRack) createPathIngress(t *testing.T, ns, name, host, path, service 
 func (r *labRack) createAppCertificate(t *testing.T, a *labApp) {
 	t.Helper()
 
-	cert, key, err := labCertificate(labHosts(a, r.p.Domain)...)
+	hosts := labHosts(a, r.p.Domain)
+	if len(a.CertificateHosts) > 0 {
+		hosts = a.CertificateHosts
+	}
+
+	cert, key, err := labCertificate(hosts...)
 	require.NoError(t, err)
 
 	_, err = r.p.Cluster.CoreV1().Secrets(r.p.Namespace).Create(r.ctx(), &corev1.Secret{
@@ -888,6 +931,10 @@ func (r *labRack) createNamespace(t *testing.T, name string, labels map[string]s
 }
 
 func labCertificate(hosts ...string) (cert, key []byte, err error) {
+	return labCertificateWindow(time.Now().Add(-time.Hour), time.Now().Add(30*24*time.Hour), hosts...)
+}
+
+func labCertificateWindow(notBefore, notAfter time.Time, hosts ...string) (cert, key []byte, err error) {
 	pk, err := ecdsa.GenerateKey(elliptic.P256(), crand.Reader)
 	if err != nil {
 		return nil, nil, err
@@ -902,8 +949,8 @@ func labCertificate(hosts ...string) (cert, key []byte, err error) {
 		SerialNumber: serial,
 		Subject:      pkix.Name{CommonName: hosts[0]},
 		DNSNames:     hosts,
-		NotBefore:    time.Now().Add(-time.Hour),
-		NotAfter:     time.Now().Add(30 * 24 * time.Hour),
+		NotBefore:    notBefore,
+		NotAfter:     notAfter,
 		KeyUsage:     x509.KeyUsageDigitalSignature,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
@@ -921,18 +968,104 @@ func labCertificate(hosts ...string) (cert, key []byte, err error) {
 	return pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder}), nil
 }
 
+func labSign(tmpl, parent *x509.Certificate, pub *ecdsa.PublicKey, signer *ecdsa.PrivateKey) (*x509.Certificate, []byte, error) {
+	der, err := x509.CreateCertificate(crand.Reader, tmpl, parent, pub, signer)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	c, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return c, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), nil
+}
+
+func labChainCertificate(host string) (chain, key, root []byte, err error) {
+	now := time.Now()
+
+	keys := make([]*ecdsa.PrivateKey, 3)
+	for i := range keys {
+		if keys[i], err = ecdsa.GenerateKey(elliptic.P256(), crand.Reader); err != nil {
+			return nil, nil, nil, err
+		}
+	}
+
+	serial, err := crand.Int(crand.Reader, new(big.Int).Lsh(big.NewInt(1), 64))
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	ca := &x509.Certificate{
+		SerialNumber:          big.NewInt(1),
+		Subject:               pkix.Name{CommonName: "lab root"},
+		NotBefore:             now.Add(-72 * time.Hour),
+		NotAfter:              now.Add(30 * 24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}
+
+	ca, root, err = labSign(ca, ca, &keys[0].PublicKey, keys[0])
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	_, intermediate, err := labSign(&x509.Certificate{
+		SerialNumber:          big.NewInt(2),
+		Subject:               pkix.Name{CommonName: "lab expired intermediate"},
+		NotBefore:             now.Add(-48 * time.Hour),
+		NotAfter:              now.Add(-24 * time.Hour),
+		KeyUsage:              x509.KeyUsageCertSign,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+	}, ca, &keys[1].PublicKey, keys[0])
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	_, leaf, err := labSign(&x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: host},
+		DNSNames:     []string{host},
+		NotBefore:    now.Add(-time.Hour),
+		NotAfter:     now.Add(30 * 24 * time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}, ca, &keys[2].PublicKey, keys[0])
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	kder, err := x509.MarshalECPrivateKey(keys[2])
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	return append(leaf, intermediate...), pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder}), root, nil
+}
+
 func (r *labRack) createTLSSecret(t *testing.T, namespace, name string, hosts ...string) {
 	t.Helper()
 
 	cert, key, err := labCertificate(hosts...)
 	require.NoError(t, err)
 
-	_, err = r.p.Cluster.CoreV1().Secrets(namespace).Create(r.ctx(), &corev1.Secret{
+	r.createTLSSecretPEM(t, namespace, name, cert, key)
+}
+
+func (r *labRack) createTLSSecretPEM(t *testing.T, namespace, name string, cert, key []byte) *corev1.Secret {
+	t.Helper()
+
+	s, err := r.p.Cluster.CoreV1().Secrets(namespace).Create(r.ctx(), &corev1.Secret{
 		ObjectMeta: am.ObjectMeta{Name: name, Namespace: namespace},
 		Type:       corev1.SecretTypeTLS,
 		Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
 	}, am.CreateOptions{})
 	require.NoError(t, err)
+
+	return s
 }
 
 const labRackObjects = `
@@ -1824,9 +1957,18 @@ func (r *labRack) ingresses(t *testing.T) []*networkingv1.Ingress {
 func (r *labRack) liveEnv() gatewayEnv {
 	return gatewayEnv{
 		RackNamespace: r.p.Namespace,
+		Now:           time.Now(),
 		SecretExists: func(namespace, name string) bool {
 			s, err := r.p.Cluster.CoreV1().Secrets(namespace).Get(r.ctx(), name, am.GetOptions{})
 			return err == nil && len(s.Data[corev1.TLSCertKey]) > 0 && len(s.Data[corev1.TLSPrivateKeyKey]) > 0
+		},
+		Certificate: func(namespace, name string) *gatewayCertificate {
+			s, err := r.p.Cluster.CoreV1().Secrets(namespace).Get(r.ctx(), name, am.GetOptions{})
+			if err != nil {
+				return nil
+			}
+			c := routerCertificateRecord(s.Data[corev1.TLSCertKey], s.Data[corev1.TLSPrivateKeyKey])
+			return &c
 		},
 		SecretCopy: func(namespace, name string) string {
 			s, err := r.p.Cluster.CoreV1().Secrets(namespace).Get(r.ctx(), name, am.GetOptions{})
