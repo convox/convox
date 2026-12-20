@@ -43,6 +43,14 @@ func (p *Provider) SystemGet() (*structs.System, error) {
 		s.RouterInternal = fmt.Sprintf("router.%s", p.DomainInternal)
 	}
 
+	if p.Provider != "local" {
+		router, err := p.systemRouter()
+		if err != nil {
+			router = &structs.SystemRouter{Message: fmt.Sprintf("router status unavailable: %s", err)}
+		}
+		s.Router = router
+	}
+
 	return s, nil
 }
 

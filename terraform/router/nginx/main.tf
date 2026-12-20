@@ -9,6 +9,10 @@ locals {
   } : {}
 
   topology_spread_keys = contains(["aws", "azure", "gcp"], var.cloud_provider) ? ["topology.kubernetes.io/zone", "kubernetes.io/hostname"] : []
+
+  router_type      = lower(trimspace(var.router_type))
+  router_migration = lower(trimspace(var.router_migration))
+  nginx_enabled    = local.router_type != "envoy-gateway" || local.router_migration != "complete"
 }
 
 resource "kubernetes_config_map" "nginx-configuration" {
@@ -45,6 +49,28 @@ resource "kubernetes_config_map" "udp-services" {
   metadata {
     namespace = var.namespace
     name      = "udp-services"
+  }
+}
+
+resource "kubernetes_config_map" "router-params" {
+  metadata {
+    namespace = var.namespace
+    name      = "router-params"
+  }
+
+  data = {
+    "type"                    = local.router_type
+    "migration"               = local.router_migration
+    "internal_router"         = var.internal_router ? "true" : "false"
+    "replicas_min"            = tostring(var.replicas_min)
+    "replicas_max"            = tostring(var.replicas_max)
+    "proxy_protocol"          = var.proxy_protocol ? "true" : "false"
+    "ssl_protocols"           = var.ssl_protocols
+    "ssl_ciphers"             = var.ssl_ciphers
+    "nginx_additional_config" = var.nginx_additional_config != "" ? "true" : "false"
+    "karpenter_enabled"       = var.karpenter_enabled ? "true" : "false"
+    "set_priority_class"      = var.set_priority_class ? "true" : "false"
+    "cloud_provider"          = var.cloud_provider
   }
 }
 
@@ -240,6 +266,8 @@ resource "kubernetes_role_binding" "ingress-nginx" {
 }
 
 resource "kubernetes_deployment" "ingress-nginx" {
+  count = local.nginx_enabled ? 1 : 0
+
   metadata {
     namespace = var.namespace
     name      = "ingress-nginx"
@@ -437,6 +465,8 @@ resource "kubernetes_deployment" "ingress-nginx" {
 
 
 resource "kubernetes_horizontal_pod_autoscaler" "router" {
+  count = local.nginx_enabled ? 1 : 0
+
   metadata {
     namespace = var.namespace
     name      = "nginx"
@@ -466,7 +496,7 @@ resource "kubernetes_ingress_class" "nginx-internal" {
 }
 
 resource "kubernetes_deployment" "ingress-nginx-internal" {
-  count = var.internal_router ? 1 : 0
+  count = var.internal_router && local.nginx_enabled ? 1 : 0
 
   metadata {
     namespace = var.namespace
@@ -667,7 +697,7 @@ resource "kubernetes_deployment" "ingress-nginx-internal" {
 }
 
 resource "kubernetes_horizontal_pod_autoscaler" "router-internal" {
-  count = var.internal_router ? 1 : 0
+  count = var.internal_router && local.nginx_enabled ? 1 : 0
   metadata {
     namespace = var.namespace
     name      = "nginx-internal"

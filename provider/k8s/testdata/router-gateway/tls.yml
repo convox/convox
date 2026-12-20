@@ -1,0 +1,105 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wild
+  namespace: app-t
+  creationTimestamp: "2026-01-01T00:00:00Z"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts: ["*.example.com"]
+    secretName: wild-cert
+  rules:
+  - host: a.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: web, port: {number: 3000}}}
+  - host: x.y.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: web, port: {number: 3000}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: wild-missing
+  namespace: app-t
+  creationTimestamp: "2026-01-01T00:00:01Z"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts: ["*.example.org"]
+    secretName: gone-cert
+  rules:
+  - host: c.example.org
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: web, port: {number: 3000}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: exact-first
+  namespace: app-t
+  creationTimestamp: "2026-01-01T00:00:02Z"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts: ["*.example.io"]
+    secretName: wild-io
+  - hosts: [d.example.io]
+    secretName: d-cert
+  rules:
+  - host: d.example.io
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: web, port: {number: 3000}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: hostless
+  namespace: app-t
+  creationTimestamp: "2026-01-01T00:00:03Z"
+spec:
+  ingressClassName: nginx
+  tls:
+  - secretName: any-cert
+  rules:
+  - host: b.example.net
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: web, port: {number: 3000}}}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: app-t
+  name: wild-cert
+type: kubernetes.io/tls
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: app-t
+  name: wild-io
+type: kubernetes.io/tls
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: app-t
+  name: d-cert
+type: kubernetes.io/tls
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  namespace: app-t
+  name: any-cert
+type: kubernetes.io/tls

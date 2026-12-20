@@ -20,6 +20,8 @@ module "nginx" {
   rack                      = var.name
   replicas_max              = var.high_availability ? 10 : 1
   replicas_min              = var.high_availability ? 2 : 1
+  router_migration          = var.router_migration
+  router_type               = var.router_type
   ssl_ciphers               = var.ssl_ciphers
   ssl_protocols             = var.ssl_protocols
 }
@@ -54,6 +56,10 @@ resource "kubernetes_service" "router" {
     }
 
     selector = module.nginx.selector
+  }
+
+  lifecycle {
+    ignore_changes = [spec[0].selector, spec[0].port[0].target_port, spec[0].port[1].target_port]
   }
 }
 

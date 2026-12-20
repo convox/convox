@@ -15,6 +15,8 @@ locals {
     registry_disk                = var.registry_disk
     release                      = var.release
     router_log_redact_params     = var.router_log_redact_params
+    router_migration             = var.router_migration
+    router_type                  = var.router_type
     router_user_snippets_disable = var.router_user_snippets_disable
     syslog                       = var.syslog
     syslog_tls_verify            = var.syslog_tls_verify
@@ -35,6 +37,8 @@ locals {
     registry_disk                = "50Gi"
     release                      = ""
     router_log_redact_params     = ""
+    router_migration             = "auto"
+    router_type                  = "nginx"
     router_user_snippets_disable = "false"
     syslog                       = ""
     syslog_tls_verify            = "true"

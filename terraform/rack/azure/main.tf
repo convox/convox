@@ -85,6 +85,8 @@ module "router" {
   nginx_image               = var.nginx_image
   region                    = var.region
   release                   = var.release
+  router_migration          = var.router_migration
+  router_type               = var.router_type
   ssl_ciphers               = var.ssl_ciphers
   ssl_protocols             = var.ssl_protocols
   tags                      = var.tags

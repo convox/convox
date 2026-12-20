@@ -250,14 +250,28 @@ Groups:
         default: nginx
         type: string
         description: |
-          Ingress controller for the rack. &l
-          &b nginx &b - Nginx ingress controller (default) &l
-          &b contour &b - Contour (Envoy-based) ingress controller.
-          Replaces nginx for all traffic routing.
-          Existing apps must be redeployed after switching. &l
+          Router that serves the rack's HTTP and HTTPS traffic. &l
+          &b nginx &b: ingress-nginx (default) &l
+          &b contour &b: Contour, replaces nginx for all traffic. Existing apps must be redeployed after switching to or from it. &l
+          &b envoy-gateway &b: Envoy Gateway, installed beside nginx. Traffic moves to it once every route is ready, with no redeploy. See &i router_migration &i. &l
         allowedValues:
           - nginx
           - contour
+          - envoy-gateway
+      - name: router_migration
+        default: auto
+        type: string
+        description: |
+          How the rack moves to Envoy Gateway. Has no effect unless &i router_type &i is envoy-gateway. &l
+          &b auto &b: traffic moves once every route is ready and nothing is blocked. nginx stays as a standby (default) &l
+          &b hold &b: routes are built, traffic stays on nginx &l
+          &b force &b: traffic moves even when routes are blocked &l
+          &b complete &b: removes nginx once Envoy Gateway serves every router Service. Set it on its own, after the switch &l
+        allowedValues:
+          - auto
+          - hold
+          - force
+          - complete
       - name: contour_cpu_request
         default: "100m"
         type: string

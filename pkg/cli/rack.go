@@ -113,7 +113,7 @@ var awsKnownParams = map[string]bool{
 	"private_subnets_ids": true, "prometheus_gpu_metrics_chart_version": true,
 	"prometheus_gpu_metrics_retention": true, "prometheus_url": true,
 	"proxy_protocol":     true,
-	"public_subnets_ids": true, "rack_name": true, "router_log_redact_params": true, "router_type": true,
+	"public_subnets_ids": true, "rack_name": true, "router_log_redact_params": true, "router_migration": true, "router_type": true,
 	"router_user_snippets_disable": true,
 	"region":                       true, "release": true, "rotate_api_password": true,
 	"release_watcher_gc_interval":     true,
@@ -142,7 +142,7 @@ var gcpKnownParams = map[string]bool{
 	"k8s_version": true, "name": true, "nginx_additional_config": true,
 	"node_disk": true, "node_type": true, "preemptible": true,
 	"rack_name": true, "region": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true,
-	"router_user_snippets_disable": true, "settings": true,
+	"router_migration": true, "router_type": true, "router_user_snippets_disable": true, "settings": true,
 	"sync_tf_now": true, "syslog": true, "syslog_tls_verify": true, "telemetry": true,
 	"terraform_update_timeout": true, "webhook_signing_key": true,
 	"whitelist": true,
@@ -158,7 +158,8 @@ var azureKnownParams = map[string]bool{
 	"nginx_image": true, "node_disk": true, "node_type": true,
 	"nvidia_device_plugin_enable": true, "nvidia_device_time_slicing_replicas": true,
 	"pdb_default_min_available_percentage": true, "rack_name": true, "region": true,
-	"release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_user_snippets_disable": true, "settings": true,
+	"release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_migration": true, "router_type": true,
+	"router_user_snippets_disable": true, "settings": true,
 	"ssl_ciphers": true, "ssl_protocols": true,
 	"sync_tf_now": true, "syslog": true, "syslog_tls_verify": true, "tags": true, "telemetry": true,
 	"terraform_update_timeout": true, "webhook_signing_key": true,
@@ -170,7 +171,8 @@ var doKnownParams = map[string]bool{
 	"docker_hub_password": true, "docker_hub_username": true, "elasticsearch_disk": true, "fluentd_memory": true,
 	"high_availability": true, "image": true, "k8s_version": true,
 	"name": true, "node_type": true, "rack_name": true, "region": true,
-	"registry_disk": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_user_snippets_disable": true,
+	"registry_disk": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_migration": true,
+	"router_type": true, "router_user_snippets_disable": true,
 	"secret_key": true,
 	"settings":   true, "sync_tf_now": true, "syslog": true, "syslog_tls_verify": true, "telemetry": true,
 	"terraform_update_timeout": true, "token": true, "webhook_signing_key": true,
@@ -180,7 +182,8 @@ var doKnownParams = map[string]bool{
 var metalKnownParams = map[string]bool{
 	"app_rack_url_disable": true, "docker_hub_password": true, "docker_hub_username": true, "domain": true,
 	"elasticsearch_disk": true, "fluentd_memory": true, "image": true, "name": true, "rack_name": true,
-	"registry_disk": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_user_snippets_disable": true,
+	"registry_disk": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_migration": true,
+	"router_type": true, "router_user_snippets_disable": true,
 	"sync_tf_now": true,
 	"syslog":      true, "syslog_tls_verify": true, "webhook_signing_key": true, "whitelist": true,
 }
@@ -631,6 +634,7 @@ var paramGroups = map[string]map[string]bool{
 		"nginx_additional_config":      true,
 		"nginx_image":                  true,
 		"proxy_protocol":               true,
+		"router_migration":             true,
 		"router_type":                  true,
 		"router_user_snippets_disable": true,
 		"ssl_ciphers":                  true,
@@ -717,7 +721,7 @@ var groupDescriptions = map[string]string{
 	"build":     "build node config, buildkit, additional build groups",
 	"registry":  "Docker Hub, ECR, image caching, storage buckets",
 	"logging":   "syslog, telemetry, fluentd, EKS audit logs, Grafana, Prometheus",
-	"ingress":   "router type (NGINX/Contour), idle timeout, TLS cert duration, Envoy resources",
+	"ingress":   "router type (NGINX/Contour/Envoy Gateway) and migration, idle timeout, TLS cert duration, Envoy resources",
 	"domain":    "rack domain and TLS toggle",
 	"storage":   "CSI drivers, EBS/EFS/Azure Files, registry and Elasticsearch disks",
 	"retention": "release retention policy",
@@ -2544,12 +2548,8 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		return errors.New("param 'fluentd_memory' must be a whole number of Mi or Gi, such as 200Mi or 1Gi")
 	}
 
-	if v, has := params["router_type"]; has && v != "" {
-		lower := strings.ToLower(v)
-		if lower != "nginx" && lower != "contour" {
-			return fmt.Errorf("param 'router_type' must be 'nginx' or 'contour'")
-		}
-		params["router_type"] = lower
+	if err := validateRouterParams(params, currentParams, provider); err != nil {
+		return err
 	}
 
 	effectiveRouterType := params["router_type"]
@@ -2596,7 +2596,7 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 	if currentRouterType == "" || currentRouterType == "null" {
 		currentRouterType = "nginx"
 	}
-	if params["router_type"] != "" && params["router_type"] != currentRouterType {
+	if params["router_type"] != "" && params["router_type"] != currentRouterType && (params["router_type"] == "contour" || routerTypeOf(currentParams["router_type"]) == "contour") {
 		fmt.Fprintf(os.Stderr, "WARNING: Changing router_type requires redeploying all apps.\n")
 		fmt.Fprintf(os.Stderr, "Apps will lose connectivity until their next deployment.\n")
 		if params["router_type"] == "contour" {
@@ -3604,6 +3604,14 @@ func Rack(rack sdk.Interface, c *stdcli.Context) error {
 		i.Add("NLB Internal", nlbi)
 	}
 
+	if s.Router != nil {
+		i.Add("Router Type", routerTypeLine(s.Router))
+
+		if status := routerStatusLines(s.Router); status != "" {
+			i.Add("Router Status", status)
+		}
+	}
+
 	i.Add("Status", s.Status)
 	i.Add("Version", s.Version)
 
@@ -3951,15 +3959,40 @@ func RackParamsSet(_ sdk.Interface, c *stdcli.Context) error {
 		return err
 	}
 	force, _ := c.Value("force").(bool)
+	req := newRouterRequest(params)
 	if err := validateAndMutateParams(params, r.Provider(), currentParams, force); err != nil {
 		return err
+	}
+
+	if req.needsRack() {
+		cl, err := r.Client()
+		if err != nil {
+			return fmt.Errorf("could not read the rack to check %s: %v", req.subject(), err)
+		}
+
+		s, err := cl.SystemGet()
+		if err != nil {
+			return fmt.Errorf("could not read the rack to check %s: %v", req.subject(), err)
+		}
+
+		if err := req.checkRack(s); err != nil {
+			return err
+		}
 	}
 
 	if err := r.UpdateParams(params); err != nil {
 		return err
 	}
 
-	return c.OK()
+	if err := c.OK(); err != nil {
+		return err
+	}
+
+	if req.Type == "envoy-gateway" && routerTypeOf(currentParams["router_type"]) != "envoy-gateway" {
+		fmt.Fprintln(c.Writer().Stderr, routerOptInNotice(params, currentParams))
+	}
+
+	return nil
 }
 
 func RackPs(rack sdk.Interface, c *stdcli.Context) error {
@@ -4186,6 +4219,17 @@ func RackUpdate(_ sdk.Interface, c *stdcli.Context) error {
 		}
 	}
 
+	if newVersion != "" && rack.VersionLessThan(newVersion, rack.EnvoyGatewayVersion) && !rack.VersionLessThan(currentVersion, rack.EnvoyGatewayVersion) {
+		if s.Router != nil && s.Router.Type == "" {
+			fmt.Fprintf(os.Stderr, "WARNING: could not read the rack router before the downgrade: %s\n", s.Router.Message)
+		}
+
+		currentParams, _ := r.Parameters()
+		if err := rack.RouterDowngradeError(newVersion, currentParams["router_type"], s.Router); err != nil {
+			return err
+		}
+	}
+
 	if !force && isVersionLessThan(newVersion, "3.26.1") && !isVersionLessThan(currentVersion, "3.26.1") {
 		if currentParams, pErr := r.Parameters(); pErr == nil && imdsRestricted(nil, currentParams) {
 			return fmt.Errorf(
@@ -4209,23 +4253,5 @@ func RackUpdate(_ sdk.Interface, c *stdcli.Context) error {
 }
 
 func isVersionLessThan(a, b string) bool {
-	partsA := strings.Split(strings.SplitN(a, "-", 2)[0], ".")
-	partsB := strings.Split(strings.SplitN(b, "-", 2)[0], ".")
-	if len(partsA) < 3 || len(partsB) < 3 {
-		return false
-	}
-	for i := 0; i < 3; i++ {
-		va, errA := strconv.Atoi(partsA[i])
-		vb, errB := strconv.Atoi(partsB[i])
-		if errA != nil || errB != nil {
-			return false
-		}
-		if va < vb {
-			return true
-		}
-		if va > vb {
-			return false
-		}
-	}
-	return false
+	return rack.VersionLessThan(a, b)
 }

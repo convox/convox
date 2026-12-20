@@ -618,6 +618,11 @@ variable "router_log_redact_params" {
   default = ""
 }
 
+variable "router_migration" {
+  type    = string
+  default = "auto"
+}
+
 variable "router_type" {
   type    = string
   default = "nginx"

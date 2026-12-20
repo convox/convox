@@ -79,5 +79,7 @@ module "router" {
   namespace                 = module.k8s.namespace
   region                    = var.region
   release                   = var.release
+  router_migration          = var.router_migration
+  router_type               = var.router_type
   whitelist                 = var.whitelist
 }

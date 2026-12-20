@@ -108,6 +108,11 @@ variable "router_type" {
   default = "nginx"
 }
 
+variable "router_migration" {
+  type    = string
+  default = "auto"
+}
+
 variable "contour_cpu_request" {
   type    = string
   default = "100m"

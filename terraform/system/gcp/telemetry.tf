@@ -28,6 +28,8 @@ locals {
     region                          = var.region
     release                         = var.release
     router_log_redact_params        = var.router_log_redact_params
+    router_migration                = var.router_migration
+    router_type                     = var.router_type
     router_user_snippets_disable    = var.router_user_snippets_disable
     settings                        = var.settings
     syslog                          = var.syslog
@@ -64,6 +66,8 @@ locals {
     region                          = "us-east1"
     release                         = ""
     router_log_redact_params        = ""
+    router_migration                = "auto"
+    router_type                     = "nginx"
     router_user_snippets_disable    = "false"
     settings                        = ""
     syslog                          = ""

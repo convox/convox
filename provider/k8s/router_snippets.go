@@ -11,6 +11,7 @@ import (
 
 	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/structs"
+	ae "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -90,6 +91,9 @@ func snippetError(messages []string) error {
 
 func (p *Provider) routerLacksSubsFilter() bool {
 	d, err := p.Cluster.AppsV1().Deployments(p.Namespace).Get(context.TODO(), "ingress-nginx", am.GetOptions{})
+	if ae.IsNotFound(err) {
+		return p.Provider != "local"
+	}
 	if err != nil {
 		return false
 	}

@@ -33,6 +33,7 @@ const (
 	AnnotationPdbDisabled           = "convox.com/pdb-disabled"
 	AnnotationPdbDisabledDeprecated = "convox.com/pdb-disbaled" // preserved for backward compat
 	AnnotationPdbMinAvailable       = "convox.com/pdb-minavailable"
+	AnnotationPrimaryContainer      = "convox.com/primary-container"
 )
 
 type DeployController struct {

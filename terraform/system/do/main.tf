@@ -60,6 +60,8 @@ module "rack" {
   registry_disk                = var.registry_disk
   release                      = local.release
   router_log_redact_params     = var.router_log_redact_params
+  router_migration             = var.router_migration
+  router_type                  = var.router_type
   router_user_snippets_disable = var.router_user_snippets_disable
   secret_key                   = var.secret_key
   syslog                       = var.syslog

@@ -505,6 +505,14 @@ func (p *Provider) Start() error {
 		go campaign("budget_accumulator", elect, p.runBudgetAccumulator)
 	}
 
+	if os.Getenv("TEST") != "true" && routerGatewayEnabled(p.Provider) {
+		elect := func(onStarted func(context.Context), onStopped func()) error {
+			return RunUsingLeaderElection(context.Background(), p.Namespace, routerGatewayLeaseName, p.Cluster, onStarted, onStopped)
+		}
+
+		go campaign("router_gateway", elect, p.runRouterGateway)
+	}
+
 	return log.Success()
 }
 

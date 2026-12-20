@@ -1424,9 +1424,25 @@ func (p *Provider) podVolume(app, from string) ac.Volume {
 func (p *Provider) processFromPod(pd ac.Pod) (*structs.Process, error) {
 	app := pd.ObjectMeta.Labels["app"]
 
-	c, err := primaryContainer(pd.Spec.Containers, pd.ObjectMeta.Labels["app"])
+	c, annotated, err := podPrimaryContainer(&pd)
 	if err != nil {
 		return nil, err
+	}
+
+	args := c.Args
+	statusName := app
+	if annotated {
+		args = nil
+		statusName = c.Name
+		for _, a := range c.Args {
+			if !strings.Contains(a, "\n") {
+				args = append(args, a)
+				continue
+			}
+			if n := len(args); n > 0 && strings.HasPrefix(args[n-1], "--") && !strings.Contains(args[n-1], "=") {
+				args = args[:n-1]
+			}
+		}
 	}
 
 	status := "unknown"
@@ -1469,7 +1485,7 @@ func (p *Provider) processFromPod(pd ac.Pod) (*structs.Process, error) {
 
 	var exitCode *int
 
-	if css := pd.Status.ContainerStatuses; len(css) > 0 && css[0].Name == app {
+	if css := pd.Status.ContainerStatuses; len(css) > 0 && css[0].Name == statusName {
 		if cs := css[0]; cs.State.Waiting != nil {
 			switch cs.State.Waiting.Reason {
 			case "CrashLoopBackOff":
@@ -1494,7 +1510,7 @@ func (p *Provider) processFromPod(pd ac.Pod) (*structs.Process, error) {
 	ps := &structs.Process{
 		Id:       pd.ObjectMeta.Name,
 		App:      app,
-		Command:  shellquote.Join(c.Args...),
+		Command:  shellquote.Join(args...),
 		Host:     pd.Status.PodIP,
 		Image:    c.Image,
 		Instance: pd.Spec.NodeName,

@@ -1,0 +1,74 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: api-ing-v1
+  namespace: rack-system
+  creationTimestamp: "2026-01-01T00:00:00Z"
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    cert-manager.io/duration: 2160h
+    convox.com/backend-protocol: https
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/rack-api
+    iam.amazonaws.com/role: arn:aws:iam::123456789012:role/rack-api
+    nginx.ingress.kubernetes.io/backend-protocol: https
+    nginx.ingress.kubernetes.io/proxy-read-timeout: "99999"
+    nginx.ingress.kubernetes.io/proxy-send-timeout: "99999"
+  labels:
+    system: convox
+    service: api
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - api.rack.example.org
+    secretName: api-certificate
+  rules:
+  - host: api.rack.example.org
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend:
+          service:
+            name: api
+            port:
+              number: 5443
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: kubernetes-ing-v1
+  namespace: rack-system
+  creationTimestamp: "2026-01-01T00:00:01Z"
+  annotations:
+    cert-manager.io/cluster-issuer: letsencrypt
+    cert-manager.io/duration: 2160h
+    eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/rack-api
+    iam.amazonaws.com/role: arn:aws:iam::123456789012:role/rack-api
+    nginx.ingress.kubernetes.io/use-regex: "true"
+  labels:
+    system: convox
+    service: api
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts:
+    - api.rack.example.org
+    secretName: api-certificate
+  rules:
+  - host: api.rack.example.org
+    http:
+      paths:
+      - path: /kubernetes/.*
+        pathType: ImplementationSpecific
+        backend:
+          service:
+            name: api
+            port:
+              number: 8001
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: api-certificate
+  namespace: rack-system
+type: kubernetes.io/tls

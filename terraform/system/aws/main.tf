@@ -374,6 +374,7 @@ module "rack" {
   vpc_id                                    = module.cluster.vpc
   vpa_enable                                = var.vpa_enable
   webhook_signing_key                       = var.webhook_signing_key
+  router_migration                          = var.router_migration
   router_type                               = var.router_type
   router_user_snippets_disable              = var.router_user_snippets_disable
   pod_security_standard                     = var.pod_security_standard

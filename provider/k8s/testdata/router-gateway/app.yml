@@ -1,0 +1,71 @@
+services:
+  web:
+    build: .
+    port: 3000
+  plain:
+    build: .
+    port: 3000
+    tls:
+      redirect: false
+  sticky:
+    build: .
+    port: 3000
+    sticky: true
+  wl:
+    build: .
+    port: 3000
+    whitelist: 10.0.0.0/8,192.168.0.0/16
+  slow:
+    build: .
+    port: 3000
+    timeout: 120
+  secure:
+    build: .
+    port: https:3000
+  rpc:
+    build: .
+    port: grpc:50051
+  rpcs:
+    build: .
+    port: grpcs:50051
+  dom:
+    build: .
+    port: 3000
+    domain:
+      - a.example.com
+      - "*.example.net"
+  certid:
+    build: .
+    port: 3000
+    domain: b.example.com
+    certificate:
+      id: my-cert
+  inner:
+    build: .
+    port: 3000
+    internalRouter: true
+    domain: c.example.io
+  many:
+    build: .
+    port: 3000
+    domain:
+      - d01.example.com
+      - d02.example.com
+      - d03.example.com
+      - d04.example.com
+      - d05.example.com
+      - d06.example.com
+      - d07.example.com
+      - d08.example.com
+      - d09.example.com
+      - d10.example.com
+      - d11.example.com
+      - d12.example.com
+      - d13.example.com
+      - d14.example.com
+      - d15.example.com
+      - d16.example.com
+      - d17.example.com
+      - d18.example.com
+      - d19.example.com
+      - d20.example.com

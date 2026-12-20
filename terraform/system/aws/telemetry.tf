@@ -156,6 +156,7 @@ locals {
     releases_to_retain_after_active           = var.releases_to_retain_after_active
     releases_to_retain_task_run_interval_hour = var.releases_to_retain_task_run_interval_hour
     router_log_redact_params                  = var.router_log_redact_params
+    router_migration                          = var.router_migration
     router_type                               = var.router_type
     router_user_snippets_disable              = var.router_user_snippets_disable
     sandbox_runtime_classes                   = var.sandbox_runtime_classes
@@ -337,6 +338,7 @@ locals {
     releases_to_retain_after_active           = "0"
     releases_to_retain_task_run_interval_hour = "24"
     router_log_redact_params                  = ""
+    router_migration                          = "auto"
     router_type                               = "nginx"
     router_user_snippets_disable              = "false"
     sandbox_runtime_classes                   = ""

@@ -29,6 +29,8 @@ module "rack" {
   release                      = local.release
   registry_disk                = var.registry_disk
   router_log_redact_params     = var.router_log_redact_params
+  router_migration             = var.router_migration
+  router_type                  = var.router_type
   router_user_snippets_disable = var.router_user_snippets_disable
   syslog                       = var.syslog
   syslog_tls_verify            = var.syslog_tls_verify

@@ -13,7 +13,7 @@
 	</filter>
 %{ if redact_mode != "" ~}
 
-	<filter rack.*.app.system.service.ingress-nginx rack.*.app.system.service.ingress-nginx-internal>
+	<filter rack.*.app.system.service.ingress-nginx rack.*.app.system.service.ingress-nginx-internal rack.*.app.system.service.envoy-gateway rack.*.app.system.service.envoy-gateway-internal>
 		@type record_modifier
 %{ if redact_mode == "all" ~}
 		prepare_value @r = /([?&#"])([^=&?#"\s]+)=[^&#"\s]*/; @f = lambda { |s| (s.is_a?(String) && s.include?("=")) ? s.gsub(@r, '\1\2=FILTERED') : s }

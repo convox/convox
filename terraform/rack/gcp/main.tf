@@ -79,5 +79,7 @@ module "router" {
   network                   = var.network
   nginx_additional_config   = var.nginx_additional_config
   release                   = var.release
+  router_migration          = var.router_migration
+  router_type               = var.router_type
   whitelist                 = var.whitelist
 }
