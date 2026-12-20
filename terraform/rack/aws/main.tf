@@ -159,6 +159,7 @@ module "router" {
   whitelist                 = var.whitelist
   lbc_helm_id               = var.lbc_helm_id
   cluster_helm_ids          = var.cluster_helm_ids
+  router_migration          = var.router_migration
   router_type               = var.router_type
   contour_cpu_request       = var.contour_cpu_request
   contour_memory_request    = var.contour_memory_request

@@ -189,8 +189,13 @@ func InstallTerraform(c *stdcli.Context, provider, name, version string, options
 		return err
 	}
 
-	if err := t.reconcileBeforeApply(version, vars); err != nil {
+	notice, err := t.reconcileBeforeApply(version, vars)
+	if err != nil {
 		return err
+	}
+
+	if notice != "" {
+		defer fmt.Fprint(os.Stderr, notice)
 	}
 
 	if err := t.apply(); err != nil {
@@ -427,8 +432,13 @@ func (t Terraform) UpdateParams(params map[string]string) error {
 		return err
 	}
 
-	if err := t.reconcileBeforeApply(release, vars); err != nil {
+	notice, err := t.reconcileBeforeApply(release, vars)
+	if err != nil {
 		return err
+	}
+
+	if notice != "" {
+		defer fmt.Fprint(os.Stderr, notice)
 	}
 
 	if rotate {
@@ -449,6 +459,8 @@ func (t Terraform) UpdateParams(params map[string]string) error {
 }
 
 func (t Terraform) UpdateVersion(version string, force bool) error {
+	current := ""
+
 	if version != "" && !force {
 		r, err := t.Client()
 		if err != nil {
@@ -458,15 +470,22 @@ func (t Terraform) UpdateVersion(version string, force bool) error {
 		if err != nil {
 			return err
 		}
+		current = s.Version
 		if err := isSkippingMinor(s.Version, version); err != nil {
 			return err
 		}
 
-		if versionLessThan(version, s.Version) {
+		if VersionLessThan(version, s.Version) {
 			vars, vErr := t.vars()
 			if vErr == nil && vars["router_type"] == "contour" {
 				return fmt.Errorf("cannot downgrade to %s while router_type=contour is set", version)
 			}
+		}
+	}
+
+	if version != "" && VersionLessThan(version, EnvoyGatewayVersion) && !VersionLessThan(current, EnvoyGatewayVersion) {
+		if err := t.checkRouterDowngrade(version); err != nil {
+			return err
 		}
 	}
 
@@ -483,8 +502,13 @@ func (t Terraform) UpdateVersion(version string, force bool) error {
 		return err
 	}
 
-	if err := t.reconcileBeforeApply(version, vars); err != nil {
+	notice, err := t.reconcileBeforeApply(version, vars)
+	if err != nil {
 		return err
+	}
+
+	if notice != "" {
+		defer fmt.Fprint(os.Stderr, notice)
 	}
 
 	if err := t.apply(); err != nil {
@@ -592,12 +616,17 @@ func (t Terraform) moduleVarNames() (map[string]bool, error) {
 // reconcileBeforeApply runs the pre-apply reconcilers. Every path that reaches
 // apply() must go through here: install, param update, and version update all
 // mutate a live rack, and a path that skips this silently loses the reconcilers.
-func (t Terraform) reconcileBeforeApply(release string, vars map[string]string) error {
+func (t Terraform) reconcileBeforeApply(release string, vars map[string]string) (string, error) {
 	if err := t.reconcileVarsWithModule(release); err != nil {
-		return err
+		return "", err
 	}
 
-	return t.reconcileEKSNodeGroupDesired(t.varsAfterModuleReconcile(vars))
+	notice, err := t.reconcileRouterMigration(release)
+	if err != nil {
+		return "", err
+	}
+
+	return notice, t.reconcileEKSNodeGroupDesired(t.varsAfterModuleReconcile(vars))
 }
 
 // varsAfterModuleReconcile returns the variables reconcileVarsWithModule left on disk,
@@ -1566,23 +1595,4 @@ func terraformWriteTemplate(filename, version string, params map[string]interfac
 	}
 
 	return nil
-}
-
-func versionLessThan(a, b string) bool {
-	pa := strings.Split(strings.SplitN(a, "-", 2)[0], ".")
-	pb := strings.Split(strings.SplitN(b, "-", 2)[0], ".")
-	if len(pa) < 3 || len(pb) < 3 {
-		return false
-	}
-	for i := 0; i < 3; i++ {
-		va, _ := strconv.Atoi(pa[i])
-		vb, _ := strconv.Atoi(pb[i])
-		if va < vb {
-			return true
-		}
-		if va > vb {
-			return false
-		}
-	}
-	return false
 }

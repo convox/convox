@@ -183,7 +183,7 @@ func TestValidateRouterSnippets_SubsFilterRouterImage(t *testing.T) {
 		{"upstream 1.12", []*appsv1.Deployment{routerDeployment("system", "registry.k8s.io/ingress-nginx/controller:v1.12.6@sha256:abc")}, false},
 		{"upstream 1.13", []*appsv1.Deployment{routerDeployment("system", "registry.k8s.io/ingress-nginx/controller:v1.13.0")}, true},
 		{"unknown image", []*appsv1.Deployment{routerDeployment("system", "example.com/custom/nginx:1")}, false},
-		{"no router deployment", nil, false},
+		{"no router deployment", nil, true},
 		{"no system container", []*appsv1.Deployment{routerDeployment("controller", convoxRouterImage)}, false},
 	}
 

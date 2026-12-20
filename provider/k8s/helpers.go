@@ -235,6 +235,19 @@ func primaryContainer(cs []ac.Container, app string) (*ac.Container, error) {
 	return &(cs[0]), nil
 }
 
+func podPrimaryContainer(pd *ac.Pod) (*ac.Container, bool, error) {
+	if name := pd.Annotations[AnnotationPrimaryContainer]; name != "" {
+		for i := range pd.Spec.Containers {
+			if pd.Spec.Containers[i].Name == name {
+				return &pd.Spec.Containers[i], true, nil
+			}
+		}
+	}
+
+	c, err := primaryContainer(pd.Spec.Containers, pd.Labels["app"])
+	return c, false, err
+}
+
 func systemVolume(v string) bool {
 	switch v {
 	case "/cgroup/":

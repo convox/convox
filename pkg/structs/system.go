@@ -15,6 +15,39 @@ type System struct {
 	Status         string            `json:"status"`
 	Type           string            `json:"type"`
 	Version        string            `json:"version"`
+	Router         *SystemRouter     `json:"router,omitempty"`
+}
+
+type SystemRouter struct {
+	Type      string                `json:"type"`
+	Migration string                `json:"migration,omitempty"`
+	Gateways  []SystemRouterGateway `json:"gateways,omitempty"`
+	Blocked   []string              `json:"blocked,omitempty"`
+	Warnings  []string              `json:"warnings,omitempty"`
+	Message   string                `json:"message,omitempty"`
+}
+
+type SystemRouterGateway struct {
+	Name        string `json:"name"`
+	Serving     string `json:"serving"`
+	RoutesReady int    `json:"routes-ready"`
+	RoutesTotal int    `json:"routes-total"`
+	Blocked     int    `json:"blocked"`
+}
+
+// ServingEnvoyGateway reports whether every router Service that exists selects Envoy Gateway.
+func (r *SystemRouter) ServingEnvoyGateway() bool {
+	if r == nil || len(r.Gateways) == 0 {
+		return false
+	}
+
+	for _, g := range r.Gateways {
+		if g.Serving != "envoy-gateway" {
+			return false
+		}
+	}
+
+	return true
 }
 
 type SystemInstallOptions struct {

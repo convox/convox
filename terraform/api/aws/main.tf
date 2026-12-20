@@ -85,7 +85,7 @@ module "k8s" {
     KEDA_ENABLED                              = var.keda_enable
     VPA_ENABLED                               = var.vpa_enable
     FEATURE_GATES                             = var.api_feature_gates
-    ROUTER_TYPE                               = var.router_type
+    ROUTER_TYPE                               = var.router_type == "contour" ? "contour" : "nginx"
     PROXY_PROTOCOL                            = var.proxy_protocol
     POD_IMDS_BLOCK_ENABLED                    = var.pod_imds_block_enabled
     BUILD_IMDS_BLOCK_ENABLED                  = var.build_imds_block_enabled

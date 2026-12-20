@@ -58,6 +58,16 @@ variable "replicas_max" {
   default = 10
 }
 
+variable "router_migration" {
+  type    = string
+  default = "auto"
+}
+
+variable "router_type" {
+  type    = string
+  default = "nginx"
+}
+
 variable "set_priority_class" {
   default = true
 }

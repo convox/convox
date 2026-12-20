@@ -1,0 +1,114 @@
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: app-a
+  creationTimestamp: "2026-01-01T00:00:00Z"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts: [shop.example.com]
+    secretName: cert-web
+  rules:
+  - host: shop.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: web, port: {number: 3000}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: web
+  namespace: app-b
+  creationTimestamp: "2026-02-01T00:00:00Z"
+spec:
+  ingressClassName: nginx
+  tls:
+  - hosts: [shop.example.com]
+    secretName: cert-web
+  rules:
+  - host: shop.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: web, port: {number: 3000}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: x
+  namespace: app-d
+  creationTimestamp: "2026-03-01T00:00:00Z"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: tie.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: x, port: {number: 3000}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: x
+  namespace: app-c
+  creationTimestamp: "2026-03-01T00:00:00Z"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: tie.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: x, port: {number: 3000}}}
+---
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: odd
+  namespace: app-e
+  creationTimestamp: "2026-04-01T00:00:00Z"
+spec:
+  ingressClassName: nginx
+  rules:
+  - host: "10.1.2.3"
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: odd, port: {number: 3000}}}
+  - host: "*"
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: odd, port: {number: 3000}}}
+  - host: "a.*.example.com"
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: odd, port: {number: 3000}}}
+  - host: under_score.example.com
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: odd, port: {number: 3000}}}
+  - host: Shop.Example.ORG.
+    http:
+      paths:
+      - pathType: ImplementationSpecific
+        backend: {service: {name: odd, port: {number: 3000}}}
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cert-web
+  namespace: app-a
+type: kubernetes.io/tls
+---
+apiVersion: v1
+kind: Secret
+metadata:
+  name: cert-web
+  namespace: app-b
+type: kubernetes.io/tls
