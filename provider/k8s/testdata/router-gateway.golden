@@ -57,6 +57,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -91,6 +92,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -125,6 +127,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -159,6 +162,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -193,6 +197,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -227,6 +232,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -261,6 +267,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -292,6 +299,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: GRPCRoute
@@ -323,6 +331,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: GRPCRoute
@@ -357,6 +366,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -391,6 +401,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -435,6 +446,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -469,6 +481,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -503,6 +516,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -2601,6 +2615,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -2635,6 +2650,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -2846,6 +2862,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -2981,6 +2998,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3015,6 +3033,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3049,6 +3068,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3363,6 +3383,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3499,6 +3520,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3533,6 +3555,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3567,6 +3590,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3601,6 +3625,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3635,6 +3660,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3964,6 +3990,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -3998,6 +4025,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -4032,6 +4060,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute
@@ -4066,6 +4095,7 @@ spec:
     retryOn:
       triggers:
       - connect-failure
+      - refused-stream
   targetRefs:
   - group: gateway.networking.k8s.io
     kind: HTTPRoute

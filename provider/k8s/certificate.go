@@ -35,25 +35,27 @@ func (*Provider) CertificateApply(_, _ string, _ int, _ string) error {
 }
 
 func (p *Provider) CertificateCreate(pub, key string, opts structs.CertificateCreateOptions) (*structs.Certificate, error) {
-	s, err := p.Cluster.CoreV1().Secrets(p.Namespace).Create(
-		context.TODO(),
-		&ac.Secret{
-			ObjectMeta: am.ObjectMeta{
-				GenerateName: "cert-",
-				Labels: map[string]string{
-					"system": "convox",
-					"rack":   p.Name,
-					"type":   "certificate",
-				},
+	secret := &ac.Secret{
+		ObjectMeta: am.ObjectMeta{
+			GenerateName: "cert-",
+			Labels: map[string]string{
+				"system": "convox",
+				"rack":   p.Name,
+				"type":   "certificate",
 			},
-			Data: map[string][]byte{
-				"tls.crt": []byte(fmt.Sprintf("%s\n%s", pub, common.DefaultString(opts.Chain, ""))),
-				"tls.key": []byte(key),
-			},
-			Type: "kubernetes.io/tls",
 		},
-		am.CreateOptions{},
-	)
+		Data: map[string][]byte{
+			"tls.crt": []byte(fmt.Sprintf("%s\n%s", pub, common.DefaultString(opts.Chain, ""))),
+			"tls.key": []byte(key),
+		},
+		Type: "kubernetes.io/tls",
+	}
+
+	if _, err := p.certificateFromSecret(secret); err != nil {
+		return nil, errors.WithStack(structs.ErrBadRequest("invalid certificate"))
+	}
+
+	s, err := p.Cluster.CoreV1().Secrets(p.Namespace).Create(context.TODO(), secret, am.CreateOptions{})
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -67,6 +69,19 @@ func (p *Provider) CertificateCreate(pub, key string, opts structs.CertificateCr
 }
 
 func (p *Provider) CertificateDelete(id string) error {
+	s, err := p.Cluster.CoreV1().Secrets(p.Namespace).Get(context.TODO(), id, am.GetOptions{})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	if s.Type != ac.SecretTypeTLS {
+		return errors.WithStack(kerr.NewNotFound(ac.Resource("secrets"), id))
+	}
+
+	if routerGatewayOwnedSecret(s, true) {
+		return errors.WithStack(structs.ErrBadRequest("certificate %s belongs to the router", id))
+	}
+
 	if err := p.Cluster.CoreV1().Secrets(p.Namespace).Delete(context.TODO(), id, am.DeleteOptions{}); err != nil {
 		return errors.WithStack(err)
 	}
@@ -259,7 +274,7 @@ func (p *Provider) certFromNamespace(ns ac.Namespace) (structs.Certificates, err
 
 		c, err := p.certificateFromSecret(&s)
 		if err != nil {
-			return nil, errors.WithStack(err)
+			continue
 		}
 
 		cs = append(cs, *c)
@@ -276,7 +291,7 @@ func (*Provider) certificateFromSecret(s *ac.Secret) (*structs.Certificate, erro
 
 	pb, _ := pem.Decode(crt)
 
-	if pb.Type != "CERTIFICATE" {
+	if pb == nil || pb.Type != "CERTIFICATE" {
 		return nil, errors.WithStack(fmt.Errorf("invalid certificate: %s", s.ObjectMeta.Name))
 	}
 

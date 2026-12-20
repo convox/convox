@@ -1355,7 +1355,7 @@ func TestTranslatePolicies(t *testing.T) {
 		require.Equal(t, []interface{}{map[string]interface{}{"group": "gateway.networking.k8s.io", "kind": "HTTPRoute", "name": "web-https"}}, rgAt(t, b, "spec.targetRefs"))
 		require.Equal(t, map[string]interface{}{"tcp": map[string]interface{}{"connectTimeout": "60s"}, "http": map[string]interface{}{
 			"requestTimeout": "0s", "streamIdleTimeout": "60s", "connectionIdleTimeout": "1s"}}, rgAt(t, b, "spec.timeout"))
-		require.Equal(t, map[string]interface{}{"numRetries": int64(2), "retryOn": map[string]interface{}{"triggers": []interface{}{"connect-failure"}}}, rgAt(t, b, "spec.retry"))
+		require.Equal(t, map[string]interface{}{"numRetries": int64(2), "retryOn": map[string]interface{}{"triggers": []interface{}{"connect-failure", "refused-stream"}}}, rgAt(t, b, "spec.retry"))
 		require.Equal(t, map[string]interface{}{"maxConnections": cb, "maxPendingRequests": cb, "maxParallelRequests": cb}, rgAt(t, b, "spec.circuitBreaker"))
 		require.Equal(t, []interface{}{map[string]interface{}{"type": "websocket"}, map[string]interface{}{"type": "spdy/3.1"}}, rgAt(t, b, "spec.httpUpgrade"))
 		require.Nil(t, rgAt(t, b, "spec.requestBuffer"))
@@ -1563,5 +1563,319 @@ func BenchmarkTranslateIngresses(b *testing.B) {
 		if len(plan.Ingresses) != 2000 {
 			b.Fatalf("translated %d Ingresses", len(plan.Ingresses))
 		}
+	}
+}
+
+func rgCertificateIngress(name string, sec int, tls []networkingv1.IngressTLS, hosts ...string) *networkingv1.Ingress {
+	ing := passTestIngress("rack-myapp", name, "nginx", hosts[0], nil)
+	ing.CreationTimestamp = am.NewTime(time.Date(2026, 1, 1, 0, 0, sec, 0, time.UTC))
+	for _, host := range hosts[1:] {
+		rule := *ing.Spec.Rules[0].DeepCopy()
+		rule.Host = host
+		ing.Spec.Rules = append(ing.Spec.Rules, rule)
+	}
+	ing.Spec.TLS = tls
+	return ing
+}
+
+func rgCertificateEnv(now time.Time, certs map[string]*gatewayCertificate) gatewayEnv {
+	return gatewayEnv{
+		RackNamespace: "rack-system",
+		Now:           now,
+		SecretExists:  func(namespace, name string) bool { _, ok := certs[namespace+"/"+name]; return ok },
+		Certificate:   func(namespace, name string) *gatewayCertificate { return certs[namespace+"/"+name] },
+		SecretCopy:    func(namespace, name string) string { return name + "-envoy-tls" },
+		ExternalName:  func(namespace, service string) string { return "" },
+	}
+}
+
+func TestTranslateUnusableCertificate(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	gateway := func(section string) map[string]interface{} {
+		return map[string]interface{}{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "router", "namespace": "rack-system", "sectionName": section}
+	}
+	listenerSet := map[string]interface{}{"group": "gateway.networking.k8s.io", "kind": "ListenerSet", "name": listenerSetName("router", "a.example.com"), "sectionName": "https"}
+	tlsA := []networkingv1.IngressTLS{{Hosts: []string{"a.example.com"}, SecretName: "cert-a"}}
+	ings := []*networkingv1.Ingress{rgCertificateIngress("web", 1, tlsA, "a.example.com")}
+
+	for _, tt := range []struct {
+		name    string
+		cert    *gatewayCertificate
+		usable  bool
+		missing bool
+		line    string
+	}{
+		{name: "usable", cert: &gatewayCertificate{Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), Names: []string{"a.example.com"}}, usable: true},
+		{name: "expires at the pass time", cert: &gatewayCertificate{Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now, Names: []string{"a.example.com"}}, usable: true},
+		{name: "valid from the pass time", cert: &gatewayCertificate{Valid: true, NotBefore: now, NotAfter: now.Add(time.Hour), Names: []string{"a.example.com"}}, usable: true},
+		{name: "no record", usable: true},
+		{name: "expired", cert: &gatewayCertificate{Valid: true, NotBefore: now.Add(-2 * time.Hour), NotAfter: now.Add(-time.Second), Names: []string{"a.example.com"}}, missing: true,
+			line: "certificate cert-a for a.example.com has expired: served with the default certificate"},
+		{name: "not yet valid", cert: &gatewayCertificate{Valid: true, NotBefore: now.Add(time.Second), NotAfter: now.Add(time.Hour), Names: []string{"a.example.com"}}, missing: true,
+			line: "certificate cert-a for a.example.com is not valid: served with the default certificate"},
+		{name: "not valid", cert: &gatewayCertificate{}, missing: true,
+			line: "certificate cert-a for a.example.com is not valid: served with the default certificate"},
+		{name: "expired and not valid", cert: &gatewayCertificate{NotAfter: now.Add(-time.Hour)}, missing: true,
+			line: "certificate cert-a for a.example.com is not valid: served with the default certificate"},
+		{name: "valid for another hostname", cert: &gatewayCertificate{Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), Names: []string{"b.example.com"}}},
+		{name: "expired for another hostname", cert: &gatewayCertificate{Valid: true, NotBefore: now.Add(-2 * time.Hour), NotAfter: now.Add(-time.Hour), Names: []string{"b.example.com"}}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			certs := map[string]*gatewayCertificate{"rack-myapp/cert-a": tt.cert}
+			env := rgCertificateEnv(now, certs)
+			if tt.cert == nil {
+				env.Certificate = func(string, string) *gatewayCertificate { return nil }
+			}
+
+			plan := translateIngresses(ings, env)
+			require.Equal(t, plan, translateIngresses(ings, env))
+
+			https := rgObject(t, plan, "HTTPRoute", "rack-myapp", "web-https")
+			redirect := rgObject(t, plan, "HTTPRoute", "rack-myapp", "web-redirect")
+			require.Equal(t, []interface{}{"a.example.com"}, rgAt(t, redirect, "spec.hostnames"))
+			require.Equal(t, map[string]interface{}{"scheme": "https", "statusCode": int64(308)}, rgAt(t, redirect, "spec.rules[0].filters[0].requestRedirect"))
+			require.Nil(t, rgFind(plan, "HTTPRoute", "rack-myapp", "web-http"))
+
+			res := rgResult(t, plan, "rack-myapp", "web")
+			require.Equal(t, []string{"web-https"}, res.Routes)
+			require.Empty(t, res.Blocked)
+
+			hosts, blocked := gatewayHostnames(ings, env)
+			require.Empty(t, blocked)
+			host := hosts["router/a.example.com"]
+
+			if tt.usable {
+				require.Equal(t, []interface{}{listenerSet}, rgAt(t, https, "spec.parentRefs"))
+				ls := rgObject(t, plan, "ListenerSet", "rack-myapp", listenerSetName("router", "a.example.com"))
+				require.Equal(t, "cert-a-envoy-tls", rgAt(t, ls, "spec.listeners[0].tls.certificateRefs[0].name"))
+				require.Empty(t, res.Warnings)
+				require.Equal(t, &gatewayHost{Gateway: "router", Hostname: "a.example.com", Namespace: "rack-myapp", Owner: "rack-myapp/web", Secret: "cert-a", Copy: "cert-a-envoy-tls"}, host)
+				return
+			}
+
+			require.Equal(t, []interface{}{gateway("https")}, rgAt(t, https, "spec.parentRefs"))
+			require.Nil(t, rgFind(plan, "ListenerSet", "rack-myapp", listenerSetName("router", "a.example.com")))
+			require.Equal(t, 0, rgKindCount(plan, "ListenerSet"))
+
+			if tt.missing {
+				require.Equal(t, []string{tt.line}, res.Warnings)
+				require.Equal(t, &gatewayHost{Gateway: "router", Hostname: "a.example.com", Namespace: "rack-myapp", Owner: "rack-myapp/web", Missing: "cert-a"}, host)
+				return
+			}
+
+			require.Empty(t, res.Warnings)
+			require.Equal(t, &gatewayHost{Gateway: "router", Hostname: "a.example.com", Namespace: "rack-myapp", Owner: "rack-myapp/web", Default: true}, host)
+		})
+	}
+}
+
+func TestTranslateCertificateHostnameCoverage(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	record := func(cn string, names ...string) *gatewayCertificate {
+		return &gatewayCertificate{Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), Names: names, CommonName: cn}
+	}
+
+	for _, tt := range []struct {
+		name   string
+		host   string
+		cert   *gatewayCertificate
+		covers bool
+	}{
+		{"exact name", "a.example.com", record("", "a.example.com"), true},
+		{"name in another case", "a.example.com", record("", "A.Example.COM"), true},
+		{"one of several names", "a.example.com", record("", "b.example.com", "a.example.com"), true},
+		{"wildcard name", "a.example.com", record("", "*.example.com"), true},
+		{"wildcard name one label only", "a.b.example.com", record("", "*.example.com"), false},
+		{"wildcard name does not cover the apex", "example.com", record("", "*.example.com"), false},
+		{"wildcard host against a wildcard name", "*.example.com", record("", "*.example.com"), true},
+		{"wildcard host against a single name", "*.example.com", record("", "a.example.com"), false},
+		{"other name", "a.example.com", record("", "b.example.com"), false},
+		{"common name without names", "a.example.com", record("a.example.com"), true},
+		{"wildcard common name without names", "a.example.com", record("*.example.com"), true},
+		{"other common name without names", "a.example.com", record("b.example.com"), false},
+		{"common name ignored beside names", "a.example.com", record("a.example.com", "b.example.com"), false},
+		{"no names", "a.example.com", record(""), false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			ings := []*networkingv1.Ingress{rgCertificateIngress("web", 1, []networkingv1.IngressTLS{{Hosts: []string{tt.host}, SecretName: "cert-a"}}, tt.host)}
+			env := rgCertificateEnv(now, map[string]*gatewayCertificate{"rack-myapp/cert-a": tt.cert})
+
+			plan := translateIngresses(ings, env)
+			ls := rgFind(plan, "ListenerSet", "rack-myapp", listenerSetName("router", tt.host))
+			require.Equal(t, tt.covers, ls != nil)
+			require.Empty(t, rgResult(t, plan, "rack-myapp", "web").Warnings)
+			require.Empty(t, rgResult(t, plan, "rack-myapp", "web").Blocked)
+
+			hosts, _ := gatewayHostnames(ings, env)
+			require.Equal(t, !tt.covers, hosts["router/"+tt.host].Default)
+		})
+	}
+}
+
+func TestTranslateCertificateCoversOneOfTwoHosts(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	gateway := map[string]interface{}{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "router", "namespace": "rack-system", "sectionName": "https"}
+	listenerSet := map[string]interface{}{"group": "gateway.networking.k8s.io", "kind": "ListenerSet", "name": listenerSetName("router", "a.example.com"), "sectionName": "https"}
+
+	tls := []networkingv1.IngressTLS{{Hosts: []string{"a.example.com", "web.rack.example.org"}, SecretName: "cert-a"}}
+	ings := []*networkingv1.Ingress{rgCertificateIngress("web", 1, tls, "a.example.com", "web.rack.example.org")}
+	env := rgCertificateEnv(now, map[string]*gatewayCertificate{
+		"rack-myapp/cert-a": {Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), Names: []string{"a.example.com"}},
+	})
+
+	plan := translateIngresses(ings, env)
+
+	require.Equal(t, 1, rgKindCount(plan, "ListenerSet"))
+	ls := rgObject(t, plan, "ListenerSet", "rack-myapp", listenerSetName("router", "a.example.com"))
+	require.Equal(t, "cert-a-envoy-tls", rgAt(t, ls, "spec.listeners[0].tls.certificateRefs[0].name"))
+
+	https := rgObject(t, plan, "HTTPRoute", "rack-myapp", "web-https")
+	require.Equal(t, []interface{}{"a.example.com", "web.rack.example.org"}, rgAt(t, https, "spec.hostnames"))
+	require.Equal(t, []interface{}{listenerSet, gateway}, rgAt(t, https, "spec.parentRefs"))
+	require.Equal(t, []interface{}{"a.example.com", "web.rack.example.org"}, rgAt(t, rgObject(t, plan, "HTTPRoute", "rack-myapp", "web-redirect"), "spec.hostnames"))
+	require.Nil(t, rgFind(plan, "HTTPRoute", "rack-myapp", "web-http"))
+
+	res := rgResult(t, plan, "rack-myapp", "web")
+	require.Empty(t, res.Warnings)
+	require.Empty(t, res.Blocked)
+
+	hosts, _ := gatewayHostnames(ings, env)
+	require.Equal(t, &gatewayHost{Gateway: "router", Hostname: "a.example.com", Namespace: "rack-myapp", Owner: "rack-myapp/web", Secret: "cert-a", Copy: "cert-a-envoy-tls"}, hosts["router/a.example.com"])
+	require.Equal(t, &gatewayHost{Gateway: "router", Hostname: "web.rack.example.org", Namespace: "rack-myapp", Owner: "rack-myapp/web", Default: true}, hosts["router/web.rack.example.org"])
+}
+
+func TestTranslateCertificatePrecedence(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	usable := &gatewayCertificate{Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), Names: []string{"a.example.com"}}
+	expired := &gatewayCertificate{Valid: true, NotBefore: now.Add(-2 * time.Hour), NotAfter: now.Add(-time.Hour), Names: []string{"a.example.com"}}
+	uncovered := &gatewayCertificate{Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Hour), Names: []string{"b.example.com"}}
+
+	pair := func(older, newer *gatewayCertificate) (gatewayPlan, map[string]*gatewayHost) {
+		first := rgCertificateIngress("first", 1, []networkingv1.IngressTLS{{Hosts: []string{"a.example.com"}, SecretName: "cert-first"}}, "a.example.com")
+		second := rgCertificateIngress("second", 2, []networkingv1.IngressTLS{{Hosts: []string{"a.example.com"}, SecretName: "cert-second"}}, "a.example.com")
+		second.Spec.Rules[0].HTTP.Paths[0].Path = "/second"
+
+		ings := []*networkingv1.Ingress{second, first}
+		env := rgCertificateEnv(now, map[string]*gatewayCertificate{"rack-myapp/cert-first": older, "rack-myapp/cert-second": newer})
+		hosts, _ := gatewayHostnames(ings, env)
+
+		return translateIngresses(ings, env), hosts
+	}
+
+	certificate := func(t *testing.T, plan gatewayPlan) string {
+		t.Helper()
+		ls := rgObject(t, plan, "ListenerSet", "rack-myapp", listenerSetName("router", "a.example.com"))
+		name, ok := rgAt(t, ls, "spec.listeners[0].tls.certificateRefs[0].name").(string)
+		require.True(t, ok)
+		return name
+	}
+
+	for _, tt := range []struct {
+		name         string
+		older, newer *gatewayCertificate
+		want         string
+	}{
+		{"expired on the older ingress", expired, usable, "cert-second-envoy-tls"},
+		{"uncovering on the older ingress", uncovered, usable, "cert-second-envoy-tls"},
+		{"expired on the newer ingress", usable, expired, "cert-first-envoy-tls"},
+		{"uncovering on the newer ingress", usable, uncovered, "cert-first-envoy-tls"},
+		{"usable on both", usable, usable, "cert-first-envoy-tls"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			plan, hosts := pair(tt.older, tt.newer)
+
+			require.Equal(t, tt.want, certificate(t, plan))
+			require.Equal(t, "rack-myapp/first", hosts["router/a.example.com"].Owner)
+			require.Empty(t, hosts["router/a.example.com"].Missing)
+			for _, name := range []string{"first", "second"} {
+				require.Empty(t, rgResult(t, plan, "rack-myapp", name).Warnings, name)
+				require.Empty(t, rgResult(t, plan, "rack-myapp", name).Blocked, name)
+			}
+		})
+	}
+
+	t.Run("expired on both", func(t *testing.T) {
+		plan, hosts := pair(expired, expired)
+		require.Equal(t, 0, rgKindCount(plan, "ListenerSet"))
+		require.Equal(t, "cert-first", hosts["router/a.example.com"].Missing)
+		require.Equal(t, []string{"certificate cert-first for a.example.com has expired: served with the default certificate"}, rgResult(t, plan, "rack-myapp", "first").Warnings)
+		require.Equal(t, []string{"certificate cert-second for a.example.com has expired: served with the default certificate"}, rgResult(t, plan, "rack-myapp", "second").Warnings)
+	})
+}
+
+func TestTranslateCertificatePassTime(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	certs := map[string]*gatewayCertificate{
+		"rack-myapp/cert-a": {Valid: true, NotBefore: now.Add(-time.Hour), NotAfter: now.Add(time.Minute), Names: []string{"a.example.com"}},
+	}
+	ings := []*networkingv1.Ingress{rgCertificateIngress("web", 1, []networkingv1.IngressTLS{{Hosts: []string{"a.example.com"}, SecretName: "cert-a"}}, "a.example.com")}
+
+	before := translateIngresses(ings, rgCertificateEnv(now, certs))
+	after := translateIngresses(ings, rgCertificateEnv(now.Add(2*time.Minute), certs))
+
+	require.Equal(t, 1, rgKindCount(before, "ListenerSet"))
+	require.Empty(t, rgResult(t, before, "rack-myapp", "web").Warnings)
+	require.Equal(t, 0, rgKindCount(after, "ListenerSet"))
+	require.Equal(t, []string{"certificate cert-a for a.example.com has expired: served with the default certificate"}, rgResult(t, after, "rack-myapp", "web").Warnings)
+	require.Equal(t, after, translateIngresses(ings, rgCertificateEnv(now.Add(2*time.Minute), certs)))
+}
+
+func TestTranslateCertificateChainWindow(t *testing.T) {
+	now := time.Date(2026, 12, 19, 12, 0, 0, 0, time.UTC)
+	gateway := map[string]interface{}{"group": "gateway.networking.k8s.io", "kind": "Gateway", "name": "router", "namespace": "rack-system", "sectionName": "https"}
+	ings := []*networkingv1.Ingress{rgCertificateIngress("web", 1, []networkingv1.IngressTLS{{Hosts: []string{"a.example.com"}, SecretName: "cert-a"}}, "a.example.com")}
+
+	record := func(leafNotAfter, chainNotBefore, chainNotAfter time.Time, names ...string) *gatewayCertificate {
+		return &gatewayCertificate{Valid: true, NotBefore: now.Add(-3 * time.Hour), NotAfter: leafNotAfter, ChainNotBefore: chainNotBefore, ChainNotAfter: chainNotAfter, Names: names}
+	}
+
+	for _, tt := range []struct {
+		name     string
+		cert     *gatewayCertificate
+		usable   bool
+		blocked  []string
+		warnings []string
+	}{
+		{name: "chain inside its window", cert: record(now.Add(time.Hour), now.Add(-time.Hour), now.Add(time.Hour), "a.example.com"), usable: true},
+		{name: "chain expires at the pass time", cert: record(now.Add(time.Hour), now.Add(-time.Hour), now, "a.example.com"), usable: true},
+		{name: "chain valid from the pass time", cert: record(now.Add(time.Hour), now, now.Add(time.Hour), "a.example.com"), usable: true},
+		{name: "expired certificate in the chain", cert: record(now.Add(time.Hour), now.Add(-2*time.Hour), now.Add(-time.Second), "a.example.com"),
+			blocked: []string{"certificate cert-a for a.example.com has an expired certificate in its chain"}},
+		{name: "certificate in the chain not yet valid", cert: record(now.Add(time.Hour), now.Add(time.Second), now.Add(time.Hour), "a.example.com"),
+			blocked: []string{"certificate cert-a for a.example.com has a certificate in its chain that is not yet valid"}},
+		{name: "expired leaf and chain", cert: record(now.Add(-time.Second), now.Add(-2*time.Hour), now.Add(-time.Second), "a.example.com"),
+			warnings: []string{"certificate cert-a for a.example.com has expired: served with the default certificate"}},
+		{name: "expired chain for another hostname", cert: record(now.Add(time.Hour), now.Add(-2*time.Hour), now.Add(-time.Second), "b.example.com")},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			env := rgCertificateEnv(now, map[string]*gatewayCertificate{"rack-myapp/cert-a": tt.cert})
+
+			plan := translateIngresses(ings, env)
+			res := rgResult(t, plan, "rack-myapp", "web")
+			hosts, hostBlocked := gatewayHostnames(ings, env)
+			require.Empty(t, hostBlocked)
+
+			if tt.usable {
+				require.Equal(t, 1, rgKindCount(plan, "ListenerSet"))
+				require.Empty(t, res.Blocked)
+				require.Empty(t, res.Warnings)
+				return
+			}
+
+			require.Equal(t, 0, rgKindCount(plan, "ListenerSet"))
+			require.Equal(t, []interface{}{gateway}, rgAt(t, rgObject(t, plan, "HTTPRoute", "rack-myapp", "web-https"), "spec.parentRefs"))
+			require.Equal(t, []interface{}{"a.example.com"}, rgAt(t, rgObject(t, plan, "HTTPRoute", "rack-myapp", "web-redirect"), "spec.hostnames"))
+			require.Nil(t, rgFind(plan, "HTTPRoute", "rack-myapp", "web-http"))
+			require.Equal(t, tt.blocked, res.Blocked)
+			require.Equal(t, tt.warnings, res.Warnings)
+
+			if tt.blocked == nil && tt.warnings == nil {
+				require.True(t, hosts["router/a.example.com"].Default)
+				require.Empty(t, hosts["router/a.example.com"].Missing)
+				return
+			}
+
+			require.Equal(t, "cert-a", hosts["router/a.example.com"].Missing)
+		})
 	}
 }

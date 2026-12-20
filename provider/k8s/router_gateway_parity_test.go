@@ -253,7 +253,7 @@ func TestRouterGatewayNginxParity(t *testing.T) {
 		}},
 		{name: "Retries", group: "behavior", check: func(t *testing.T, p *rgParity) {
 			for _, b := range btps(t, p) {
-				require.Equal(t, map[string]interface{}{"numRetries": int64(2), "retryOn": map[string]interface{}{"triggers": []interface{}{"connect-failure"}}},
+				require.Equal(t, map[string]interface{}{"numRetries": int64(2), "retryOn": map[string]interface{}{"triggers": []interface{}{"connect-failure", "refused-stream"}}},
 					rgAt(t, b, "spec.retry"), b.GetName())
 			}
 		}},

@@ -484,7 +484,7 @@ func (t Terraform) UpdateVersion(version string, force bool) error {
 	}
 
 	if version != "" && VersionLessThan(version, EnvoyGatewayVersion) && !VersionLessThan(current, EnvoyGatewayVersion) {
-		if err := t.checkRouterDowngrade(version); err != nil {
+		if err := t.checkRouterDowngrade(version, force); err != nil {
 			return err
 		}
 	}

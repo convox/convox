@@ -3,7 +3,10 @@ package k8s
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"net"
 	"os"
@@ -461,6 +464,9 @@ func (r *labRack) stepTranslate(t *testing.T) {
 	r.checkLongTimeout(t, plan)
 	r.checkOutsideTLS(t, plan)
 	r.checkCertificateList(t, "after the install", true)
+	r.checkDefaultCertificates(t, plan)
+	r.checkCoveredHost(t, plan)
+	r.checkCertificateDelete(t)
 }
 
 func labResult(plan gatewayPlan, namespace, name string) *ingressResult {
@@ -942,10 +948,17 @@ func (r *labRack) checkOutsideTLS(t *testing.T, plan gatewayPlan) {
 }
 
 func (r *labRack) labCertificateIDs() (all, rack []string) {
-	rack = []string{"api-certificate", labAppCertificate}
-	all = append(slices.Clone(rack), labOutsideSecret)
+	rack = []string{"api-certificate"}
 
 	apps := labApps(r.p.Domain)
+	for i := range apps {
+		if id := apps[i].Service.Certificate.Id; id != "" {
+			rack = append(rack, id)
+		}
+	}
+
+	all = append(slices.Clone(rack), labOutsideSecret, labExpiredCert, labMismatchCert)
+
 	for i := range apps {
 		for name := range apps[i].Secrets {
 			all = append(all, name)
@@ -1007,6 +1020,352 @@ func (r *labRack) checkCertificateList(t *testing.T, when string, installed bool
 
 	require.Equal(t, all, got, when)
 	require.Equal(t, rack, generated, when)
+}
+
+type labDefaultCase struct {
+	ingress, secret, host, line string
+	nginxLeaf                   []byte
+}
+
+func (c *labDefaultCase) key() string {
+	return "app03/" + c.ingress
+}
+
+func (c *labDefaultCase) status() string {
+	return c.key() + ": " + c.line
+}
+
+func labExpiredLine(secret, host string) string {
+	return fmt.Sprintf("certificate %s for %s has expired: served with the default certificate", secret, host)
+}
+
+func labNotValidLine(secret, host string) string {
+	return fmt.Sprintf("certificate %s for %s is not valid: served with the default certificate", secret, host)
+}
+
+func (r *labRack) defaultCertificateCases(t *testing.T) []labDefaultCase {
+	t.Helper()
+
+	expired, err := r.p.Cluster.CoreV1().Secrets(r.p.AppNamespace("app03")).Get(r.ctx(), labExpiredCert, am.GetOptions{})
+	require.NoError(t, err)
+
+	expiredHost, mismatchHost := r.certificateHost(labExpired), r.certificateHost(labMismatch)
+
+	return []labDefaultCase{
+		{labExpired, labExpiredCert, expiredHost, labExpiredLine(labExpiredCert, expiredHost), expired.Data[corev1.TLSCertKey]},
+		{labMismatch, labMismatchCert, mismatchHost, labNotValidLine(labMismatchCert, mismatchHost), nil},
+	}
+}
+
+func (r *labRack) defaultCertificate(t *testing.T) []byte {
+	t.Helper()
+
+	def, err := r.p.Cluster.CoreV1().Secrets(r.p.Namespace).Get(r.ctx(), routerDefaultCertSecret, am.GetOptions{})
+	require.NoError(t, err)
+
+	return def.Data[corev1.TLSCertKey]
+}
+
+func (r *labRack) checkDefaultCertificates(t *testing.T, plan gatewayPlan) {
+	for _, c := range r.defaultCertificateCases(t) {
+		res := labResult(plan, r.p.AppNamespace("app03"), c.ingress)
+		require.NotNil(t, res, c.key())
+		labStepLog(t, "default certificate %s: routes %v, blocked %q, warnings %q", c.key(), res.Routes, res.Blocked, res.Warnings)
+
+		require.Equal(t, []string{c.ingress + "-https"}, res.Routes, c.key())
+		require.Empty(t, res.Blocked, c.key())
+		require.Equal(t, []string{c.line}, res.Warnings, c.key())
+
+		r.checkDefaultCertificate(t, &c)
+	}
+}
+
+func (r *labRack) checkDefaultCertificate(t *testing.T, c *labDefaultCase) {
+	t.Helper()
+
+	ns := r.p.AppNamespace("app03")
+
+	var sr *structs.SystemRouter
+
+	labEventually(t, time.Minute, time.Second, "status line "+c.status(), func() (bool, string) {
+		sr = r.status(t)
+		return slices.Equal([]string{c.status()}, labLinesFor(sr, c.key()+": ")), labStatusString(sr)
+	})
+
+	labStepLog(t, "default certificate %s: status lines %q", c.key(), labLinesFor(sr, c.key()+": "))
+	require.Contains(t, sr.Warnings, c.status(), labStatusString(sr))
+
+	_, err := r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, c.host))
+	require.True(t, ae.IsNotFound(err), "%s: ListenerSet for %s: %v", c.key(), c.host, err)
+
+	_, err = r.object("HTTPRoute", ns, c.ingress+"-http")
+	require.True(t, ae.IsNotFound(err), "%s: HTTPRoute %s-http: %v", c.key(), c.ingress, err)
+
+	https, err := r.object("HTTPRoute", ns, c.ingress+"-https")
+	require.NoError(t, err, c.key())
+	redirect, err := r.object("HTTPRoute", ns, c.ingress+"-redirect")
+	require.NoError(t, err, c.key())
+
+	labStepLog(t, "default certificate %s: %s parents %v accepted %t; %s parents %v accepted %t", c.key(), https.GetName(), labParents(https), r.routeAccepted(https), redirect.GetName(), labParents(redirect), r.routeAccepted(redirect))
+
+	require.Equal(t, []string{"Gateway/" + routerGatewayPublic + "/https"}, labParents(https), c.key())
+	require.Equal(t, []string{"Gateway/" + routerGatewayPublic + "/http"}, labParents(redirect), c.key())
+
+	def := r.defaultCertificate(t)
+	fixture := "nginx fake certificate"
+	if c.nginxLeaf != nil {
+		fixture = labLeafString(labLeaf(c.nginxLeaf))
+	}
+
+	for _, v := range r.vias() {
+		status, header, _, err := labResponseVia(v.http, c.host, "http", "/")
+		labStepLog(t, "default certificate %s %s http://%s/: %d %s %v", c.key(), v.router, c.host, status, header.Get("Location"), err)
+
+		require.NoError(t, err, "%s %s", v.router, c.host)
+		require.Equal(t, 308, status, "%s http://%s/", v.router, c.host)
+		require.True(t, strings.HasPrefix(header.Get("Location"), "https://"+c.host), "%s http://%s/: location %s", v.router, c.host, header.Get("Location"))
+
+		want := func(q labTLSResult) bool {
+			switch {
+			case v.router == routerTypeEnvoy:
+				return q.presents(def)
+			case c.nginxLeaf != nil:
+				return q.presents(c.nginxLeaf)
+			default:
+				return q.Leaf != nil && q.Leaf.Subject.CommonName == labNginxFakeCertificate
+			}
+		}
+
+		var q labTLSResult
+
+		labEventually(t, 30*time.Second, time.Second, v.router+" serves https://"+c.host, func() (bool, string) {
+			q = labTLSGet(v.https, c.host, c.host, "/")
+			return q.Err == "" && q.Status == 200 && requestRouter([]byte(q.Body)) == v.router && want(q), q.String()
+		})
+
+		labStepLog(t, "default certificate %s %s https://%s/ SNI %s: %s (fixture %s, router-default-cert %s)", c.key(), v.router, c.host, c.host, q, fixture, labLeafString(labLeaf(def)))
+	}
+}
+
+func (r *labRack) checkCoveredHost(t *testing.T, plan gatewayPlan) {
+	app := "app17"
+	ns := r.p.AppNamespace(app)
+	covered, uncovered := labCoveredHost, r.apps[app]
+
+	ing, err := r.p.Cluster.NetworkingV1().Ingresses(ns).Get(r.ctx(), "web", am.GetOptions{})
+	require.NoError(t, err)
+
+	res := labResult(plan, ns, "web")
+	require.NotNil(t, res)
+	labStepLog(t, "covered host %s/web: tls %v, routes %v, blocked %q, warnings %q", app, ing.Spec.TLS, res.Routes, res.Blocked, res.Warnings)
+
+	require.Equal(t, []string{"web-https"}, res.Routes)
+	require.Empty(t, res.Blocked)
+	require.Empty(t, res.Warnings)
+
+	sr := r.status(t)
+	require.Empty(t, labLinesFor(sr, app+"/"), labStatusString(sr))
+	for _, l := range slices.Concat(sr.Blocked, sr.Warnings) {
+		require.NotContains(t, l, covered, labStatusString(sr))
+		require.NotContains(t, l, uncovered, labStatusString(sr))
+	}
+
+	_, err = r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, uncovered))
+	require.True(t, ae.IsNotFound(err), "ListenerSet for %s: %v", uncovered, err)
+
+	name := listenerSetName(routerGatewayPublic, covered)
+
+	ls, err := r.object("ListenerSet", ns, name)
+	require.NoError(t, err)
+
+	hostnames, refs := []string{}, []string{}
+	for _, l := range routerNestedMaps(ls.Object, "spec", "listeners") {
+		hostnames = append(hostnames, fmt.Sprint(l["hostname"]))
+		tls, _ := l["tls"].(map[string]interface{})
+		for _, ref := range routerNestedMaps(tls, "certificateRefs") {
+			refs = append(refs, fmt.Sprint(ref["name"]))
+		}
+	}
+
+	conditions, overlapping, programmed := labListenerConditions(ls)
+
+	labStepLog(t, "covered host ListenerSet %s/%s: hostnames %v, certificateRefs %v, listener conditions %v, OverlappingTLSConfig %q", ns, name, hostnames, refs, conditions, overlapping)
+
+	require.Equal(t, []string{covered}, hostnames)
+	require.Equal(t, []string{routerGatewayCertificateCopy(ns, labCoveredCertificate)}, refs)
+	require.Equal(t, []string{"True"}, programmed)
+	require.Empty(t, labOverlappingCertificates(overlapping))
+
+	control := "a.app02.lab.test"
+	controlLS, err := r.object("ListenerSet", r.p.AppNamespace("app02"), listenerSetName(routerGatewayPublic, control))
+	require.NoError(t, err)
+	_, controlOverlapping, _ := labListenerConditions(controlLS)
+	_, controlProto, err := labHandshake(r.envoyVia().https, control, []string{"h2", "http/1.1"})
+	require.NoError(t, err)
+	labStepLog(t, "covered host control %s (certificate shared with b.app02.lab.test): OverlappingTLSConfig %q, envoy ALPN %q", control, controlOverlapping, controlProto)
+	require.NotEmpty(t, labOverlappingCertificates(controlOverlapping))
+	require.Equal(t, "http/1.1", controlProto)
+
+	https, err := r.object("HTTPRoute", ns, "web-https")
+	require.NoError(t, err)
+	httpsHosts, _, _ := unstructured.NestedStringSlice(https.Object, "spec", "hostnames")
+	labStepLog(t, "covered host %s parents %v hostnames %v accepted %t", https.GetName(), labParents(https), httpsHosts, r.routeAccepted(https))
+
+	require.ElementsMatch(t, []string{"ListenerSet/" + name + "/https", "Gateway/" + routerGatewayPublic + "/https"}, labParents(https))
+	require.ElementsMatch(t, []string{uncovered, covered}, httpsHosts)
+
+	source, err := r.p.Cluster.CoreV1().Secrets(ns).Get(r.ctx(), labCoveredCertificate, am.GetOptions{})
+	require.NoError(t, err)
+	fixture := source.Data[corev1.TLSCertKey]
+	labStepLog(t, "covered host certificate %s/%s: type %q, %s, DNS names %v", ns, source.Name, source.Type, labLeafString(labLeaf(fixture)), labLeaf(fixture).DNSNames)
+	require.Equal(t, []string{covered}, labLeaf(fixture).DNSNames)
+
+	def := r.defaultCertificate(t)
+
+	for _, v := range r.vias() {
+		for _, host := range []string{covered, uncovered} {
+			status, header, _, err := labResponseVia(v.http, host, "http", "/")
+			labStepLog(t, "covered host %s http://%s/: %d %s %v", v.router, host, status, header.Get("Location"), err)
+
+			require.NoError(t, err, "%s %s", v.router, host)
+			require.Equal(t, 308, status, "%s http://%s/", v.router, host)
+			require.True(t, strings.HasPrefix(header.Get("Location"), "https://"+host), "%s http://%s/: location %s", v.router, host, header.Get("Location"))
+
+			want := func(q labTLSResult) bool {
+				switch {
+				case host == covered:
+					return q.presents(fixture)
+				case v.router == routerTypeEnvoy:
+					return q.presents(def)
+				default:
+					return q.Leaf != nil && q.Leaf.Subject.CommonName == labNginxFakeCertificate
+				}
+			}
+
+			var q labTLSResult
+
+			labEventually(t, 30*time.Second, time.Second, v.router+" serves https://"+host, func() (bool, string) {
+				q = labTLSGet(v.https, host, host, "/")
+				return q.Err == "" && q.Status == 200 && requestRouter([]byte(q.Body)) == v.router && want(q), q.String()
+			})
+
+			leaf, proto, err := labHandshake(v.https, host, []string{"h2", "http/1.1"})
+			require.NoError(t, err, "%s %s", v.router, host)
+			labStepLog(t, "covered host %s https://%s/ SNI %s: %s; handshake offering h2 and http/1.1: ALPN %q, leaf %s", v.router, host, host, q, proto, labLeafString(leaf))
+
+			if host != covered || v.router != routerTypeEnvoy {
+				continue
+			}
+
+			require.Equal(t, "h2", proto)
+
+			h2 := labKeepaliveH2(v.https, host, 1)
+			labStepLog(t, "covered host %s https://%s/ over HTTP/2: %s", v.router, host, h2)
+			require.Empty(t, h2.Err)
+			require.Equal(t, map[int]int{200: 1}, h2.Statuses)
+			require.Equal(t, map[string]int{routerTypeEnvoy: 1}, h2.Routers)
+		}
+	}
+}
+
+func labListenerConditions(ls *unstructured.Unstructured) (conditions, overlapping, programmed []string) {
+	conditions, overlapping, programmed = []string{}, []string{}, []string{}
+
+	for _, l := range routerNestedMaps(ls.Object, "status", "listeners") {
+		list, _ := l["conditions"].([]interface{})
+		programmed = append(programmed, labConditionStatus(list, "Programmed"))
+
+		for _, c := range routerNestedMaps(l, "conditions") {
+			conditions = append(conditions, fmt.Sprintf("%v=%v(%v)", c["type"], c["status"], c["reason"]))
+			if c["type"] == "OverlappingTLSConfig" {
+				overlapping = append(overlapping, fmt.Sprintf("%v %v: %v", c["status"], c["reason"], c["message"]))
+			}
+		}
+	}
+
+	return conditions, overlapping, programmed
+}
+
+func labOverlappingCertificates(overlapping []string) []string {
+	out := []string{}
+
+	for _, o := range overlapping {
+		if strings.HasPrefix(o, "True OverlappingCertificates:") {
+			out = append(out, o)
+		}
+	}
+
+	return out
+}
+
+const (
+	labOpaqueID = "lab-opaque"
+	labAbsentID = "lab-absent"
+)
+
+func (r *labRack) checkCertificateDelete(t *testing.T) {
+	secrets := r.p.Cluster.CoreV1().Secrets(r.p.Namespace)
+
+	cert, key, err := labCertificate("opaque." + r.p.Domain)
+	require.NoError(t, err)
+
+	_, err = secrets.Create(r.ctx(), &corev1.Secret{
+		ObjectMeta: am.ObjectMeta{Name: labOpaqueID, Namespace: r.p.Namespace},
+		Type:       corev1.SecretTypeOpaque,
+		Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
+	}, am.CreateOptions{})
+	require.NoError(t, err)
+
+	err = r.p.CertificateDelete(labAbsentID)
+	labStepLog(t, "certificate delete %s (no such Secret): %v", labAbsentID, err)
+	require.EqualError(t, err, fmt.Sprintf("secrets %q not found", labAbsentID))
+
+	for _, c := range []struct{ id, want string }{
+		{labOpaqueID, fmt.Sprintf("secrets %q not found", labOpaqueID)},
+		{routerDefaultCertSecret, "certificate " + routerDefaultCertSecret + " belongs to the router"},
+		{"envoy", "certificate envoy belongs to the router"},
+	} {
+		before, err := secrets.Get(r.ctx(), c.id, am.GetOptions{})
+		require.NoError(t, err, c.id)
+
+		err = r.p.CertificateDelete(c.id)
+		labStepLog(t, "certificate delete %s (type %s, labels %v): %v", c.id, before.Type, before.Labels, err)
+		require.EqualError(t, err, c.want, c.id)
+		require.Equal(t, c.id == labOpaqueID, ae.IsNotFound(err), c.id)
+
+		after, err := secrets.Get(r.ctx(), c.id, am.GetOptions{})
+		require.NoError(t, err, "%s after the refused delete", c.id)
+		require.Equal(t, before.ResourceVersion, after.ResourceVersion, c.id)
+	}
+
+	certificates := func() int {
+		list, err := secrets.List(r.ctx(), am.ListOptions{LabelSelector: "type=certificate"})
+		require.NoError(t, err)
+		return len(list.Items)
+	}
+
+	count := certificates()
+
+	_, err = r.p.CertificateCreate("not a certificate", string(key), structs.CertificateCreateOptions{})
+	labStepLog(t, "certificate import of text that is not a certificate: %v", err)
+	require.EqualError(t, err, "invalid certificate")
+	require.Equal(t, count, certificates())
+
+	imported, err := r.p.CertificateCreate(string(cert), string(key), structs.CertificateCreateOptions{})
+	require.NoError(t, err)
+
+	s, err := secrets.Get(r.ctx(), imported.Id, am.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, corev1.SecretTypeTLS, s.Type)
+
+	err = r.p.CertificateDelete(imported.Id)
+	labStepLog(t, "certificate delete %s (imported, type %s, domain %s): %v", imported.Id, s.Type, imported.Domain, err)
+	require.NoError(t, err)
+
+	_, err = secrets.Get(r.ctx(), imported.Id, am.GetOptions{})
+	require.True(t, ae.IsNotFound(err), "%s after the delete: %v", imported.Id, err)
+
+	require.NoError(t, secrets.Delete(r.ctx(), labOpaqueID, am.DeleteOptions{}))
 }
 
 func (r *labRack) requireCacheSynced(t *testing.T) {
@@ -1149,10 +1508,12 @@ func (r *labRack) stepSwitchUnderLoad(t *testing.T) {
 	t0, stop := startLabLoad(t, r.targets, 200)
 
 	time.Sleep(10 * time.Second)
+	r.requireDefaultCertificateLines(t, "before migration=auto")
 	r.setParams(t, "migration", routerMigrationAuto)
 
 	at := r.waitServing(t, labAll(routerTypeEnvoy), 3*time.Minute)
 	labStepLog(t, "switched %s after the parameter change", at.Sub(t0)-10*time.Second)
+	r.requireDefaultCertificateLines(t, "at the switch")
 
 	r.checkProxyMin(t, "at the switch")
 
@@ -1188,6 +1549,37 @@ func (r *labRack) stepSwitchUnderLoad(t *testing.T) {
 	r.checkAPIRoutes(t, "envoy-router", fmt.Sprintf("%s:%d", r.nodes[0], router[1]))
 
 	r.checkCertificateAfterSwitch(t)
+	r.checkDefaultCertificatesAfterSwitch(t)
+}
+
+func (r *labRack) requireDefaultCertificateLines(t *testing.T, when string) {
+	t.Helper()
+
+	sr := r.status(t)
+
+	for _, c := range r.defaultCertificateCases(t) {
+		_, err := r.p.Cluster.CoreV1().Secrets(r.p.AppNamespace("app03")).Get(r.ctx(), c.secret, am.GetOptions{})
+		require.NoError(t, err, "%s: %s", when, c.secret)
+		require.Contains(t, sr.Warnings, c.status(), "%s: %s", when, labStatusString(sr))
+	}
+
+	require.Empty(t, sr.Blocked, "%s: %s", when, labStatusString(sr))
+	labStepLog(t, "default certificate lines %s: blocked %q, warnings %q", when, sr.Blocked, sr.Warnings)
+}
+
+func (r *labRack) checkDefaultCertificatesAfterSwitch(t *testing.T) {
+	addr := net.JoinHostPort(r.nodes[0], strconv.Itoa(int(r.nodePorts["router"][1])))
+	def := r.defaultCertificate(t)
+
+	for _, c := range r.defaultCertificateCases(t) {
+		q := labTLSGet(addr, c.host, c.host, "/")
+		labStepLog(t, "default certificate after the switch %s via %s SNI %s: %s, router-default-cert %t", c.key(), addr, c.host, q, q.presents(def))
+
+		require.Empty(t, q.Err, c.key())
+		require.Equal(t, 200, q.Status, c.key())
+		require.Equal(t, routerTypeEnvoy, requestRouter([]byte(q.Body)), c.key())
+		require.True(t, q.presents(def), "%s: %s", c.key(), q)
+	}
 }
 
 type labProxyMin struct {
@@ -1413,6 +1805,8 @@ func (r *labRack) stepHold(t *testing.T) {
 		return true, ""
 	})
 
+	expiring := r.createExpiring(t)
+
 	ready := time.Now()
 	before := len(r.statusMessages())
 
@@ -1430,6 +1824,10 @@ func (r *labRack) stepHold(t *testing.T) {
 		require.Equal(t, routerMigrationHold, sr.Migration, labStatusString(sr))
 		require.Empty(t, sr.Message, labStatusString(sr))
 
+		if time.Now().Before(expiring.leaf.NotAfter) {
+			require.Empty(t, labLinesFor(sr, expiring.key()+": "), labStatusString(sr))
+		}
+
 		checks++
 		time.Sleep(2 * time.Second)
 	}
@@ -1440,7 +1838,190 @@ func (r *labRack) stepHold(t *testing.T) {
 
 	labStepLog(t, "hold: %d checks over %s: every router Service on nginx, migration hold, no message", checks, time.Since(ready).Round(time.Second))
 
+	r.checkExpiring(t, expiring)
+	r.checkRenewal(t, expiring)
 	r.checkNotAccepted(t)
+}
+
+type labExpiringCase struct {
+	host    string
+	leaf    *x509.Certificate
+	secret  *corev1.Secret
+	ingress *networkingv1.Ingress
+	created time.Time
+}
+
+func (e labExpiringCase) key() string {
+	return "app03/" + labExpiring
+}
+
+func (r *labRack) envoyVia() labVia {
+	for _, v := range r.vias() {
+		if v.router == routerTypeEnvoy {
+			return v
+		}
+	}
+
+	return labVia{}
+}
+
+func (r *labRack) createExpiring(t *testing.T) labExpiringCase {
+	ns := r.p.AppNamespace("app03")
+	host := r.certificateHost(labExpiring)
+
+	created := time.Now()
+	cert, key, err := labCertificateWindow(created.Add(-time.Hour), created.Add(90*time.Second), host)
+	require.NoError(t, err)
+
+	e := labExpiringCase{host: host, leaf: labLeaf(cert), created: created}
+	require.NotNil(t, e.leaf)
+
+	e.secret = r.createTLSSecretPEM(t, ns, labExpiringCert, cert, key)
+	e.ingress = r.createPathIngress(t, ns, labExpiring, host, "/", "web", 8080, labExpiringCert)
+
+	envoy := r.envoyVia()
+	name := listenerSetName(routerGatewayPublic, host)
+
+	var q labTLSResult
+
+	labEventually(t, time.Minute, 500*time.Millisecond, "envoy presents the certificate of "+host, func() (bool, string) {
+		q = labTLSGet(envoy.https, host, host, "/")
+		return q.Err == "" && q.Status == 200 && requestRouter([]byte(q.Body)) == routerTypeEnvoy && q.presents(cert), q.String()
+	})
+
+	at := time.Now()
+
+	sr := r.status(t)
+	lines := labLinesFor(sr, e.key()+": ")
+
+	_, err = r.object("ListenerSet", ns, name)
+
+	labStepLog(t, "expiring %s: certificate %s NotAfter %s; before: %s after creation and %s before NotAfter, envoy %s, ListenerSet %s %v, status lines %q", host, labLeafString(e.leaf), e.leaf.NotAfter.UTC().Format(time.RFC3339), at.Sub(created).Round(100*time.Millisecond), e.leaf.NotAfter.Sub(at).Round(100*time.Millisecond), q, name, err, lines)
+
+	require.True(t, at.Before(e.leaf.NotAfter), "before check ended after NotAfter")
+	require.NoError(t, err)
+	require.Empty(t, lines, labStatusString(sr))
+
+	return e
+}
+
+func (r *labRack) checkExpiring(t *testing.T, e labExpiringCase) {
+	ns := r.p.AppNamespace("app03")
+	envoy := r.envoyVia()
+	def := r.defaultCertificate(t)
+	want := e.key() + ": " + labExpiredLine(labExpiringCert, e.host)
+
+	require.True(t, time.Now().Before(e.leaf.NotAfter), "the hold checks ran past NotAfter %s", e.leaf.NotAfter)
+	labStepLog(t, "expiring %s: waiting %s for NotAfter, no object changed by the test since the before check", e.host, time.Until(e.leaf.NotAfter).Round(100*time.Millisecond))
+
+	time.Sleep(time.Until(e.leaf.NotAfter))
+
+	deadline := e.leaf.NotAfter.Add(30 * time.Second)
+	presented, warned := time.Duration(-1), time.Duration(-1)
+	seen := []string{}
+
+	var q labTLSResult
+	var sr *structs.SystemRouter
+
+	for {
+		q = labTLSGet(envoy.https, e.host, e.host, "/")
+		if presented < 0 && q.Err == "" && q.Status == 200 && requestRouter([]byte(q.Body)) == routerTypeEnvoy && q.presents(def) {
+			presented = time.Since(e.leaf.NotAfter)
+		}
+
+		sr = r.status(t)
+		lines := labLinesFor(sr, e.key()+": ")
+		for _, l := range lines {
+			if !slices.Contains(seen, l) {
+				seen = append(seen, l)
+			}
+		}
+		if warned < 0 && slices.Equal([]string{want}, lines) && slices.Contains(sr.Warnings, want) {
+			warned = time.Since(e.leaf.NotAfter)
+		}
+
+		if (presented >= 0 && warned >= 0) || time.Now().After(deadline) {
+			break
+		}
+
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	_, lerr := r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, e.host))
+
+	labStepLog(t, "expiring %s: after NotAfter: envoy presents router-default-cert after %s (%s), warning after %s, status lines seen %q, ListenerSet %v", e.host, presented.Round(100*time.Millisecond), q, warned.Round(100*time.Millisecond), seen, lerr)
+
+	require.GreaterOrEqual(t, presented, time.Duration(0), "router-default-cert not presented within 30s of NotAfter: %s", q)
+	require.GreaterOrEqual(t, warned, time.Duration(0), "no expired warning within 30s of NotAfter: %s", labStatusString(sr))
+	require.True(t, ae.IsNotFound(lerr), "ListenerSet after expiry: %v", lerr)
+	require.NotContains(t, sr.Blocked, want)
+
+	secret, err := r.p.Cluster.CoreV1().Secrets(ns).Get(r.ctx(), labExpiringCert, am.GetOptions{})
+	require.NoError(t, err)
+	ing, err := r.p.Cluster.NetworkingV1().Ingresses(ns).Get(r.ctx(), labExpiring, am.GetOptions{})
+	require.NoError(t, err)
+
+	writers := []string{}
+	for _, mf := range ing.ManagedFields {
+		writers = append(writers, fmt.Sprintf("%s %s subresource=%q at %s", mf.Manager, mf.Operation, mf.Subresource, mf.Time.UTC().Format(time.RFC3339)))
+	}
+
+	labStepLog(t, "expiring %s: Secret resourceVersion %s (created %s); Ingress generation %d (created %d), resourceVersion %s (created %s), writers %v", e.host, secret.ResourceVersion, e.secret.ResourceVersion, ing.Generation, e.ingress.Generation, ing.ResourceVersion, e.ingress.ResourceVersion, writers)
+	require.Equal(t, e.secret.ResourceVersion, secret.ResourceVersion)
+	require.Equal(t, e.ingress.Generation, ing.Generation)
+	require.Equal(t, e.ingress.Spec, ing.Spec)
+	require.Equal(t, e.ingress.Labels, ing.Labels)
+	require.Equal(t, e.ingress.Annotations, ing.Annotations)
+}
+
+func (r *labRack) checkRenewal(t *testing.T, e labExpiringCase) {
+	ns := r.p.AppNamespace("app03")
+	envoy := r.envoyVia()
+	secrets := r.p.Cluster.CoreV1().Secrets(ns)
+
+	cert, key, err := labCertificate(e.host)
+	require.NoError(t, err)
+
+	s, err := secrets.Get(r.ctx(), labExpiringCert, am.GetOptions{})
+	require.NoError(t, err)
+
+	s.Data = map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key}
+
+	_, err = secrets.Update(r.ctx(), s, am.UpdateOptions{})
+	require.NoError(t, err)
+
+	updated := time.Now()
+	deadline := updated.Add(30 * time.Second)
+	presented, cleared := time.Duration(-1), time.Duration(-1)
+
+	var q labTLSResult
+	var sr *structs.SystemRouter
+
+	for {
+		q = labTLSGet(envoy.https, e.host, e.host, "/")
+		if presented < 0 && q.Err == "" && q.Status == 200 && requestRouter([]byte(q.Body)) == routerTypeEnvoy && q.presents(cert) {
+			presented = time.Since(updated)
+		}
+
+		sr = r.status(t)
+		if cleared < 0 && len(labLinesFor(sr, e.key()+": ")) == 0 {
+			cleared = time.Since(updated)
+		}
+
+		if (presented >= 0 && cleared >= 0) || time.Now().After(deadline) {
+			break
+		}
+
+		time.Sleep(500 * time.Millisecond)
+	}
+
+	_, lerr := r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, e.host))
+
+	labStepLog(t, "renewal %s: Secret replaced with %s; envoy presents it after %s (%s), status line gone after %s, ListenerSet %v", e.host, labLeafString(labLeaf(cert)), presented.Round(100*time.Millisecond), q, cleared.Round(100*time.Millisecond), lerr)
+
+	require.GreaterOrEqual(t, presented, time.Duration(0), "renewed certificate not presented within 30s: %s", q)
+	require.GreaterOrEqual(t, cleared, time.Duration(0), "status line still present 30s after the renewal: %s", labStatusString(sr))
+	require.NoError(t, lerr)
 }
 
 func (r *labRack) checkNotAccepted(t *testing.T) {
@@ -1463,18 +2044,18 @@ func (r *labRack) checkNotAccepted(t *testing.T) {
 	created := time.Now()
 
 	wantMissing := "app03/missing: HTTPRoute missing-http was not accepted: BackendNotFound: "
-	wantBad := "app03/badcert: ListenerSet " + listenerSetName(routerGatewayPublic, bad) + " was not accepted: InvalidCertificateRef: "
+	badcert := labDefaultCase{"badcert", "bad-cert", bad, labNotValidLine("bad-cert", bad), nil}
 
 	seen := []string{}
 
-	labEventually(t, 2*time.Minute, 2*time.Second, "not accepted lines for app03/missing and app03/badcert", func() (bool, string) {
+	labEventually(t, 2*time.Minute, 2*time.Second, "not accepted lines for app03/missing and the app03/badcert warning", func() (bool, string) {
 		sr := r.status(t)
-		for _, l := range labLinesFor(sr, "app03/badcert: ") {
+		for _, l := range labLinesFor(sr, badcert.key()+": ") {
 			if !slices.Contains(seen, l) {
 				seen = append(seen, l)
 			}
 		}
-		return labHasPrefix(sr.Blocked, wantMissing) && labHasPrefix(sr.Blocked, wantBad), labStatusString(sr)
+		return labHasPrefix(sr.Blocked, wantMissing) && slices.Contains(sr.Warnings, badcert.status()), labStatusString(sr)
 	})
 
 	sr := r.status(t)
@@ -1487,9 +2068,8 @@ func (r *labRack) checkNotAccepted(t *testing.T) {
 		}
 	}
 
-	badLines := labLinesFor(sr, "app03/badcert: ")
-	require.Len(t, badLines, 1, labStatusString(sr))
-	require.NotContains(t, badLines[0], "Listener is invalid, see other Conditions for details.")
+	require.Equal(t, []string{badcert.status()}, labLinesFor(sr, badcert.key()+": "), labStatusString(sr))
+	require.NotContains(t, sr.Blocked, badcert.status())
 
 	labStepLog(t, "not accepted: status %s", labStatusString(sr))
 
@@ -1499,6 +2079,11 @@ func (r *labRack) checkNotAccepted(t *testing.T) {
 	require.Equal(t, routerTypeNginx, public.Serving, labStatusString(sr))
 	require.Equal(t, labAll(routerTypeNginx), r.serving(t))
 
+	ids := r.certificateIDs(t, false)
+	labStepLog(t, "not accepted: CertificateList with %s/bad-cert present: %v", ns, ids)
+	require.NotContains(t, ids, "bad-cert")
+	require.Contains(t, ids, labExpiringCert)
+
 	for _, v := range r.vias() {
 		status, _, err := labRequestVia(v.http, missing, "http", "/")
 		labStepLog(t, "not accepted: %s http://%s/: %d %v", v.router, missing, status, err)
@@ -1507,10 +2092,9 @@ func (r *labRack) checkNotAccepted(t *testing.T) {
 		if v.router == routerTypeNginx {
 			require.Equal(t, 503, status)
 		}
-
-		q := labTLSGet(v.https, bad, bad, "/")
-		labStepLog(t, "not accepted: %s https://%s/: %s", v.router, bad, q)
 	}
+
+	r.checkDefaultCertificate(t, &badcert)
 
 	require.NoError(t, r.p.Cluster.NetworkingV1().Ingresses(ns).Delete(r.ctx(), "missing", am.DeleteOptions{}))
 	require.NoError(t, r.p.Cluster.NetworkingV1().Ingresses(ns).Delete(r.ctx(), "badcert", am.DeleteOptions{}))
@@ -2267,15 +2851,18 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 	app09 := labApp09(r.p.Domain)
 	r.createApp(t, &app09)
 	r.createBlockedIngress(t)
+	chain := r.createChainFixture(t)
 	r.waitAvailable(t, 3*time.Minute)
 
-	labEventually(t, 3*time.Minute, 2*time.Second, "blocked lines for app09/web and app03/blocked", func() (bool, string) {
+	labEventually(t, 3*time.Minute, 2*time.Second, "blocked lines for app09/web, app03/blocked and app03/chain", func() (bool, string) {
 		sr := r.status(t)
 		grpc, annotation := labBlockedLines(sr)
-		return grpc && annotation, labStatusString(sr)
+		return grpc && annotation && slices.Contains(sr.Blocked, chain.status()), labStatusString(sr)
 	})
 
 	labStepLog(t, "blocked: status under hold %s", labStatusString(r.status(t)))
+
+	r.checkChain(t, &chain)
 
 	r.setParams(t, "migration", routerMigrationAuto)
 	auto := time.Now()
@@ -2293,6 +2880,7 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 	sr := r.status(t)
 	grpc, annotation := labBlockedLines(sr)
 	require.True(t, grpc && annotation, labStatusString(sr))
+	require.Contains(t, sr.Blocked, chain.status(), labStatusString(sr))
 	public := labGateway(sr, "public")
 	require.NotNil(t, public, labStatusString(sr))
 	require.GreaterOrEqual(t, public.Blocked, 1, labStatusString(sr))
@@ -2389,12 +2977,70 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 	r.setParams(t, "type", routerTypeNginx, "migration", routerMigrationAuto)
 
 	require.NoError(t, r.p.Cluster.NetworkingV1().Ingresses(r.p.AppNamespace("app03")).Delete(r.ctx(), "blocked", am.DeleteOptions{}))
+	require.NoError(t, r.p.Cluster.NetworkingV1().Ingresses(r.p.AppNamespace("app03")).Delete(r.ctx(), labChain, am.DeleteOptions{}))
 	require.NoError(t, r.p.Cluster.CoreV1().Namespaces().Delete(r.ctx(), r.p.AppNamespace("app09"), am.DeleteOptions{}))
 
 	observed := r.waitServing(t, labAll(routerTypeNginx), 90*time.Second)
 	labStepLog(t, "blocked: back on nginx, status %s", labStatusString(r.status(t)))
 
 	return observed
+}
+
+type labChainCase struct {
+	labDefaultCase
+	root []byte
+}
+
+func (r *labRack) createChainFixture(t *testing.T) labChainCase {
+	t.Helper()
+
+	ns := r.p.AppNamespace("app03")
+	host := r.certificateHost(labChain)
+
+	chain, key, root, err := labChainCertificate(host)
+	require.NoError(t, err)
+
+	r.createTLSSecretPEM(t, ns, labChainCert, chain, key)
+	r.createPathIngress(t, ns, labChain, host, "/", "web", 8080, labChainCert)
+
+	line := fmt.Sprintf("certificate %s for %s has an expired certificate in its chain", labChainCert, host)
+
+	return labChainCase{labDefaultCase: labDefaultCase{labChain, labChainCert, host, line, chain}, root: root}
+}
+
+func (r *labRack) checkChain(t *testing.T, c *labChainCase) {
+	ns := r.p.AppNamespace("app03")
+
+	sr := r.status(t)
+	labStepLog(t, "chain %s: status lines %q", c.key(), labLinesFor(sr, c.key()+": "))
+	require.Equal(t, []string{c.status()}, labLinesFor(sr, c.key()+": "), labStatusString(sr))
+	require.Contains(t, sr.Blocked, c.status())
+
+	_, err := r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, c.host))
+	require.True(t, ae.IsNotFound(err), "%s: ListenerSet for %s: %v", c.key(), c.host, err)
+
+	https, err := r.object("HTTPRoute", ns, c.ingress+"-https")
+	require.NoError(t, err)
+	labStepLog(t, "chain %s: %s parents %v accepted %t", c.key(), https.GetName(), labParents(https), r.routeAccepted(https))
+	require.Equal(t, []string{"Gateway/" + routerGatewayPublic + "/https"}, labParents(https))
+
+	leaf, intermediate := labLeaf(c.nginxLeaf), labLeaf(bytes.TrimPrefix(c.nginxLeaf, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: labLeaf(c.nginxLeaf).Raw})))
+	labStepLog(t, "chain %s: tls.crt leaf %s NotAfter %s, then %s NotAfter %s", c.key(), labLeafString(leaf), leaf.NotAfter.UTC().Format(time.RFC3339), labLeafString(intermediate), intermediate.NotAfter.UTC().Format(time.RFC3339))
+
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(c.root))
+
+	addr := net.JoinHostPort(r.nodes[0], strconv.Itoa(int(r.nodePorts["router"][1])))
+	require.Equal(t, routerTypeNginx, r.serving(t)["router"])
+
+	var q labTLSResult
+
+	labEventually(t, 30*time.Second, time.Second, "nginx serves https://"+c.host+" to a verifying client", func() (bool, string) {
+		q = labTLSGetConfig(addr, &tls.Config{RootCAs: roots, ServerName: c.host, NextProtos: []string{"http/1.1"}, MinVersion: tls.VersionTLS12}, c.host, "/")
+		return q.Err == "" && q.Status == 200 && requestRouter([]byte(q.Body)) == routerTypeNginx && q.presents(c.nginxLeaf), q.String()
+	})
+
+	labStepLog(t, "chain %s nginx https://%s/ verified against the lab root: %s", c.key(), c.host, q)
 }
 
 func (r *labRack) waitEndpoints(t *testing.T, services []string, router string) {

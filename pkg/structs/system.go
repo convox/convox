@@ -50,6 +50,21 @@ func (r *SystemRouter) ServingEnvoyGateway() bool {
 	return true
 }
 
+// ServingNginx reports whether there is a router Service and every one selects nginx.
+func (r *SystemRouter) ServingNginx() bool {
+	if r == nil || len(r.Gateways) == 0 {
+		return false
+	}
+
+	for _, g := range r.Gateways {
+		if g.Serving != "nginx" {
+			return false
+		}
+	}
+
+	return true
+}
+
 type SystemInstallOptions struct {
 	Id         *string
 	Name       *string `flag:"name,n"`

@@ -1111,9 +1111,13 @@ func (q labTLSResult) presents(certPEM []byte) bool {
 }
 
 func labTLSGet(addr, sni, host, path string) labTLSResult {
+	return labTLSGetConfig(addr, &tls.Config{InsecureSkipVerify: true, ServerName: sni, NextProtos: []string{"http/1.1"}}, host, path) //nolint:gosec // lab certificates are self-signed
+}
+
+func labTLSGetConfig(addr string, cfg *tls.Config, host, path string) labTLSResult {
 	out := labTLSResult{}
 
-	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second) //nolint:gosec // the lab chooses its own targets
 	if err != nil {
 		out.Err = err.Error()
 		return out
@@ -1125,7 +1129,7 @@ func labTLSGet(addr, sni, host, path string) labTLSResult {
 		return out
 	}
 
-	tc := tls.Client(c, &tls.Config{InsecureSkipVerify: true, ServerName: sni, NextProtos: []string{"http/1.1"}}) //nolint:gosec // lab certificates are self-signed
+	tc := tls.Client(c, cfg)
 	if err := tc.Handshake(); err != nil {
 		out.Err = err.Error()
 		return out
@@ -1155,6 +1159,52 @@ func labTLSGet(addr, sni, host, path string) labTLSResult {
 	out.Status, out.Body = res.StatusCode, string(data)
 
 	return out
+}
+
+func labHandshake(addr, sni string, protos []string) (leaf *x509.Certificate, proto string, err error) {
+	c, err := net.DialTimeout("tcp", addr, 5*time.Second)
+	if err != nil {
+		return nil, "", err
+	}
+	defer c.Close()
+
+	if err := c.SetDeadline(time.Now().Add(10 * time.Second)); err != nil {
+		return nil, "", err
+	}
+
+	tc := tls.Client(c, &tls.Config{InsecureSkipVerify: true, ServerName: sni, NextProtos: protos}) //nolint:gosec // lab certificates are self-signed
+	if err := tc.Handshake(); err != nil {
+		return nil, "", err
+	}
+
+	state := tc.ConnectionState()
+	if len(state.PeerCertificates) > 0 {
+		leaf = state.PeerCertificates[0]
+	}
+
+	return leaf, state.NegotiatedProtocol, nil
+}
+
+func labLeaf(certPEM []byte) *x509.Certificate {
+	b, _ := pem.Decode(certPEM)
+	if b == nil {
+		return nil
+	}
+
+	c, err := x509.ParseCertificate(b.Bytes)
+	if err != nil {
+		return nil
+	}
+
+	return c
+}
+
+func labLeafString(c *x509.Certificate) string {
+	if c == nil {
+		return "none"
+	}
+
+	return fmt.Sprintf("CN=%s serial=%s", c.Subject.CommonName, c.SerialNumber.Text(16))
 }
 
 func labLogLine(logs, id string) map[string]json.RawMessage {
@@ -1868,6 +1918,91 @@ func TestLabTLSGet(t *testing.T) {
 	refused := labTLSGet("127.0.0.1:1", "web.example.com", "web.example.com", "/")
 	require.NotEmpty(t, refused.Err)
 	require.False(t, refused.presents(certPEM))
+}
+
+func TestLabHandshake(t *testing.T) {
+	certPEM, keyPEM, err := labCertificate("web.example.com")
+	require.NoError(t, err)
+
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = io.WriteString(w, "served")
+	}))
+	srv.EnableHTTP2 = true
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: []string{"h2", "http/1.1"}, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	defer srv.Close()
+
+	addr := srv.Listener.Addr().String()
+
+	leaf, proto, err := labHandshake(addr, "web.example.com", []string{"h2", "http/1.1"})
+	require.NoError(t, err)
+	require.Equal(t, "h2", proto)
+	require.Equal(t, labLeaf(certPEM).Raw, leaf.Raw)
+	require.Equal(t, "CN=web.example.com serial="+leaf.SerialNumber.Text(16), labLeafString(leaf))
+
+	_, proto, err = labHandshake(addr, "web.example.com", []string{"http/1.1"})
+	require.NoError(t, err)
+	require.Equal(t, "http/1.1", proto)
+
+	_, _, err = labHandshake("127.0.0.1:1", "web.example.com", nil)
+	require.Error(t, err)
+
+	require.Nil(t, labLeaf([]byte("not a certificate")))
+	require.Equal(t, "none", labLeafString(nil))
+}
+
+func TestLabCertificateWindow(t *testing.T) {
+	notBefore := time.Now().Add(-48 * time.Hour).Truncate(time.Second)
+	notAfter := time.Now().Add(90 * time.Second).Truncate(time.Second)
+
+	certPEM, keyPEM, err := labCertificateWindow(notBefore, notAfter, "a.example.com", "b.example.com")
+	require.NoError(t, err)
+
+	leaf := labLeaf(certPEM)
+	require.NotNil(t, leaf)
+	require.True(t, notBefore.Equal(leaf.NotBefore), leaf.NotBefore)
+	require.True(t, notAfter.Equal(leaf.NotAfter), leaf.NotAfter)
+	require.Equal(t, []string{"a.example.com", "b.example.com"}, leaf.DNSNames)
+
+	_, err = tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+}
+
+func TestLabChainCertificate(t *testing.T) {
+	chain, key, root, err := labChainCertificate("chain.example.com")
+	require.NoError(t, err)
+
+	pair, err := tls.X509KeyPair(chain, key)
+	require.NoError(t, err)
+	require.Len(t, pair.Certificate, 2)
+
+	leaf, err := x509.ParseCertificate(pair.Certificate[0])
+	require.NoError(t, err)
+	intermediate, err := x509.ParseCertificate(pair.Certificate[1])
+	require.NoError(t, err)
+
+	require.True(t, time.Now().After(intermediate.NotAfter))
+	require.True(t, intermediate.IsCA)
+
+	roots := x509.NewCertPool()
+	require.True(t, roots.AppendCertsFromPEM(root))
+
+	intermediates := x509.NewCertPool()
+	intermediates.AddCert(intermediate)
+
+	_, err = leaf.Verify(x509.VerifyOptions{DNSName: "chain.example.com", Roots: roots, Intermediates: intermediates})
+	require.NoError(t, err)
+
+	record := routerCertificateRecord(chain, key)
+	require.True(t, record.Valid)
+	require.Equal(t, []string{"chain.example.com"}, record.Names)
+	require.True(t, record.ChainNotAfter.Equal(intermediate.NotAfter))
+
+	env := gatewayEnv{Now: time.Now(), SecretExists: func(_, _ string) bool { return true }, Certificate: func(_, _ string) *gatewayCertificate { return &record }}
+	require.Equal(t, gatewayCertificateChainExpired, env.certificateUse("ns", "cert-chain", "chain.example.com"))
 }
 
 func TestLabLogLine(t *testing.T) {
