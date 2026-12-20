@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"fmt"
 	"net"
@@ -9,6 +10,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	networkingv1 "k8s.io/api/networking/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -21,9 +23,117 @@ const (
 
 type gatewayEnv struct {
 	RackNamespace string
+	Now           time.Time
 	SecretExists  func(namespace, name string) bool
+	Certificate   func(namespace, name string) *gatewayCertificate
 	SecretCopy    func(namespace, name string) string
 	ExternalName  func(namespace, service string) string
+}
+
+type gatewayCertificate struct {
+	Valid          bool      `json:"valid"`
+	NotBefore      time.Time `json:"notBefore,omitzero"`
+	NotAfter       time.Time `json:"notAfter,omitzero"`
+	ChainNotBefore time.Time `json:"chainNotBefore,omitzero"`
+	ChainNotAfter  time.Time `json:"chainNotAfter,omitzero"`
+	Names          []string  `json:"names,omitempty"`
+	CommonName     string    `json:"commonName,omitempty"`
+}
+
+type gatewayCertificateUse int
+
+const (
+	gatewayCertificateUsable gatewayCertificateUse = iota
+	gatewayCertificateMissing
+	gatewayCertificateExpired
+	gatewayCertificateInvalid
+	gatewayCertificateUncovered
+	gatewayCertificateChainExpired
+	gatewayCertificateChainNotYetValid
+)
+
+func (env *gatewayEnv) certificateUse(namespace, secret, host string) gatewayCertificateUse {
+	if env.SecretExists == nil || !env.SecretExists(namespace, secret) {
+		return gatewayCertificateMissing
+	}
+
+	var c *gatewayCertificate
+	if env.Certificate != nil {
+		c = env.Certificate(namespace, secret)
+	}
+
+	switch {
+	case c == nil:
+		return gatewayCertificateUsable
+	case !c.Valid:
+		return gatewayCertificateInvalid
+	case !c.covers(host):
+		return gatewayCertificateUncovered
+	case env.Now.After(c.NotAfter):
+		return gatewayCertificateExpired
+	case env.Now.Before(c.NotBefore):
+		return gatewayCertificateInvalid
+	case !c.ChainNotAfter.IsZero() && env.Now.After(c.ChainNotAfter):
+		return gatewayCertificateChainExpired
+	case env.Now.Before(c.ChainNotBefore):
+		return gatewayCertificateChainNotYetValid
+	}
+
+	return gatewayCertificateUsable
+}
+
+func (c *gatewayCertificate) covers(host string) bool {
+	if (&x509.Certificate{DNSNames: c.Names}).VerifyHostname(host) == nil {
+		return true
+	}
+
+	patterns := c.Names
+	if len(patterns) == 0 {
+		patterns = []string{c.CommonName}
+	}
+
+	for _, pattern := range patterns {
+		if gatewayHostnameMatches(pattern, host) {
+			return true
+		}
+	}
+
+	return false
+}
+
+func gatewayHostnameMatches(pattern, host string) bool {
+	pattern = strings.TrimSuffix(lowerASCII(pattern), ".")
+	host = strings.TrimSuffix(lowerASCII(host), ".")
+
+	if pattern == "" || host == "" {
+		return false
+	}
+
+	patternParts, hostParts := strings.Split(pattern, "."), strings.Split(host, ".")
+	if len(patternParts) != len(hostParts) {
+		return false
+	}
+
+	for i, part := range patternParts {
+		if i == 0 && part == "*" {
+			continue
+		}
+		if part != hostParts[i] {
+			return false
+		}
+	}
+
+	return true
+}
+
+func lowerASCII(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] += 'a' - 'A'
+		}
+	}
+	return string(b)
 }
 
 type ingressResult struct {
@@ -330,14 +440,19 @@ func gatewayHostnames(ings []*networkingv1.Ingress, env gatewayEnv) (map[string]
 				continue
 			}
 
-			if env.SecretExists != nil && env.SecretExists(ing.Namespace, secret) {
+			switch env.certificateUse(ing.Namespace, secret, host) {
+			case gatewayCertificateUsable:
 				h.Secret = secret
 				h.Missing = ""
 				if env.SecretCopy != nil {
 					h.Copy = env.SecretCopy(ing.Namespace, secret)
 				}
-			} else if h.Missing == "" {
-				h.Missing = secret
+			case gatewayCertificateUncovered:
+				h.Default = true
+			default:
+				if h.Missing == "" {
+					h.Missing = secret
+				}
 			}
 		}
 	}
@@ -576,7 +691,19 @@ func (b *gatewayPlanBuilder) ingress(ing *networkingv1.Ingress, hostBlocked []st
 		}
 
 		if secret := ingressTLSSecret(tls, host); secret != "" && b.hosts[gw+"/"+host].Secret == "" {
-			warnings = append(warnings, fmt.Sprintf("certificate %s for %s does not exist yet: served with the default certificate", secret, host))
+			switch b.env.certificateUse(ing.Namespace, secret, host) {
+			case gatewayCertificateUncovered:
+			case gatewayCertificateExpired:
+				warnings = append(warnings, fmt.Sprintf("certificate %s for %s has expired: served with the default certificate", secret, host))
+			case gatewayCertificateInvalid:
+				warnings = append(warnings, fmt.Sprintf("certificate %s for %s is not valid: served with the default certificate", secret, host))
+			case gatewayCertificateChainExpired:
+				blocked = append(blocked, fmt.Sprintf("certificate %s for %s has an expired certificate in its chain", secret, host))
+			case gatewayCertificateChainNotYetValid:
+				blocked = append(blocked, fmt.Sprintf("certificate %s for %s has a certificate in its chain that is not yet valid", secret, host))
+			default:
+				warnings = append(warnings, fmt.Sprintf("certificate %s for %s does not exist yet: served with the default certificate", secret, host))
+			}
 		}
 
 		sig := gatewayRulesSignature(rules)
@@ -884,7 +1011,7 @@ func (b *gatewayPlanBuilder) policies(ing *networkingv1.Ingress, gw string, sett
 		},
 		"retry": map[string]interface{}{
 			"numRetries": int64(2),
-			"retryOn":    map[string]interface{}{"triggers": []interface{}{"connect-failure"}},
+			"retryOn":    map[string]interface{}{"triggers": []interface{}{"connect-failure", "refused-stream"}},
 		},
 		"circuitBreaker": map[string]interface{}{"maxConnections": limit, "maxPendingRequests": limit, "maxParallelRequests": limit},
 	}

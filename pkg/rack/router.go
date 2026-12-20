@@ -17,8 +17,8 @@ const EnvoyGatewayVersion = "3.26.3"
 
 var rackRouterTimeout = 30 * time.Second
 
-// RouterDowngradeError refuses a move below EnvoyGatewayVersion while Envoy Gateway is wanted, installed or serving.
-func RouterDowngradeError(target, routerType string, router *structs.SystemRouter) error {
+// RouterDowngradeError refuses a move below EnvoyGatewayVersion while Envoy Gateway is wanted or serving, and while it is installed unless force is set.
+func RouterDowngradeError(target, routerType string, router *structs.SystemRouter, force bool) error {
 	if target == "" || !VersionLessThan(target, EnvoyGatewayVersion) {
 		return nil
 	}
@@ -31,9 +31,14 @@ func RouterDowngradeError(target, routerType string, router *structs.SystemRoute
 	}
 
 	if router != nil && router.Type != "" && router.Type != "contour" {
+		if force && router.Type == "nginx" && router.ServingNginx() {
+			return nil
+		}
+
 		return fmt.Errorf(
 			"cannot downgrade to %s while Envoy Gateway is installed or serving.\n"+
-				"  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx",
+				"  Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx, "+
+				"or pass --force once convox rack shows Router Type nginx (removing envoy-gateway)",
 			target)
 	}
 
@@ -135,7 +140,7 @@ func (t Terraform) stateAPIEndpoint() string {
 	return strings.TrimSpace(output["api"].Value)
 }
 
-func (t Terraform) checkRouterDowngrade(version string) error {
+func (t Terraform) checkRouterDowngrade(version string, force bool) error {
 	router, err := rackRouter(t.endpoint)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "WARNING: could not read the rack router before the downgrade: %v\n", err)
@@ -148,5 +153,5 @@ func (t Terraform) checkRouterDowngrade(version string) error {
 		routerType = vars["router_type"]
 	}
 
-	return RouterDowngradeError(version, routerType, router)
+	return RouterDowngradeError(version, routerType, router, force)
 }

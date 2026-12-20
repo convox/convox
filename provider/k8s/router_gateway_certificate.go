@@ -2,9 +2,14 @@ package k8s
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
@@ -15,7 +20,142 @@ import (
 	"k8s.io/client-go/tools/cache"
 )
 
-const routerGatewaySourceVersion = "convox.com/router-gateway-source-version"
+const (
+	routerGatewaySourceVersion     = "convox.com/router-gateway-source-version"
+	routerGatewayCertificateRecord = "convox.com/router-gateway-certificate"
+)
+
+func routerSecretCertificate(s *corev1.Secret) *gatewayCertificate {
+	if s == nil {
+		return nil
+	}
+
+	v, ok := s.Annotations[routerGatewayCertificateRecord]
+	if !ok {
+		return nil
+	}
+
+	c := &gatewayCertificate{}
+	if err := json.Unmarshal([]byte(v), c); err != nil {
+		return nil
+	}
+
+	return c
+}
+
+func routerSecretRecord(s *corev1.Secret) (string, bool) {
+	crt, hasCrt := s.Data[corev1.TLSCertKey]
+	key, hasKey := s.Data[corev1.TLSPrivateKeyKey]
+
+	switch {
+	case !hasCrt || !hasKey:
+		return "", false
+	case crt == nil && key == nil:
+		v, ok := s.Annotations[routerGatewayCertificateRecord]
+		return v, ok
+	case len(crt) == 0 || len(key) == 0:
+		return "", false
+	}
+
+	data, err := json.Marshal(routerCertificateRecord(crt, key))
+	if err != nil {
+		return "", false
+	}
+
+	return string(data), true
+}
+
+func routerCertificateRecord(crt, key []byte) gatewayCertificate {
+	var c gatewayCertificate
+	var leaf *x509.Certificate
+	var chain []byte
+
+	for rest := crt; len(rest) > 0; {
+		block, remaining := pem.Decode(rest)
+		if block == nil {
+			break
+		}
+		rest = remaining
+
+		certs, err := x509.ParseCertificates(block.Bytes)
+		if err != nil {
+			return gatewayCertificate{}
+		}
+
+		if leaf == nil {
+			if leaf, err = x509.ParseCertificate(block.Bytes); err != nil {
+				return gatewayCertificate{}
+			}
+			c.NotBefore, c.NotAfter = leaf.NotBefore, leaf.NotAfter
+		} else {
+			for _, cert := range certs {
+				if c.ChainNotAfter.IsZero() || cert.NotAfter.Before(c.ChainNotAfter) {
+					c.ChainNotAfter = cert.NotAfter
+				}
+				if cert.NotBefore.After(c.ChainNotBefore) {
+					c.ChainNotBefore = cert.NotBefore
+				}
+			}
+		}
+
+		chain = append(chain, pem.EncodeToMemory(block)...)
+	}
+
+	block := routerPrivateKeyBlock(key)
+	if leaf == nil || block == nil {
+		return gatewayCertificate{}
+	}
+
+	var err error
+
+	switch block.Type {
+	case "PRIVATE KEY":
+		_, err = x509.ParsePKCS8PrivateKey(block.Bytes)
+	case "RSA PRIVATE KEY":
+		_, err = x509.ParsePKCS1PrivateKey(block.Bytes)
+	case "EC PRIVATE KEY":
+		_, err = x509.ParseECPrivateKey(block.Bytes)
+	default:
+		return gatewayCertificate{}
+	}
+
+	if err != nil {
+		return gatewayCertificate{}
+	}
+
+	if _, err := tls.X509KeyPair(chain, pem.EncodeToMemory(block)); err != nil {
+		return gatewayCertificate{}
+	}
+
+	c.Valid = true
+	c.Names = leaf.DNSNames
+	if len(c.Names) == 0 {
+		c.CommonName = leaf.Subject.CommonName
+	}
+
+	return c
+}
+
+func routerPrivateKeyBlock(data []byte) *pem.Block {
+	var first *pem.Block
+
+	for len(data) > 0 {
+		block, rest := pem.Decode(data)
+		if block == nil {
+			break
+		}
+		if first == nil {
+			first = block
+		}
+		switch block.Type {
+		case "PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY":
+			return block
+		}
+		data = rest
+	}
+
+	return first
+}
 
 func routerGatewayCertificateCopy(namespace, source string) string {
 	return gatewayObjectName(source, namespace+"/"+source, "envoy-tls")
@@ -93,10 +233,10 @@ func routerSecretError(verb string, err error) error {
 	return errors.Errorf("%s failed", verb)
 }
 
-func (p *Provider) routerGatewayCertificates(ctx context.Context, st *routerGatewayState, ings []*networkingv1.Ingress, gateways []string) (gatewayEnv, error) {
+func (p *Provider) routerGatewayCertificates(ctx context.Context, st *routerGatewayState, ings []*networkingv1.Ingress, gateways []string, now time.Time) (gatewayEnv, error) {
 	failed := map[string]bool{}
 	tried := map[string]bool{}
-	env := routerGatewayEnv(p.Namespace, st, failed)
+	env := routerGatewayEnv(p.Namespace, st, failed, now)
 
 	for {
 		hosts, _ := gatewayHostnames(ings, env)

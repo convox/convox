@@ -3,8 +3,15 @@ package k8s
 import (
 	"bytes"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	crand "crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
 	"errors"
 	"maps"
+	"math/big"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +32,63 @@ import (
 )
 
 var certTestSecrets = corev1.SchemeGroupVersion.WithResource("secrets")
+
+type certTestPair struct {
+	cert *x509.Certificate
+	key  *ecdsa.PrivateKey
+	crt  string
+	pem  string
+}
+
+func certTestIssue(t *testing.T, parent *certTestPair, notBefore, notAfter time.Time, cn string, names ...string) *certTestPair {
+	t.Helper()
+
+	pk, err := ecdsa.GenerateKey(elliptic.P256(), crand.Reader)
+	require.NoError(t, err)
+
+	serial, err := crand.Int(crand.Reader, new(big.Int).Lsh(big.NewInt(1), 64))
+	require.NoError(t, err)
+
+	tmpl := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: cn},
+		DNSNames:              names,
+		NotBefore:             notBefore,
+		NotAfter:              notAfter,
+		KeyUsage:              x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+	}
+
+	issuer, signer := tmpl, pk
+	if parent != nil {
+		issuer, signer = parent.cert, parent.key
+	}
+
+	der, err := x509.CreateCertificate(crand.Reader, tmpl, issuer, &pk.PublicKey, signer)
+	require.NoError(t, err)
+
+	cert, err := x509.ParseCertificate(der)
+	require.NoError(t, err)
+
+	kder, err := x509.MarshalECPrivateKey(pk)
+	require.NoError(t, err)
+
+	return &certTestPair{
+		cert: cert,
+		key:  pk,
+		crt:  string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		pem:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kder})),
+	}
+}
+
+func certTestValid(t *testing.T, names ...string) *certTestPair {
+	t.Helper()
+	return certTestIssue(t, nil, passTestNow.Add(-24*time.Hour), passTestNow.AddDate(1, 0, 0), names[0], names...)
+}
+
+func certTestData(p *certTestPair) map[string]string {
+	return map[string]string{corev1.TLSCertKey: p.crt, corev1.TLSPrivateKeyKey: p.pem}
+}
 
 func certTestSecret(namespace, name, rv string, kind corev1.SecretType, data map[string]string) *corev1.Secret {
 	s := &corev1.Secret{ObjectMeta: am.ObjectMeta{Namespace: namespace, Name: name, ResourceVersion: rv}, Type: kind, Data: map[string][]byte{}}
@@ -114,7 +178,7 @@ func certTestListenerSetSecret(t *testing.T, h *passTestHarness, host string) (s
 	return name, true
 }
 
-func certTestRack(t *testing.T) *passTestHarness {
+func certTestRack(t *testing.T) (*passTestHarness, *certTestPair) {
 	t.Helper()
 
 	h := passTestReadyRack(t, "type", "envoy-gateway", "migration", "hold")
@@ -123,10 +187,11 @@ func certTestRack(t *testing.T) *passTestHarness {
 	web.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{"web.example.com"}, SecretName: "my-cert"}}
 	h.ingress(web)
 
-	h.add(certTestSecret("rack-myapp", "my-cert", "11", "", map[string]string{corev1.TLSCertKey: "crt-1", corev1.TLSPrivateKeyKey: "key-1", "ca.crt": "ca-1"}))
+	one := certTestValid(t, "web.example.com")
+	h.add(certTestSecret("rack-myapp", "my-cert", "11", "", map[string]string{corev1.TLSCertKey: one.crt, corev1.TLSPrivateKeyKey: one.pem, "ca.crt": "ca-1"}))
 	certTestSync(t, h)
 
-	return h
+	return h, one
 }
 
 func TestRouterGatewaySecretTransform(t *testing.T) {
@@ -155,7 +220,9 @@ func TestRouterGatewaySecretTransform(t *testing.T) {
 
 	require.Nil(t, out.StringData)
 	require.Nil(t, out.ManagedFields)
-	require.Equal(t, map[string]string{routerGatewaySourceVersion: "6"}, out.Annotations)
+	require.Len(t, out.Annotations, 2)
+	require.Equal(t, "6", out.Annotations[routerGatewaySourceVersion])
+	require.Equal(t, &gatewayCertificate{}, routerSecretCertificate(out))
 	require.Equal(t, map[string]string{"app": "myapp"}, out.Labels)
 	require.Equal(t, "7", out.ResourceVersion)
 	require.Equal(t, corev1.SecretTypeOpaque, out.Type)
@@ -204,15 +271,16 @@ func TestRouterGatewayCertificateCopyName(t *testing.T) {
 }
 
 func TestTranslateCertificateSecretTypes(t *testing.T) {
-	both := map[string]string{corev1.TLSCertKey: "crt", corev1.TLSPrivateKeyKey: "key"}
+	cert := certTestValid(t, "typed.example.com", "untyped.example.com", "opaque.example.com", "nokey.example.com", "emptykey.example.com")
+	both := certTestData(cert)
 
 	st := newRouterGatewayState(passTestNow)
 	st.secrets = certTestStore(t,
 		certTestSecret("rack-myapp", "typed", "1", corev1.SecretTypeTLS, both),
-		certTestSecret("rack-myapp", "untyped", "2", "", map[string]string{corev1.TLSCertKey: "crt", corev1.TLSPrivateKeyKey: "key", "ca.crt": "ca"}),
+		certTestSecret("rack-myapp", "untyped", "2", "", map[string]string{corev1.TLSCertKey: cert.crt, corev1.TLSPrivateKeyKey: cert.pem, "ca.crt": "ca"}),
 		certTestSecret("rack-myapp", "opaque", "3", corev1.SecretTypeOpaque, both),
-		certTestSecret("rack-myapp", "nokey", "4", "", map[string]string{corev1.TLSCertKey: "crt"}),
-		certTestSecret("rack-myapp", "emptykey", "5", "", map[string]string{corev1.TLSCertKey: "crt", corev1.TLSPrivateKeyKey: ""}),
+		certTestSecret("rack-myapp", "nokey", "4", "", map[string]string{corev1.TLSCertKey: cert.crt}),
+		certTestSecret("rack-myapp", "emptykey", "5", "", map[string]string{corev1.TLSCertKey: cert.crt, corev1.TLSPrivateKeyKey: ""}),
 	)
 
 	ings := []*networkingv1.Ingress{}
@@ -233,7 +301,7 @@ func TestTranslateCertificateSecretTypes(t *testing.T) {
 		return name
 	}
 
-	plan := translateIngresses(ings, routerGatewayEnv("rack-system", st, nil))
+	plan := translateIngresses(ings, routerGatewayEnv("rack-system", st, nil, passTestNow))
 
 	require.Equal(t, "typed", certificate(t, plan, "typed.example.com"))
 	require.Equal(t, "untyped-envoy-tls", certificate(t, plan, "untyped.example.com"))
@@ -254,19 +322,21 @@ func TestTranslateCertificateSecretTypes(t *testing.T) {
 		require.Equal(t, "Gateway", rgAt(t, r, "spec.parentRefs[0].kind"), name)
 	}
 
-	failed := translateIngresses(ings, routerGatewayEnv("rack-system", st, map[string]bool{"rack-myapp/untyped": true}))
+	failed := translateIngresses(ings, routerGatewayEnv("rack-system", st, map[string]bool{"rack-myapp/untyped": true}, passTestNow))
 	require.Empty(t, certificate(t, failed, "untyped.example.com"))
 	require.Equal(t, []string{"certificate untyped for untyped.example.com does not exist yet: served with the default certificate"},
 		rgResult(t, failed, "rack-myapp", "untyped").Warnings)
 	require.Equal(t, "opaque-envoy-tls", certificate(t, failed, "opaque.example.com"))
 
-	hosts, _ := gatewayHostnames(ings, routerGatewayEnv("rack-system", st, nil))
+	hosts, _ := gatewayHostnames(ings, routerGatewayEnv("rack-system", st, nil, passTestNow))
 	require.Equal(t, &gatewayHost{Gateway: "router", Hostname: "typed.example.com", Namespace: "rack-myapp", Owner: "rack-myapp/typed", Secret: "typed"}, hosts["router/typed.example.com"])
 	require.Equal(t, &gatewayHost{Gateway: "router", Hostname: "untyped.example.com", Namespace: "rack-myapp", Owner: "rack-myapp/untyped", Secret: "untyped", Copy: "untyped-envoy-tls"}, hosts["router/untyped.example.com"])
 }
 
 func TestRouterGatewayPassCertificateCopy(t *testing.T) {
-	h := certTestRack(t)
+	h, one := certTestRack(t)
+	two := certTestValid(t, "web.example.com")
+	three := certTestValid(t, "web.example.com")
 
 	order := []string{}
 	h.kk.PrependReactor("create", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
@@ -288,7 +358,7 @@ func TestRouterGatewayPassCertificateCopy(t *testing.T) {
 	require.Equal(t, corev1.SecretTypeTLS, copied.Type)
 	require.Equal(t, map[string]string{routerGatewayLabel: routerGatewayPublic}, copied.Labels)
 	require.Equal(t, map[string]string{routerGatewaySourceVersion: "11"}, copied.Annotations)
-	certTestSameData(t, copied, "crt-1", "key-1")
+	certTestSameData(t, copied, one.crt, one.pem)
 
 	name, ok := certTestListenerSetSecret(t, h, "web.example.com")
 	require.True(t, ok)
@@ -311,7 +381,7 @@ func TestRouterGatewayPassCertificateCopy(t *testing.T) {
 	})
 
 	t.Run("source changed", func(t *testing.T) {
-		require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "12", "", map[string]string{corev1.TLSCertKey: "crt-2", corev1.TLSPrivateKeyKey: "key-2"}), "rack-myapp"))
+		require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "12", "", certTestData(two)), "rack-myapp"))
 		certTestSync(t, h)
 		h.settle()
 
@@ -321,7 +391,7 @@ func TestRouterGatewayPassCertificateCopy(t *testing.T) {
 		copied, ok := certTestStored(t, h, "rack-myapp", "my-cert-envoy-tls")
 		require.True(t, ok)
 		require.Equal(t, map[string]string{routerGatewaySourceVersion: "12"}, copied.Annotations)
-		certTestSameData(t, copied, "crt-2", "key-2")
+		certTestSameData(t, copied, two.crt, two.pem)
 
 		certTestSync(t, h)
 		h.settle()
@@ -331,7 +401,7 @@ func TestRouterGatewayPassCertificateCopy(t *testing.T) {
 	})
 
 	t.Run("typed source is referenced directly", func(t *testing.T) {
-		require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "13", corev1.SecretTypeTLS, map[string]string{corev1.TLSCertKey: "crt-3", corev1.TLSPrivateKeyKey: "key-3"}), "rack-myapp"))
+		require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "13", corev1.SecretTypeTLS, certTestData(three)), "rack-myapp"))
 		certTestSync(t, h)
 		h.settle()
 
@@ -356,7 +426,7 @@ func TestRouterGatewayPassCertificateCopy(t *testing.T) {
 }
 
 func TestRouterGatewayPassCertificateCopyDeletedAfterListenerSet(t *testing.T) {
-	h := certTestRack(t)
+	h, _ := certTestRack(t)
 
 	require.NoError(t, h.pass())
 	certTestSync(t, h)
@@ -398,7 +468,7 @@ func TestRouterGatewayPassCertificateCopyFailures(t *testing.T) {
 	}
 
 	t.Run("get fails", func(t *testing.T) {
-		h := certTestRack(t)
+		h, _ := certTestRack(t)
 		h.kk.PrependReactor("get", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
 			if applyActionName(a) == "my-cert" {
 				return true, nil, ae.NewForbidden(certTestSecrets.GroupResource(), "my-cert", errors.New("denied"))
@@ -423,8 +493,8 @@ func TestRouterGatewayPassCertificateCopyFailures(t *testing.T) {
 	})
 
 	t.Run("fetched data lacks a key", func(t *testing.T) {
-		h := certTestRack(t)
-		require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "11", "", map[string]string{corev1.TLSCertKey: "crt-1"}), "rack-myapp"))
+		h, one := certTestRack(t)
+		require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "11", "", map[string]string{corev1.TLSCertKey: one.crt}), "rack-myapp"))
 
 		require.NoError(t, h.pass())
 
@@ -435,7 +505,7 @@ func TestRouterGatewayPassCertificateCopyFailures(t *testing.T) {
 	})
 
 	t.Run("copy name taken", func(t *testing.T) {
-		h := certTestRack(t)
+		h, _ := certTestRack(t)
 		h.add(certTestSecret("rack-myapp", "my-cert-envoy-tls", "3", corev1.SecretTypeTLS, map[string]string{corev1.TLSCertKey: "theirs", corev1.TLSPrivateKeyKey: "theirs"}))
 		certTestSync(t, h)
 
@@ -450,9 +520,10 @@ func TestRouterGatewayPassCertificateCopyFailures(t *testing.T) {
 	})
 
 	t.Run("write refused", func(t *testing.T) {
-		h := certTestRack(t)
+		h, one := certTestRack(t)
+		keyLine, crtLine := strings.Split(one.pem, "\n")[1], strings.Split(one.crt, "\n")[1]
 		h.kk.PrependReactor("create", "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
-			return true, nil, ae.NewInvalid(schema.GroupKind{Kind: "Secret"}, "my-cert-envoy-tls", field.ErrorList{field.Invalid(field.NewPath("data"), "key-1", "crt-1")})
+			return true, nil, ae.NewInvalid(schema.GroupKind{Kind: "Secret"}, "my-cert-envoy-tls", field.ErrorList{field.Invalid(field.NewPath("data"), keyLine, crtLine)})
 		})
 
 		out := captureStdout(t, func() { require.NoError(t, h.pass()) })
@@ -463,7 +534,7 @@ func TestRouterGatewayPassCertificateCopyFailures(t *testing.T) {
 		st, ok := h.status()
 		require.True(t, ok)
 		for _, line := range slices.Concat(st.Blocked, st.Warnings, []string{st.Message, out}) {
-			require.False(t, strings.Contains(line, "key-1") || strings.Contains(line, "crt-1"), "certificate data in output")
+			require.False(t, strings.Contains(line, keyLine) || strings.Contains(line, crtLine), "certificate data in output")
 		}
 	})
 }
@@ -479,13 +550,14 @@ func TestRouterGatewayPassCertificateRefreshFailureKeepsCopy(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			h := certTestRack(t)
+			h, one := certTestRack(t)
+			two := certTestValid(t, "web.example.com")
 
 			require.NoError(t, h.pass())
 			certTestSync(t, h)
 			h.settle()
 
-			require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "12", "", map[string]string{corev1.TLSCertKey: "crt-2", corev1.TLSPrivateKeyKey: "key-2"}), "rack-myapp"))
+			require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "12", "", certTestData(two)), "rack-myapp"))
 			certTestSync(t, h)
 
 			h.kk.PrependReactor(c.verb, "secrets", func(a k8stesting.Action) (bool, runtime.Object, error) {
@@ -507,7 +579,7 @@ func TestRouterGatewayPassCertificateRefreshFailureKeepsCopy(t *testing.T) {
 			copied, ok := certTestStored(t, h, "rack-myapp", "my-cert-envoy-tls")
 			require.True(t, ok)
 			require.Equal(t, map[string]string{routerGatewaySourceVersion: "11"}, copied.Annotations)
-			certTestSameData(t, copied, "crt-1", "key-1")
+			certTestSameData(t, copied, one.crt, one.pem)
 
 			st, ok := h.status()
 			require.True(t, ok)
@@ -522,7 +594,7 @@ func TestRouterGatewayPassCertificateRefreshFailureKeepsCopy(t *testing.T) {
 			copied, ok = certTestStored(t, h, "rack-myapp", "my-cert-envoy-tls")
 			require.True(t, ok)
 			require.Equal(t, map[string]string{routerGatewaySourceVersion: "12"}, copied.Annotations)
-			certTestSameData(t, copied, "crt-2", "key-2")
+			certTestSameData(t, copied, two.crt, two.pem)
 
 			name, ok = certTestListenerSetSecret(t, h, "web.example.com")
 			require.True(t, ok)
@@ -586,7 +658,7 @@ func TestRouterGatewayInformerSecretsByType(t *testing.T) {
 		}
 	}
 
-	env := routerGatewayEnv("rack-system", st, nil)
+	env := routerGatewayEnv("rack-system", st, nil, passTestNow)
 	require.True(t, env.SecretExists("rack-myapp", "my-cert"))
 	require.Equal(t, "my-cert-envoy-tls", env.SecretCopy("rack-myapp", "my-cert"))
 	require.False(t, env.SecretExists("rack-myapp", "token"))
@@ -670,5 +742,311 @@ func TestRouterGatewayUninstallDeletesCertificateCopies(t *testing.T) {
 	for _, name := range []string{"labeled", "my-cert"} {
 		_, err := h.kk.CoreV1().Secrets("rack-app").Get(context.Background(), name, am.GetOptions{})
 		require.NoError(t, err, name)
+	}
+}
+
+func certTestRecord(t *testing.T, crt, key string) *gatewayCertificate {
+	t.Helper()
+
+	obj, err := routerGatewaySecretTransform(certTestSecret("rack-myapp", "my-cert", "1", corev1.SecretTypeTLS, map[string]string{corev1.TLSCertKey: crt, corev1.TLSPrivateKeyKey: key}))
+	require.NoError(t, err)
+
+	s, ok := obj.(*corev1.Secret)
+	require.True(t, ok)
+
+	return routerSecretCertificate(s)
+}
+
+func TestRouterGatewaySecretTransformRecordsCertificate(t *testing.T) {
+	year := passTestNow.AddDate(1, 0, 0)
+
+	valid := certTestValid(t, "web.example.com", "*.web.example.com")
+	other := certTestValid(t, "web.example.com")
+	expired := certTestIssue(t, nil, passTestNow.Add(-48*time.Hour), passTestNow.Add(-time.Hour), "web.example.com", "web.example.com")
+	future := certTestIssue(t, nil, passTestNow.Add(time.Hour), year, "web.example.com", "web.example.com")
+	root := certTestIssue(t, nil, passTestNow.Add(-72*time.Hour), passTestNow.AddDate(5, 0, 0), "root")
+	intermediate := certTestIssue(t, root, passTestNow.Add(-48*time.Hour), passTestNow.Add(-time.Hour), "intermediate")
+	leaf := certTestIssue(t, intermediate, passTestNow.Add(-24*time.Hour), year, "web.example.com", "web.example.com")
+	current := certTestIssue(t, root, passTestNow.Add(-36*time.Hour), year, "intermediate")
+	pending := certTestIssue(t, root, passTestNow.Add(time.Hour), year, "intermediate")
+	expiredRoot := certTestIssue(t, nil, passTestNow.Add(-96*time.Hour), passTestNow.Add(-2*time.Hour), "root")
+	commonName := certTestIssue(t, nil, passTestNow.Add(-24*time.Hour), year, "web.example.com")
+
+	pkcs8, err := x509.MarshalPKCS8PrivateKey(valid.key)
+	require.NoError(t, err)
+
+	block := func(kind string, data []byte, headers map[string]string) string {
+		return string(pem.EncodeToMemory(&pem.Block{Type: kind, Headers: headers, Bytes: data}))
+	}
+
+	ecParameters := block("EC PARAMETERS", []byte{0x06, 0x08, 0x2a, 0x86, 0x48, 0xce, 0x3d, 0x03, 0x01, 0x07}, nil)
+	legacyEncrypted := block("EC PRIVATE KEY", []byte("encrypted bytes"), map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-256-CBC,00112233445566778899AABBCCDDEEFF"})
+
+	window := func(p *certTestPair, names ...string) *gatewayCertificate {
+		return &gatewayCertificate{Valid: true, NotBefore: p.cert.NotBefore, NotAfter: p.cert.NotAfter, Names: names}
+	}
+
+	for _, tt := range []struct {
+		name     string
+		crt, key string
+		want     *gatewayCertificate
+	}{
+		{"valid", valid.crt, valid.pem, window(valid, "web.example.com", "*.web.example.com")},
+		{"pkcs8 key", valid.crt, block("PRIVATE KEY", pkcs8, nil), window(valid, "web.example.com", "*.web.example.com")},
+		{"ec parameters before the key", valid.crt, ecParameters + valid.pem, window(valid, "web.example.com", "*.web.example.com")},
+		{"text around the blocks", "leaf\n" + valid.crt + "trailing", valid.pem, window(valid, "web.example.com", "*.web.example.com")},
+		{"expired leaf", expired.crt, expired.pem, window(expired, "web.example.com")},
+		{"not yet valid", future.crt, future.pem, window(future, "web.example.com")},
+		{"expired intermediate", leaf.crt + intermediate.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: intermediate.cert.NotBefore, ChainNotAfter: intermediate.cert.NotAfter, Names: []string{"web.example.com"}}},
+		{"intermediate not yet valid", leaf.crt + pending.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: pending.cert.NotBefore, ChainNotAfter: pending.cert.NotAfter, Names: []string{"web.example.com"}}},
+		{"expired root after a current intermediate", leaf.crt + current.crt + expiredRoot.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: current.cert.NotBefore, ChainNotAfter: expiredRoot.cert.NotAfter, Names: []string{"web.example.com"}}},
+		{"common name only", commonName.crt, commonName.pem, &gatewayCertificate{Valid: true, NotBefore: commonName.cert.NotBefore, NotAfter: commonName.cert.NotAfter, CommonName: "web.example.com"}},
+		{"garbage", "not a certificate", valid.pem, &gatewayCertificate{}},
+		{"key block in tls.crt", valid.pem, valid.pem, &gatewayCertificate{}},
+		{"key block after the certificate", valid.crt + valid.pem, valid.pem, &gatewayCertificate{}},
+		{"certificate block that does not parse", block("CERTIFICATE", []byte("not der"), nil), valid.pem, &gatewayCertificate{}},
+		{"empty certificate block", block("CERTIFICATE", nil, nil), valid.pem, &gatewayCertificate{}},
+		{"no key block", valid.crt, "not a key", &gatewayCertificate{}},
+		{"encrypted key", valid.crt, block("ENCRYPTED PRIVATE KEY", pkcs8, nil), &gatewayCertificate{}},
+		{"legacy encrypted key", valid.crt, legacyEncrypted, &gatewayCertificate{}},
+		{"unsupported key", valid.crt, block("DSA PRIVATE KEY", []byte("key"), nil), &gatewayCertificate{}},
+		{"key that does not parse", valid.crt, block("EC PRIVATE KEY", []byte("not a key"), nil), &gatewayCertificate{}},
+		{"key that does not match", valid.crt, other.pem, &gatewayCertificate{}},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, certTestRecord(t, tt.crt, tt.key))
+		})
+	}
+}
+
+func TestRouterGatewaySecretTransformCertificateRecordIsKept(t *testing.T) {
+	cert := certTestValid(t, "web.example.com")
+
+	in := certTestSecret("rack-myapp", "my-cert", "1", "", certTestData(cert))
+	in.Annotations = map[string]string{routerGatewaySourceVersion: "6"}
+
+	first, err := routerGatewaySecretTransform(in)
+	require.NoError(t, err)
+	s, ok := first.(*corev1.Secret)
+	require.True(t, ok)
+	once := s.DeepCopy()
+
+	require.Equal(t, &gatewayCertificate{Valid: true, NotBefore: cert.cert.NotBefore, NotAfter: cert.cert.NotAfter, Names: []string{"web.example.com"}}, routerSecretCertificate(once))
+	require.Len(t, once.Annotations, 2)
+	for _, line := range strings.Split(strings.TrimSpace(cert.pem), "\n") {
+		for _, v := range once.Annotations {
+			require.NotContains(t, v, line)
+		}
+	}
+
+	second, err := routerGatewaySecretTransform(s)
+	require.NoError(t, err)
+	require.Equal(t, once, second)
+
+	temp := cache.NewStore(cache.MetaNamespaceKeyFunc, cache.WithTransformer(routerGatewaySecretTransform))
+	require.NoError(t, temp.Add(certTestSecret("rack-myapp", "my-cert", "1", "", certTestData(cert))))
+	store := cache.NewStore(cache.MetaNamespaceKeyFunc, cache.WithTransformer(routerGatewaySecretTransform))
+	require.NoError(t, store.Replace(temp.List(), "1"))
+	require.Equal(t, routerSecretCertificate(once), routerSecretCertificate(routerGatewaySecret(store, "rack-myapp", "my-cert")))
+}
+
+func TestRouterGatewaySecretTransformComputesCertificateFromBytes(t *testing.T) {
+	cert := certTestValid(t, "web.example.com")
+	claimed := `{"valid":true,"notBefore":"2020-01-01T00:00:00Z","notAfter":"2099-01-01T00:00:00Z","names":["web.example.com"]}`
+
+	for name, data := range map[string]map[string]string{
+		"unparseable data": {corev1.TLSCertKey: "not a certificate", corev1.TLSPrivateKeyKey: cert.pem},
+		"no key":           {corev1.TLSCertKey: cert.crt},
+		"empty key":        {corev1.TLSCertKey: cert.crt, corev1.TLSPrivateKeyKey: ""},
+		"no certificate":   {"password": "value"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			in := certTestSecret("rack-myapp", "my-cert", "1", "", data)
+			in.Annotations = map[string]string{routerGatewayCertificateRecord: claimed}
+
+			obj, err := routerGatewaySecretTransform(in)
+			require.NoError(t, err)
+			s, ok := obj.(*corev1.Secret)
+			require.True(t, ok)
+
+			if name == "unparseable data" {
+				require.Equal(t, &gatewayCertificate{}, routerSecretCertificate(s))
+				return
+			}
+			require.Nil(t, routerSecretCertificate(s))
+			require.Nil(t, s.Annotations)
+		})
+	}
+}
+
+func TestRouterGatewayPassCertificateExpiresBetweenPasses(t *testing.T) {
+	h := passTestReadyRack(t, "type", "envoy-gateway", "migration", "hold")
+
+	web := passTestIngress("rack-myapp", "web", "nginx", "web.example.com", nil)
+	web.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{"web.example.com"}, SecretName: "my-cert"}}
+	h.ingress(web)
+
+	expiring := certTestIssue(t, nil, passTestNow.Add(-24*time.Hour), passTestNow.Add(time.Minute), "web.example.com", "web.example.com")
+	h.add(certTestSecret("rack-myapp", "my-cert", "11", "", certTestData(expiring)))
+	certTestSync(t, h)
+
+	require.NoError(t, h.pass())
+
+	name, ok := certTestListenerSetSecret(t, h, "web.example.com")
+	require.True(t, ok)
+	require.Equal(t, "my-cert-envoy-tls", name)
+	st, ok := h.status()
+	require.True(t, ok)
+	require.Empty(t, st.Warnings)
+	require.Empty(t, st.Blocked)
+
+	certTestSync(t, h)
+	h.settle()
+	h.st.now = func() time.Time { return passTestNow.Add(2 * time.Minute) }
+
+	require.NoError(t, h.pass())
+
+	require.Empty(t, certTestCalls(h, "my-cert", "my-cert-envoy-tls"))
+	require.Contains(t, h.deleted(), "delete listenersets rack-myapp/"+listenerSetName(routerGatewayPublic, "web.example.com"))
+	st, ok = h.status()
+	require.True(t, ok)
+	require.Equal(t, []string{"myapp/web: certificate my-cert for web.example.com has expired: served with the default certificate"}, st.Warnings)
+	require.Empty(t, st.Blocked)
+
+	route, err := h.dc.Resource(routerGatewayGVRs["HTTPRoute"]).Namespace("rack-myapp").Get(context.Background(), "web-https", am.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, "Gateway", rgAt(t, route, "spec.parentRefs[0].kind"))
+	_, err = h.dc.Resource(routerGatewayGVRs["HTTPRoute"]).Namespace("rack-myapp").Get(context.Background(), "web-redirect", am.GetOptions{})
+	require.NoError(t, err)
+
+	h.settle()
+
+	require.NoError(t, h.pass())
+	require.Equal(t, []string{"delete secrets rack-myapp/my-cert-envoy-tls"}, h.deleted())
+
+	renewed := certTestIssue(t, nil, passTestNow, passTestNow.AddDate(1, 0, 0), "web.example.com", "web.example.com")
+	require.NoError(t, h.kk.Tracker().Update(certTestSecrets, certTestSecret("rack-myapp", "my-cert", "12", "", certTestData(renewed)), "rack-myapp"))
+	certTestSync(t, h)
+	h.settle()
+
+	require.NoError(t, h.pass())
+
+	require.Equal(t, []string{"get my-cert", "create my-cert-envoy-tls"}, certTestCalls(h, "my-cert", "my-cert-envoy-tls"))
+	name, ok = certTestListenerSetSecret(t, h, "web.example.com")
+	require.True(t, ok)
+	require.Equal(t, "my-cert-envoy-tls", name)
+	copied, ok := certTestStored(t, h, "rack-myapp", "my-cert-envoy-tls")
+	require.True(t, ok)
+	certTestSameData(t, copied, renewed.crt, renewed.pem)
+	st, ok = h.status()
+	require.True(t, ok)
+	require.Empty(t, st.Warnings)
+}
+
+func TestRouterGatewayPassCertificateCopyForCoveredHostOnly(t *testing.T) {
+	h := passTestReadyRack(t, "type", "envoy-gateway", "migration", "hold")
+
+	web := passTestIngress("rack-myapp", "web", "nginx", "web.example.com", nil)
+	rule := *web.Spec.Rules[0].DeepCopy()
+	rule.Host = "myapp.rack.example.org"
+	web.Spec.Rules = append(web.Spec.Rules, rule)
+	web.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{"web.example.com", "myapp.rack.example.org"}, SecretName: "my-cert"}}
+	h.ingress(web)
+
+	cert := certTestValid(t, "web.example.com")
+	h.add(certTestSecret("rack-myapp", "my-cert", "11", "", certTestData(cert)))
+	certTestSync(t, h)
+
+	require.NoError(t, h.pass())
+
+	require.Equal(t, []string{"get my-cert", "create my-cert-envoy-tls"}, certTestCalls(h, "my-cert", "my-cert-envoy-tls"))
+	name, ok := certTestListenerSetSecret(t, h, "web.example.com")
+	require.True(t, ok)
+	require.Equal(t, "my-cert-envoy-tls", name)
+	_, ok = certTestListenerSetSecret(t, h, "myapp.rack.example.org")
+	require.False(t, ok)
+
+	st, ok := h.status()
+	require.True(t, ok)
+	require.Empty(t, st.Warnings)
+	require.Empty(t, st.Blocked)
+}
+
+func TestRouterGatewayPassCertificateUsableForNoHost(t *testing.T) {
+	h := passTestReadyRack(t, "type", "envoy-gateway", "migration", "hold")
+
+	web := passTestIngress("rack-myapp", "web", "nginx", "web.example.com", nil)
+	web.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{"web.example.com"}, SecretName: "my-cert"}}
+	h.ingress(web)
+
+	cert := certTestValid(t, "other.example.com")
+	h.add(certTestSecret("rack-myapp", "my-cert", "11", "", certTestData(cert)))
+	certTestSync(t, h)
+
+	require.NoError(t, h.pass())
+
+	require.Empty(t, certTestCalls(h, "my-cert", "my-cert-envoy-tls"))
+	_, ok := certTestListenerSetSecret(t, h, "web.example.com")
+	require.False(t, ok)
+	st, ok := h.status()
+	require.True(t, ok)
+	require.Empty(t, st.Warnings)
+	require.Empty(t, st.Blocked)
+}
+
+func TestRouterGatewayPassCertificateChainHoldsAuto(t *testing.T) {
+	year := passTestNow.AddDate(1, 0, 0)
+	root := certTestIssue(t, nil, passTestNow.Add(-72*time.Hour), passTestNow.AddDate(5, 0, 0), "root")
+
+	for _, tt := range []struct {
+		name         string
+		intermediate *certTestPair
+		blocked      string
+	}{
+		{"current intermediate", certTestIssue(t, root, passTestNow.Add(-48*time.Hour), year, "intermediate"), ""},
+		{"expired intermediate", certTestIssue(t, root, passTestNow.Add(-48*time.Hour), passTestNow.Add(-time.Hour), "intermediate"),
+			"myapp/web: certificate my-cert for web.example.com has an expired certificate in its chain"},
+		{"intermediate not yet valid", certTestIssue(t, root, passTestNow.Add(time.Hour), year, "intermediate"),
+			"myapp/web: certificate my-cert for web.example.com has a certificate in its chain that is not yet valid"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			kv := []string{"type", "envoy-gateway"}
+			h := passTestReadyRack(t, passTestKeys(kv, "migration", "hold")...)
+
+			web := passTestIngress("rack-myapp", "web", "nginx", "web.example.com", nil)
+			web.Spec.TLS = []networkingv1.IngressTLS{{Hosts: []string{"web.example.com"}, SecretName: "my-cert"}}
+			h.ingress(web)
+
+			leaf := certTestIssue(t, tt.intermediate, passTestNow.Add(-24*time.Hour), year, "web.example.com", "web.example.com")
+			h.add(certTestSecret("rack-myapp", "my-cert", "11", corev1.SecretTypeTLS, map[string]string{corev1.TLSCertKey: leaf.crt + tt.intermediate.crt, corev1.TLSPrivateKeyKey: leaf.pem}))
+			certTestSync(t, h)
+
+			require.NoError(t, h.pass())
+			h.settle()
+
+			h.params(passTestKeys(kv, "migration", "auto")...)
+			require.NoError(t, h.pass())
+
+			st, ok := h.status()
+			require.True(t, ok)
+			require.Empty(t, st.Warnings)
+
+			if tt.blocked == "" {
+				name, ok := certTestListenerSetSecret(t, h, "web.example.com")
+				require.True(t, ok)
+				require.Equal(t, "my-cert", name)
+				require.Empty(t, st.Blocked)
+				require.Equal(t, []string{"router"}, h.patched())
+				return
+			}
+
+			_, ok = certTestListenerSetSecret(t, h, "web.example.com")
+			require.False(t, ok)
+			require.Equal(t, []string{tt.blocked}, st.Blocked)
+			require.Equal(t, "1 blocked item", st.Message)
+			require.Empty(t, h.probes)
+			require.Empty(t, h.patched())
+			require.Equal(t, routerSelector(routerTypeNginx, routerGatewayPublic), h.service("router").Spec.Selector)
+		})
 	}
 }
