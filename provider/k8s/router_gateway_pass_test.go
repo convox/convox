@@ -78,6 +78,16 @@ func newPassTestHarness(t *testing.T, typed ...runtime.Object) *passTestHarness 
 		dc: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), passTestListKinds()),
 	}
 
+	h.dc.PrependReactor("*", "*", func(a k8stesting.Action) (bool, runtime.Object, error) {
+		if !passTestDryRun(a) {
+			return false, nil, nil
+		}
+		if o, ok := a.(interface{ GetObject() runtime.Object }); ok {
+			return true, o.GetObject(), nil
+		}
+		return true, nil, nil
+	})
+
 	h.p = &Provider{Cluster: h.kk, DynamicClient: h.dc, Domain: "rack.test", Name: "rack", Namespace: "rack-system", Provider: "aws", RackName: "rack"}
 	h.p.templater = templater.New(template.TemplatesFS)
 
@@ -228,10 +238,37 @@ func (h *passTestHarness) deleted() []string {
 	return out
 }
 
+func passTestDryRun(a k8stesting.Action) bool {
+	switch a := a.(type) {
+	case k8stesting.CreateActionImpl:
+		return len(a.CreateOptions.DryRun) > 0
+	case k8stesting.UpdateActionImpl:
+		return len(a.UpdateOptions.DryRun) > 0
+	}
+
+	return false
+}
+
+func passTestDryRuns(actions []k8stesting.Action) []string {
+	out := []string{}
+
+	for _, a := range actions {
+		if passTestDryRun(a) {
+			out = append(out, fmt.Sprintf("%s %s %s/%s", a.GetVerb(), a.GetResource().Resource, a.GetNamespace(), applyActionName(a)))
+		}
+	}
+
+	return out
+}
+
 func passTestWrites(actions []k8stesting.Action) []string {
 	out := []string{}
 
 	for _, a := range actions {
+		if passTestDryRun(a) {
+			continue
+		}
+
 		switch a.GetVerb() {
 		case "create", "update", "patch", "delete", "deletecollection":
 			out = append(out, fmt.Sprintf("%s %s %s/%s", a.GetVerb(), a.GetResource().Resource, a.GetNamespace(), applyActionName(a)))

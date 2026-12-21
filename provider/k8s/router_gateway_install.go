@@ -311,7 +311,7 @@ func (p *Provider) routerGatewayInstall(ctx context.Context, st *routerGatewaySt
 	case err != nil:
 		return errors.WithStack(err)
 	default:
-		current = d.Annotations[routerGatewayManifestAnnotation] == hash
+		current = d.Annotations[routerGatewayManifestAnnotation] == hash && (d.Spec.Replicas == nil || *d.Spec.Replicas != 0)
 	}
 
 	if current {
@@ -640,6 +640,7 @@ func routerDefaultCertificate(now time.Time) (cert, key []byte, err error) {
 
 const (
 	routerGatewayProxyPods       = "app.kubernetes.io/managed-by=envoy-gateway,app.kubernetes.io/component=proxy"
+	routerGatewayControllerPods  = "control-plane=envoy-gateway,app.kubernetes.io/name=gateway-helm,app.kubernetes.io/instance=convox"
 	routerGatewayControllerLease = "5b9825d2.gateway.envoyproxy.io"
 )
 
@@ -688,7 +689,7 @@ func (p *Provider) routerGatewayUninstallStep(ctx context.Context, st *routerGat
 		return false, err
 	}
 
-	if err := p.routerGatewayDeleteController(ctx, st); err != nil {
+	if pending, err := p.routerGatewayDeleteController(ctx, st); err != nil || pending {
 		return false, err
 	}
 
@@ -772,7 +773,30 @@ func (p *Provider) routerGatewayDeleteObject(ctx context.Context, kind, namespac
 	return nil
 }
 
-func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *routerGatewayState) error {
+func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *routerGatewayState) (bool, error) {
+	deployments := p.Cluster.AppsV1().Deployments(p.Namespace)
+
+	d, err := deployments.Get(ctx, routerGatewayDeployment, am.GetOptions{})
+	switch {
+	case ae.IsNotFound(err):
+	case err != nil:
+		return false, errors.WithStack(err)
+	case d.Spec.Replicas == nil || *d.Spec.Replicas != 0:
+		if _, err := deployments.Patch(ctx, routerGatewayDeployment, types.MergePatchType, []byte(`{"spec":{"replicas":0}}`), am.PatchOptions{}); err != nil && !ae.IsNotFound(err) {
+			return false, errors.WithStack(err)
+		}
+	}
+
+	pods, err := p.Cluster.CoreV1().Pods(p.Namespace).List(ctx, am.ListOptions{LabelSelector: routerGatewayControllerPods})
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+	for i := range pods.Items {
+		if phase := pods.Items[i].Status.Phase; phase != corev1.PodSucceeded && phase != corev1.PodFailed {
+			return true, nil
+		}
+	}
+
 	deletes := []func() error{}
 
 	for _, name := range routerGatewayControllerSecrets {
@@ -792,23 +816,23 @@ func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *router
 
 	for _, del := range deletes {
 		if err := ctx.Err(); err != nil {
-			return err
+			return false, err
 		}
 		if err := del(); err != nil && !ae.IsNotFound(err) {
-			return errors.WithStack(err)
+			return false, errors.WithStack(err)
 		}
 	}
 
 	data, err := p.RenderTemplate(routerGatewayManifest, routerGatewayManifestParams(routerParams{}, gatewayRack{Namespace: p.Namespace, Rack: p.Name}))
 	if err != nil {
-		return err
+		return false, err
 	}
 
 	if err := ctx.Err(); err != nil {
-		return err
+		return false, err
 	}
 
-	return st.kubectlDelete(data, "--ignore-not-found", "--wait=false", "--request-timeout=2m")
+	return false, st.kubectlDelete(data, "--ignore-not-found", "--wait=false", "--request-timeout=2m")
 }
 
 func routerGatewayStopInformers(st *routerGatewayState) {
