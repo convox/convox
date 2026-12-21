@@ -19,6 +19,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -29,6 +30,7 @@ import (
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/remotecommand"
 )
@@ -1538,6 +1540,498 @@ func labEchoHandler(id string) http.HandlerFunc {
 	}
 }
 
+type labConnHost struct {
+	Label string
+	Host  string
+	GRPC  bool
+}
+
+type labConnEvent struct {
+	At     time.Duration
+	Host   string
+	Kind   string
+	Conn   string
+	New    bool
+	OK     bool
+	Status string
+	Cert   string
+	ALPN   string
+	Proto  string
+	Close  bool
+	Err    string
+}
+
+func (e *labConnEvent) String() string {
+	return fmt.Sprintf("at=%s host=%s kind=%s conn=%s new=%t ok=%t status=%s cert=%s alpn=%s proto=%s close=%t err=%q", e.At.Round(time.Millisecond), e.Host, e.Kind, e.Conn, e.New, e.OK, e.Status, e.Cert, e.ALPN, e.Proto, e.Close, e.Err)
+}
+
+func labConnHTTP1(kind string) bool {
+	return kind == "h1" || kind == "h1idle"
+}
+
+func labConnFresh(kind string) bool {
+	return kind == "tls" || kind == "grpcnew"
+}
+
+func labGRPCStatus(res *http.Response) string {
+	if s := res.Trailer.Get("Grpc-Status"); s != "" {
+		return s
+	}
+
+	return res.Header.Get("Grpc-Status")
+}
+
+func labConnTransport(addr, host string, h2 bool) *http.Transport {
+	dialer := &net.Dialer{Timeout: 3 * time.Second}
+
+	protos := []string{"http/1.1"}
+	if h2 {
+		protos = []string{"h2", "http/1.1"}
+	}
+
+	tr := &http.Transport{
+		DialContext: func(ctx context.Context, network, _ string) (net.Conn, error) {
+			return dialer.DialContext(ctx, network, addr)
+		},
+		TLSClientConfig:     &tls.Config{InsecureSkipVerify: true, ServerName: host, NextProtos: protos}, //nolint:gosec // lab certificates are self-signed
+		ForceAttemptHTTP2:   h2,
+		MaxConnsPerHost:     1,
+		IdleConnTimeout:     time.Hour,
+		TLSHandshakeTimeout: 3 * time.Second,
+	}
+
+	if !h2 {
+		tr.TLSNextProto = map[string]func(string, *tls.Conn) http.RoundTripper{}
+	}
+
+	return tr
+}
+
+func labConnRequest(tr *http.Transport, host string, grpc bool, router string, cert func(*x509.Certificate) string) labConnEvent {
+	var mu sync.Mutex
+	var info httptrace.GotConnInfo
+
+	trace := &httptrace.ClientTrace{GotConn: func(ci httptrace.GotConnInfo) { mu.Lock(); info = ci; mu.Unlock() }}
+
+	ctx, cancel := context.WithTimeout(httptrace.WithClientTrace(context.Background(), trace), 3*time.Second)
+	defer cancel()
+
+	method, path := http.MethodGet, "/"
+	var body io.Reader
+	if grpc {
+		method, path, body = http.MethodPost, "/grpc.health.v1.Health/Check", bytes.NewReader([]byte{0, 0, 0, 0, 0})
+	}
+
+	e := labConnEvent{}
+
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+host+path, body) //nolint:gosec // the lab chooses its own targets
+	if err == nil {
+		if grpc {
+			req.Header.Set("Content-Type", "application/grpc")
+			req.Header.Set("Te", "trailers")
+		}
+
+		var res *http.Response
+		res, err = tr.RoundTrip(req)
+		if err == nil {
+			var data []byte
+			data, err = io.ReadAll(io.LimitReader(res.Body, 1<<20))
+			res.Body.Close()
+
+			e.Status, e.Proto, e.Close = strconv.Itoa(res.StatusCode), res.Proto, res.Close
+
+			switch {
+			case err != nil:
+			case grpc:
+				g := labGRPCResult{Status: res.StatusCode, Proto: res.Proto, Body: data, GRPCStatus: labGRPCStatus(res)}
+				e.Status = fmt.Sprintf("%d grpc-status=%s", res.StatusCode, g.GRPCStatus)
+				e.OK = g.serving()
+			default:
+				e.OK = res.StatusCode == http.StatusOK && requestRouter(data) == router
+			}
+		}
+	}
+
+	if err != nil {
+		e.Err = err.Error()
+		if len(e.Err) > 200 {
+			e.Err = e.Err[:200]
+		}
+	}
+
+	mu.Lock()
+	ci := info
+	mu.Unlock()
+
+	if ci.Conn != nil {
+		e.Conn = ci.Conn.LocalAddr().String()
+		e.New = !ci.Reused
+
+		if tc, ok := ci.Conn.(*tls.Conn); ok {
+			st := tc.ConnectionState()
+			e.ALPN = st.NegotiatedProtocol
+			if e.ALPN == "" {
+				e.ALPN = "none"
+			}
+			if len(st.PeerCertificates) > 0 {
+				e.Cert = cert(st.PeerCertificates[0])
+			}
+		}
+	}
+
+	return e
+}
+
+type labConnLoad struct {
+	t0     time.Time
+	addr   string
+	router string
+	cert   func(*x509.Certificate) string
+	quit   chan struct{}
+	pokes  []chan struct{}
+	wg     sync.WaitGroup
+	once   sync.Once
+	mu     sync.Mutex
+	events []labConnEvent
+}
+
+func startLabConnLoad(t *testing.T, addr, router string, hosts []labConnHost, cert func(*x509.Certificate) string) *labConnLoad {
+	t.Helper()
+
+	l := &labConnLoad{t0: time.Now(), addr: addr, router: router, cert: cert, quit: make(chan struct{})}
+
+	for _, h := range hosts {
+		kinds := []string{"h1", "h2", "tls", "h1idle", "h2idle"}
+		if h.GRPC {
+			kinds = []string{"grpc", "grpcnew", "grpcidle"}
+		}
+
+		for _, kind := range kinds {
+			l.wg.Add(1)
+
+			if !strings.HasSuffix(kind, "idle") {
+				go func() {
+					defer l.wg.Done()
+					l.loop(h, kind)
+				}()
+				continue
+			}
+
+			poke := make(chan struct{}, 1)
+			l.pokes = append(l.pokes, poke)
+
+			go func() {
+				defer l.wg.Done()
+				l.idle(h, kind, poke)
+			}()
+		}
+	}
+
+	t.Cleanup(func() { l.stop() })
+
+	return l
+}
+
+func (l *labConnLoad) since() time.Duration {
+	return time.Since(l.t0)
+}
+
+func (l *labConnLoad) poke() {
+	for _, p := range l.pokes {
+		select {
+		case p <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func labPokeAt(l *labConnLoad, at ...time.Duration) {
+	for _, d := range at {
+		time.Sleep(time.Until(l.t0.Add(d)))
+		l.poke()
+	}
+}
+
+func (l *labConnLoad) record(h labConnHost, kind string, tr *http.Transport) {
+	at := l.since()
+
+	e := labConnRequest(tr, h.Host, h.GRPC, l.router, l.cert)
+	e.At, e.Host, e.Kind = at, h.Label, kind
+
+	l.mu.Lock()
+	l.events = append(l.events, e)
+	l.mu.Unlock()
+}
+
+func (l *labConnLoad) idle(h labConnHost, kind string, poke chan struct{}) {
+	tr := labConnTransport(l.addr, h.Host, !labConnHTTP1(kind))
+	defer tr.CloseIdleConnections()
+
+	for {
+		l.record(h, kind, tr)
+
+		select {
+		case <-l.quit:
+			return
+		case <-poke:
+		}
+	}
+}
+
+func (l *labConnLoad) loop(h labConnHost, kind string) {
+	fresh := labConnFresh(kind)
+
+	var tr *http.Transport
+	if !fresh {
+		tr = labConnTransport(l.addr, h.Host, !labConnHTTP1(kind))
+		defer tr.CloseIdleConnections()
+	}
+
+	for {
+		cur := tr
+		if fresh {
+			cur = labConnTransport(l.addr, h.Host, true)
+		}
+
+		l.record(h, kind, cur)
+
+		if fresh {
+			cur.CloseIdleConnections()
+		}
+
+		select {
+		case <-l.quit:
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
+func (l *labConnLoad) stop() []labConnEvent {
+	l.once.Do(func() {
+		close(l.quit)
+		l.wg.Wait()
+	})
+
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	out := append([]labConnEvent(nil), l.events...)
+	sort.SliceStable(out, func(i, j int) bool { return out[i].At < out[j].At })
+
+	return out
+}
+
+type labConnStats struct {
+	Label      string
+	Sent       int
+	Failed     []labConnEvent
+	New        int
+	Wrong      []labConnEvent
+	NotH2      []labConnEvent
+	ALPN       map[string]int
+	Certs      map[string]int
+	Conns      map[string]int
+	Reconnects map[string]int
+	Closes     map[string]int
+	Idle       int
+	IdleReused int
+	First      map[string]time.Duration
+	Last       map[string]time.Duration
+}
+
+func labConnAnalyze(events []labConnEvent, label string, from, to time.Duration, want ...string) labConnStats {
+	s := labConnStats{Label: label, ALPN: map[string]int{}, Certs: map[string]int{}, Conns: map[string]int{}, Reconnects: map[string]int{}, Closes: map[string]int{}, First: map[string]time.Duration{}, Last: map[string]time.Duration{}}
+
+	for i := range events {
+		e := &events[i]
+		if e.Host != label || e.At < from || e.At >= to {
+			continue
+		}
+
+		s.Sent++
+
+		if !e.OK {
+			s.Failed = append(s.Failed, *e)
+		}
+
+		if strings.HasSuffix(e.Kind, "idle") {
+			s.Idle++
+			if !e.New && e.Conn != "" {
+				s.IdleReused++
+			}
+		}
+
+		if !labConnFresh(e.Kind) {
+			if e.New {
+				s.Reconnects[e.Kind]++
+			}
+			if e.Close {
+				s.Closes[e.Kind]++
+			}
+		}
+
+		if !e.New || e.Cert == "" {
+			continue
+		}
+
+		s.New++
+		s.Conns[e.Kind]++
+		s.ALPN[e.ALPN]++
+		s.Certs[e.Cert]++
+
+		if _, ok := s.First[e.Cert]; !ok {
+			s.First[e.Cert] = e.At
+		}
+		s.Last[e.Cert] = e.At
+
+		if !slices.Contains(want, e.Cert) {
+			s.Wrong = append(s.Wrong, *e)
+		}
+
+		if !labConnHTTP1(e.Kind) && e.ALPN != "h2" {
+			s.NotH2 = append(s.NotH2, *e)
+		}
+	}
+
+	return s
+}
+
+func (s *labConnStats) closed() int {
+	n := 0
+	for _, c := range s.Reconnects {
+		n += c
+	}
+	for _, c := range s.Closes {
+		n += c
+	}
+
+	return n
+}
+
+func (s *labConnStats) String() string {
+	var b strings.Builder
+
+	fmt.Fprintf(&b, "%s: sent %d (idle %d, %d on a connection opened earlier), failed %d, new connections %d %s, reconnects %s, Connection: close %s, certificates %s, ALPN %s, wrong certificate %d, not h2 %d", s.Label, s.Sent, s.Idle, s.IdleReused, len(s.Failed), s.New, labCounts(s.Conns), labCounts(s.Reconnects), labCounts(s.Closes), labCounts(s.Certs), labCounts(s.ALPN), len(s.Wrong), len(s.NotH2))
+
+	all := slices.Concat(s.Failed, s.Wrong, s.NotH2)
+	for i := range all {
+		if i == 10 {
+			b.WriteString("; ...")
+			break
+		}
+		fmt.Fprintf(&b, "; %s", all[i].String())
+	}
+
+	return b.String()
+}
+
+func writeLabConnCSV(t *testing.T, name string, events []labConnEvent) {
+	t.Helper()
+
+	dir := os.Getenv("ROUTER_GATEWAY_LAB_OUT")
+	if dir == "" {
+		return
+	}
+
+	var buf bytes.Buffer
+
+	buf.WriteString("ms,host,kind,conn,new,ok,status,cert,alpn,proto,close,err\n")
+
+	for i := range events {
+		e := &events[i]
+		fmt.Fprintf(&buf, "%d,%s,%s,%s,%t,%t,%s,%s,%s,%s,%t,%q\n", e.At.Milliseconds(), e.Host, e.Kind, e.Conn, e.New, e.OK, e.Status, e.Cert, e.ALPN, e.Proto, e.Close, e.Err)
+	}
+
+	require.NoError(t, os.WriteFile(filepath.Join(dir, name+".csv"), buf.Bytes(), 0o600)) //nolint:gosec // the output directory is chosen by whoever runs the lab
+}
+
+type labH2Result struct {
+	Leaf   *x509.Certificate
+	ALPN   string
+	Proto  string
+	Status int
+	Router string
+	GRPC   labGRPCResult
+	Err    string
+}
+
+func (h *labH2Result) String() string {
+	if h.GRPC.Status != 0 {
+		return fmt.Sprintf("ALPN %q proto %s certificate %s grpc %s err %q", h.ALPN, h.Proto, labLeafString(h.Leaf), h.GRPC, h.Err)
+	}
+
+	return fmt.Sprintf("ALPN %q proto %s status %d router %s certificate %s err %q", h.ALPN, h.Proto, h.Status, h.Router, labLeafString(h.Leaf), h.Err)
+}
+
+func (h *labH2Result) ok(router string, grpc bool) bool {
+	if h.Err != "" || h.ALPN != "h2" || h.Proto != "HTTP/2.0" {
+		return false
+	}
+
+	if grpc {
+		return h.GRPC.serving()
+	}
+
+	return h.Status == http.StatusOK && h.Router == router
+}
+
+func labH2Check(addr, host string, grpc bool) labH2Result {
+	tr := labConnTransport(addr, host, true)
+	defer tr.CloseIdleConnections()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	out := labH2Result{}
+
+	method, path := http.MethodGet, "/"
+	var body io.Reader
+	if grpc {
+		method, path, body = http.MethodPost, "/grpc.health.v1.Health/Check", bytes.NewReader([]byte{0, 0, 0, 0, 0})
+	}
+
+	req, err := http.NewRequestWithContext(ctx, method, "https://"+host+path, body) //nolint:gosec // the lab chooses its own targets
+	if err != nil {
+		out.Err = err.Error()
+		return out
+	}
+
+	if grpc {
+		req.Header.Set("Content-Type", "application/grpc")
+		req.Header.Set("Te", "trailers")
+	}
+
+	res, err := tr.RoundTrip(req)
+	if err != nil {
+		out.Err = err.Error()
+		return out
+	}
+	defer res.Body.Close()
+
+	data, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		out.Err = err.Error()
+	}
+
+	out.Status, out.Proto = res.StatusCode, res.Proto
+
+	if res.TLS != nil {
+		out.ALPN = res.TLS.NegotiatedProtocol
+		if len(res.TLS.PeerCertificates) > 0 {
+			out.Leaf = res.TLS.PeerCertificates[0]
+		}
+	}
+
+	if grpc {
+		out.GRPC = labGRPCResult{Status: res.StatusCode, Proto: res.Proto, Body: data, GRPCStatus: labGRPCStatus(res), Pod: res.Header.Get("X-Pod")}
+	} else {
+		out.Router = requestRouter(data)
+	}
+
+	return out
+}
+
 func TestRequestRouter(t *testing.T) {
 	for _, tc := range []struct {
 		name string
@@ -2301,4 +2795,209 @@ func TestLabRawExchange(t *testing.T) {
 
 	_, _, err = labRawExchange("127.0.0.1:1", "", "GET / HTTP/1.1\r\n\r\n")
 	require.Error(t, err)
+}
+
+func labH2TestServer(t *testing.T, h2 bool) (*httptest.Server, []byte) {
+	t.Helper()
+
+	certPEM, keyPEM, err := labCertificate("web.example.com", "grpc.example.com")
+	require.NoError(t, err)
+
+	cert, err := tls.X509KeyPair(certPEM, keyPEM)
+	require.NoError(t, err)
+
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Content-Type") != "application/grpc" {
+			if r.Host == "close.example.com" {
+				w.Header().Set("Connection", "close")
+			}
+			labEchoHandler("8a3c9a2e-4b1d-4f6e-9c2a-7d5e1f0b3c4a")(w, r)
+			return
+		}
+		if r.Host == "unimplemented.example.com" {
+			w.Header().Set("Content-Type", "application/grpc")
+			w.Header().Set("Grpc-Status", "12")
+			w.WriteHeader(http.StatusOK)
+			return
+		}
+		w.Header().Set("Trailer", "Grpc-Status")
+		w.Header().Set("Content-Type", "application/grpc")
+		_, _ = w.Write([]byte{0, 0, 0, 0, 2, 8, 1})
+		w.Header().Set("Grpc-Status", "0")
+	}))
+	protos := []string{"http/1.1"}
+	if h2 {
+		protos = []string{"h2", "http/1.1"}
+	}
+
+	srv.EnableHTTP2 = h2
+	srv.TLS = &tls.Config{Certificates: []tls.Certificate{cert}, NextProtos: protos, MinVersion: tls.VersionTLS12}
+	srv.StartTLS()
+	t.Cleanup(srv.Close)
+
+	return srv, certPEM
+}
+
+func TestLabH2Check(t *testing.T) {
+	srv, certPEM := labH2TestServer(t, true)
+	addr := srv.Listener.Addr().String()
+
+	res := labH2Check(addr, "web.example.com", false)
+	require.True(t, res.ok(routerTypeEnvoy, false), res.String())
+	require.Equal(t, labLeaf(certPEM).Raw, res.Leaf.Raw)
+	require.False(t, res.ok(routerTypeNginx, false), res.String())
+
+	res = labH2Check(addr, "grpc.example.com", true)
+	require.True(t, res.ok(routerTypeEnvoy, true), res.String())
+
+	h1, _ := labH2TestServer(t, false)
+
+	res = labH2Check(h1.Listener.Addr().String(), "web.example.com", false)
+	require.Equal(t, "http/1.1", res.ALPN, res.String())
+	require.False(t, res.ok(routerTypeEnvoy, false), res.String())
+
+	res = labH2Check(h1.Listener.Addr().String(), "grpc.example.com", true)
+	require.False(t, res.ok(routerTypeEnvoy, true), res.String())
+
+	refused := labH2Check("127.0.0.1:1", "web.example.com", false)
+	require.NotEmpty(t, refused.Err)
+	require.False(t, refused.ok(routerTypeEnvoy, false))
+}
+
+func TestLabConnLoad(t *testing.T) {
+	srv, certPEM := labH2TestServer(t, true)
+
+	label := func(c *x509.Certificate) string {
+		if bytes.Equal(c.Raw, labLeaf(certPEM).Raw) {
+			return "server"
+		}
+		return labLeafString(c)
+	}
+
+	l := startLabConnLoad(t, srv.Listener.Addr().String(), routerTypeEnvoy, []labConnHost{{Label: "web", Host: "web.example.com"}, {Label: "grpc", Host: "grpc.example.com", GRPC: true}}, label)
+	time.Sleep(700 * time.Millisecond)
+	poked := l.since()
+	l.poke()
+	time.Sleep(300 * time.Millisecond)
+	events := l.stop()
+
+	kinds := map[string]int{}
+	for _, e := range events {
+		kinds[e.Kind]++
+	}
+	require.Len(t, kinds, 8, labCounts(kinds))
+
+	for _, kind := range []string{"h1idle", "h2idle", "grpcidle"} {
+		require.Equal(t, 2, kinds[kind], kind)
+	}
+
+	for _, host := range []string{"web", "grpc"} {
+		s := labConnAnalyze(events, host, 0, time.Hour, "server")
+		require.Positive(t, s.Sent, s.String())
+		require.Empty(t, s.Failed, s.String())
+		require.Empty(t, s.Wrong, s.String())
+		require.Empty(t, s.NotH2, s.String())
+		require.Equal(t, s.Conns["h1"]+s.Conns["h1idle"], s.ALPN["http/1.1"], s.String())
+		require.Equal(t, s.New-s.Conns["h1"]-s.Conns["h1idle"], s.ALPN["h2"], s.String())
+		require.Equal(t, s.New, s.Certs["server"], s.String())
+
+		after := labConnAnalyze(events, host, poked, time.Hour, "server")
+		require.Positive(t, after.Idle, after.String())
+		require.Equal(t, after.Idle, after.IdleReused, after.String())
+		require.Zero(t, after.closed(), after.String())
+	}
+
+	s := labConnAnalyze(events, "web", 0, time.Hour)
+	require.Len(t, s.Wrong, s.New, s.String())
+
+	tr := labConnTransport(srv.Listener.Addr().String(), "unimplemented.example.com", true)
+	defer tr.CloseIdleConnections()
+
+	e := labConnRequest(tr, "unimplemented.example.com", true, routerTypeEnvoy, label)
+	require.False(t, e.OK, e.String())
+	require.Equal(t, "200 grpc-status=12", e.Status, e.String())
+	require.Equal(t, "h2", e.ALPN, e.String())
+
+	h1 := labConnTransport(srv.Listener.Addr().String(), "close.example.com", false)
+	defer h1.CloseIdleConnections()
+
+	e = labConnRequest(h1, "close.example.com", false, routerTypeEnvoy, label)
+	require.True(t, e.OK, e.String())
+	require.True(t, e.Close, e.String())
+	require.Equal(t, "http/1.1", e.ALPN, e.String())
+
+	first := e.Conn
+
+	e = labConnRequest(h1, "close.example.com", false, routerTypeEnvoy, label)
+	require.True(t, e.New, e.String())
+	require.NotEqual(t, first, e.Conn, e.String())
+}
+
+func TestLabGatewayListener(t *testing.T) {
+	u := &unstructured.Unstructured{Object: map[string]interface{}{
+		"metadata": map[string]interface{}{"name": "router", "namespace": "rack-system", "generation": int64(3)},
+		"spec": map[string]interface{}{"listeners": []interface{}{
+			map[string]interface{}{"name": "http"},
+			map[string]interface{}{"name": "https", "tls": map[string]interface{}{"certificateRefs": []interface{}{
+				map[string]interface{}{"kind": "Secret", "name": "router-default-cert"},
+				map[string]interface{}{"kind": "Secret", "name": "cert-web-domains", "namespace": "rack-app02"},
+			}}},
+		}},
+		"status": map[string]interface{}{"listeners": []interface{}{
+			map[string]interface{}{"name": "https", "conditions": []interface{}{
+				map[string]interface{}{"type": "ResolvedRefs", "status": "True", "reason": "ResolvedRefs", "observedGeneration": int64(3)},
+				map[string]interface{}{"type": "OverlappingTLSConfig", "status": "True", "reason": "OverlappingCertificates", "message": "overlaps", "observedGeneration": int64(3)},
+			}},
+		}},
+	}}
+
+	require.Equal(t, []string{"rack-system/router-default-cert", "rack-app02/cert-web-domains"}, labGatewayRefsOf(u))
+
+	conditions, overlapping, resolved := labGatewayListener(u, "https")
+	require.Equal(t, []string{"ResolvedRefs=True(ResolvedRefs)", "OverlappingTLSConfig=True(OverlappingCertificates)"}, conditions)
+	require.Equal(t, []string{"True OverlappingCertificates: overlaps"}, labOverlappingCertificates(overlapping))
+	require.True(t, resolved)
+
+	u.SetGeneration(4)
+	_, _, resolved = labGatewayListener(u, "https")
+	require.False(t, resolved)
+
+	conditions, overlapping, resolved = labGatewayListener(u, "http")
+	require.Empty(t, conditions)
+	require.Empty(t, overlapping)
+	require.False(t, resolved)
+}
+
+func TestLabConnAnalyzeWindow(t *testing.T) {
+	events := []labConnEvent{
+		{At: time.Second, Host: "a", Kind: "tls", Conn: "1", New: true, OK: true, Cert: "old", ALPN: "h2"},
+		{At: 2 * time.Second, Host: "a", Kind: "tls", Conn: "2", New: true, OK: true, Cert: "new", ALPN: "h2"},
+		{At: 3 * time.Second, Host: "a", Kind: "tls", Conn: "3", New: true, Cert: "default", ALPN: "http/1.1", Status: "404"},
+		{At: 3 * time.Second, Host: "b", Kind: "tls", Conn: "4", New: true, OK: true, Cert: "new", ALPN: "h2"},
+	}
+
+	s := labConnAnalyze(events, "a", 1500*time.Millisecond, time.Hour, "old", "new")
+	require.Equal(t, 2, s.Sent)
+	require.Len(t, s.Failed, 1)
+	require.Len(t, s.Wrong, 1)
+	require.Equal(t, map[string]int{"h2": 1, "http/1.1": 1}, s.ALPN)
+	require.Equal(t, 2*time.Second, s.First["new"])
+	_, old := s.Last["old"]
+	require.False(t, old)
+	require.Zero(t, s.closed())
+
+	events = append(events,
+		labConnEvent{At: 4 * time.Second, Host: "a", Kind: "h1", Conn: "5", OK: true, Cert: "new", ALPN: "http/1.1", Close: true},
+		labConnEvent{At: 4 * time.Second, Host: "a", Kind: "h2idle", Conn: "6", New: true, OK: true, Cert: "new", ALPN: "h2"},
+		labConnEvent{At: 4 * time.Second, Host: "a", Kind: "h1idle", Conn: "7", OK: true, Cert: "new", ALPN: "http/1.1"},
+		labConnEvent{At: 4 * time.Second, Host: "a", Kind: "tls", Conn: "8", New: true, OK: true, Cert: "new", ALPN: "h2", Close: true},
+	)
+
+	s = labConnAnalyze(events, "a", 3500*time.Millisecond, time.Hour, "new")
+	require.Equal(t, map[string]int{"h1": 1}, s.Closes)
+	require.Equal(t, map[string]int{"h2idle": 1}, s.Reconnects)
+	require.Equal(t, 2, s.Idle)
+	require.Equal(t, 1, s.IdleReused)
+	require.Equal(t, 2, s.closed())
+	require.Empty(t, s.NotH2)
 }

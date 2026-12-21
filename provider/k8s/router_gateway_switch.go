@@ -306,10 +306,38 @@ func proxyV2Header(src, dst *net.TCPAddr) []byte {
 	return header
 }
 
-func routerSharedCertificates(listenerSets, grpcRoutes []*unstructured.Unstructured) (warnings, blocked map[string][]string) {
+func routerListenerOverlaps(u *unstructured.Unstructured, listener string) bool {
+	for _, l := range routerNestedMaps(u.Object, "status", "listeners") {
+		if name, _ := l["name"].(string); name != listener {
+			continue
+		}
+		c := routerCondition(l, "OverlappingTLSConfig")
+		return c != nil && c["status"] == "True" && c["reason"] == "OverlappingCertificates" && routerConditionGeneration(c) >= u.GetGeneration()
+	}
+
+	return false
+}
+
+func routerSharedCertificates(listenerSets, gateways, grpcRoutes []*unstructured.Unstructured, hosts map[string]string) (warnings, blocked map[string][]string) {
 	warnings = map[string][]string{}
 	blocked = map[string][]string{}
 	shared := map[string][]string{}
+	overlapped := map[string]bool{}
+
+	for _, gw := range gateways {
+		if !routerListenerOverlaps(gw, "https") {
+			continue
+		}
+
+		for key, ingress := range hosts {
+			name, host, _ := strings.Cut(key, "/")
+			if name != gw.GetName() {
+				continue
+			}
+			overlapped[key] = true
+			warnings[ingress] = append(warnings[ingress], fmt.Sprintf("hostname %s is served over HTTP/1.1: its certificate also covers another hostname on this router", host))
+		}
+	}
 
 	for _, ls := range listenerSets {
 		hostnames := map[string]string{}
@@ -352,11 +380,23 @@ func routerSharedCertificates(listenerSets, grpcRoutes []*unstructured.Unstructu
 		}
 
 		for _, parent := range routerNestedMaps(route.Object, "spec", "parentRefs") {
-			if kind, _ := parent["kind"].(string); kind != "ListenerSet" {
+			kind, _ := parent["kind"].(string)
+			name, _ := parent["name"].(string)
+
+			if section, _ := parent["sectionName"].(string); kind == "Gateway" && section == "https" {
+				hostnames, _, _ := unstructured.NestedStringSlice(route.Object, "spec", "hostnames")
+				for _, host := range hostnames {
+					if overlapped[name+"/"+host] {
+						blocked[key] = append(blocked[key], fmt.Sprintf("hostname %s is served over HTTP/1.1 (shared certificate): grpc needs HTTP/2", host))
+					}
+				}
 				continue
 			}
 
-			name, _ := parent["name"].(string)
+			if kind != "ListenerSet" {
+				continue
+			}
+
 			namespace, _ := parent["namespace"].(string)
 			if namespace == "" {
 				namespace = route.GetNamespace()
@@ -376,6 +416,29 @@ func routerSharedCertificates(listenerSets, grpcRoutes []*unstructured.Unstructu
 	}
 
 	return warnings, blocked
+}
+
+func routerGatewayListenerRefusals(gateways []*unstructured.Unstructured) map[string][]string {
+	out := map[string][]string{}
+
+	for _, gw := range gateways {
+		for _, l := range routerNestedMaps(gw.Object, "status", "listeners") {
+			if name, _ := l["name"].(string); name != "https" {
+				continue
+			}
+
+			c := routerCondition(l, "ResolvedRefs")
+			if c == nil || c["status"] == "True" || routerConditionGeneration(c) != gw.GetGeneration() {
+				continue
+			}
+
+			reason, _ := c["reason"].(string)
+			message, _ := c["message"].(string)
+			out[gw.GetName()] = append(out[gw.GetName()], fmt.Sprintf("Gateway %s was not accepted: %s: %s", gw.GetName(), routerGatewayFirstLine(reason, 64), routerGatewayFirstLine(message, 200)))
+		}
+	}
+
+	return out
 }
 
 func gatewayObjectAccepted(u *unstructured.Unstructured) bool {

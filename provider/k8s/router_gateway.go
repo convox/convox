@@ -82,10 +82,11 @@ type routerParams struct {
 }
 
 type gatewayRack struct {
-	Namespace  string
-	Rack       string
-	PullSecret bool
-	ProxyMin   map[string]int
+	Namespace    string
+	Rack         string
+	PullSecret   bool
+	ProxyMin     map[string]int
+	Certificates map[string][]gatewaySecretRef
 }
 
 func parseRouterParams(data map[string]string) routerParams {
@@ -974,27 +975,6 @@ func (p *Provider) routerGatewayTranslate(ctx context.Context, st *routerGateway
 
 	ings := routerGatewayStoreIngresses(st.ingresses)
 
-	env, err := p.routerGatewayCertificates(ctx, st, ings, tr.gateways, now)
-	if err != nil {
-		return tr, err
-	}
-
-	plan := translateIngresses(ings, env)
-
-	objects := make([]*unstructured.Unstructured, 0, len(plan.Objects))
-	for _, u := range plan.Objects {
-		if slices.Contains(tr.gateways, u.GetLabels()[routerGatewayLabel]) {
-			objects = append(objects, u)
-		}
-	}
-
-	results := make([]ingressResult, 0, len(plan.Ingresses))
-	for i := range plan.Ingresses {
-		if slices.Contains(tr.gateways, plan.Ingresses[i].Gateway) {
-			results = append(results, plan.Ingresses[i])
-		}
-	}
-
 	nginx := map[string]bool{}
 	nginxReplicas := map[string]int32{}
 	lb := map[string][]networkingv1.IngressLoadBalancerIngress{}
@@ -1015,27 +995,29 @@ func (p *Provider) routerGatewayTranslate(ctx context.Context, st *routerGateway
 	tr.proxyMin = routerProxyMin(*params, nginxReplicas)
 	rack.ProxyMin = tr.proxyMin
 
+	if rack.Certificates, err = p.routerGatewayStoredRefs(ctx, st, tr.gateways); err != nil {
+		return tr, err
+	}
+
 	base, baseBlocked, baseWarnings := gatewayBaseObjects(*params, rack)
 
-	versions := map[string]string{}
-	for _, ing := range ings {
-		versions[ingressKey(ing)] = ing.ResourceVersion
+	res, err := p.routerGatewayApplyPass(ctx, st, ings, tr.gateways, now, rack, base)
+	if res == nil {
+		return tr, err
 	}
 
-	observed := map[string]string{}
-	for i := range results {
-		key := results[i].Namespace + "/" + results[i].Name
-		observed[key] = versions[key]
+	results := make([]ingressResult, 0, len(res.plan.Ingresses))
+	for i := range res.plan.Ingresses {
+		if slices.Contains(tr.gateways, res.plan.Ingresses[i].Gateway) {
+			results = append(results, res.plan.Ingresses[i])
+		}
 	}
 
-	desired := slices.Concat(base, objects)
-
-	rejected, err := p.routerGatewayApply(ctx, st, desired, observed)
 	if serr := p.routerGatewayIngressStatus(ctx, ings, nginx, lb); err == nil {
 		err = serr
 	}
 
-	p.routerGatewayCount(st, &tr, results, desired, observed, rejected, baseBlocked, baseWarnings)
+	p.routerGatewayCount(st, &tr, results, res.desired, res.observed, res.rejected, baseBlocked, baseWarnings, res.plan.Shared)
 
 	return tr, err
 }
@@ -1049,8 +1031,16 @@ func routerShortOwner(line, rack string) string {
 	return line[:i] + gatewayHostServedBy + strings.TrimPrefix(line[i+len(gatewayHostServedBy):], rack+"-")
 }
 
-func (p *Provider) routerGatewayCount(st *routerGatewayState, tr *routerGatewayTranslation, results []ingressResult, desired []*unstructured.Unstructured, observed map[string]string, rejected map[string][]string, baseBlocked, baseWarnings []string) {
-	sharedWarnings, sharedBlocked := routerSharedCertificates(routerGatewayStoreList(st, "ListenerSet"), routerGatewayStoreList(st, "GRPCRoute"))
+func (p *Provider) routerGatewayCount(st *routerGatewayState, tr *routerGatewayTranslation, results []ingressResult, desired []*unstructured.Unstructured, observed map[string]string, rejected map[string][]string, baseBlocked, baseWarnings []string, shared map[string]string) {
+	gateways := []*unstructured.Unstructured{}
+	for _, u := range routerGatewayStoreList(st, "Gateway") {
+		if u.GetNamespace() == p.Namespace && slices.Contains(tr.gateways, u.GetName()) {
+			gateways = append(gateways, u)
+		}
+	}
+
+	sharedWarnings, sharedBlocked := routerSharedCertificates(routerGatewayStoreList(st, "ListenerSet"), gateways, routerGatewayStoreList(st, "GRPCRoute"), shared)
+	gatewayBlocked := routerGatewayListenerRefusals(gateways)
 
 	tr.tally = map[string]*routerGatewayTally{}
 	for _, gw := range tr.gateways {
@@ -1119,7 +1109,12 @@ func (p *Provider) routerGatewayCount(st *routerGatewayState, tr *routerGatewayT
 
 	rackBlocked := sortedUnique(slices.Concat(baseBlocked, rejected[routerGatewayRackKey], notAccepted[routerGatewayRackKey]))
 
-	for _, line := range rackBlocked {
+	lines := slices.Clone(rackBlocked)
+	for _, gw := range tr.gateways {
+		lines = append(lines, gatewayBlocked[gw]...)
+	}
+
+	for _, line := range sortedUnique(lines) {
 		tr.blocked = append(tr.blocked, routerGatewayRackKey+": "+line)
 	}
 	for _, line := range baseWarnings {
@@ -1128,7 +1123,7 @@ func (p *Provider) routerGatewayCount(st *routerGatewayState, tr *routerGatewayT
 
 	for _, gw := range tr.gateways {
 		t := tr.tally[gw]
-		t.blocked += len(rackBlocked)
+		t.blocked += len(rackBlocked) + len(gatewayBlocked[gw])
 		if at := st.routeChanged[gw]; at.After(t.lastChange) {
 			t.lastChange = at
 		}

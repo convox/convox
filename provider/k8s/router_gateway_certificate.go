@@ -2,8 +2,10 @@ package k8s
 
 import (
 	"context"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -127,7 +129,10 @@ func routerCertificateRecord(crt, key []byte) gatewayCertificate {
 		return gatewayCertificate{}
 	}
 
+	sum := sha256.Sum256(leaf.Raw)
+
 	c.Valid = true
+	c.Fingerprint = hex.EncodeToString(sum[:])
 	c.Names = leaf.DNSNames
 	if len(c.Names) == 0 {
 		c.CommonName = leaf.Subject.CommonName
@@ -233,19 +238,24 @@ func routerSecretError(verb string, err error) error {
 	return errors.Errorf("%s failed", verb)
 }
 
-func (p *Provider) routerGatewayCertificates(ctx context.Context, st *routerGatewayState, ings []*networkingv1.Ingress, gateways []string, now time.Time) (gatewayEnv, error) {
+func (p *Provider) routerGatewayCertificates(ctx context.Context, st *routerGatewayState, ings []*networkingv1.Ingress, gateways []string, now time.Time, in gatewaySharedInput) (gatewayEnv, error) {
 	failed := map[string]bool{}
 	tried := map[string]bool{}
 	env := routerGatewayEnv(p.Namespace, st, failed, now)
 
 	for {
 		hosts, _ := gatewayHostnames(ings, env)
+		shared, _ := gatewaySharedCertificates(ings, hosts, env, in)
 
 		keys := []string{}
 		for key, h := range hosts {
-			if h.Copy != "" && slices.Contains(gateways, h.Gateway) {
-				keys = append(keys, key)
+			if h.Copy == "" || !slices.Contains(gateways, h.Gateway) {
+				continue
 			}
+			if h.Shared && !slices.Contains(shared[h.Gateway], gatewaySecretRef{Namespace: h.Namespace, Name: h.Copy}) {
+				continue
+			}
+			keys = append(keys, key)
 		}
 		slices.Sort(keys)
 
@@ -361,15 +371,20 @@ func (p *Provider) routerGatewayDeleteStaleCopies(ctx context.Context, st *route
 		return nil
 	}
 
-	stored, err := p.routerGatewayLabeled(ctx, st, routerGatewayGVRs["ListenerSet"])
+	listenerSets, err := p.routerGatewayLabeled(ctx, st, routerGatewayGVRs["ListenerSet"])
+	if err != nil {
+		return err
+	}
+
+	gateways, err := p.routerGatewayLabeled(ctx, st, routerGatewayGVRs["Gateway"])
 	if err != nil {
 		return err
 	}
 
 	named := map[string]bool{}
 
-	for _, ls := range slices.Concat(desired, stored) {
-		if ls.GetKind() != "" && ls.GetKind() != "ListenerSet" {
+	for _, ls := range slices.Concat(desired, listenerSets, gateways) {
+		if kind := ls.GetKind(); kind != "" && kind != "ListenerSet" && kind != "Gateway" {
 			continue
 		}
 
