@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -327,6 +328,53 @@ func TestRouterGatewayUninstallOrder(t *testing.T) {
 		require.NotContains(t, w, "customresourcedefinitions")
 		require.NotContains(t, w, "validatingadmissionpolic")
 	}
+}
+
+func TestRouterGatewayUninstallLeaseAfterController(t *testing.T) {
+	labels := map[string]string{"control-plane": "envoy-gateway", "app.kubernetes.io/name": "gateway-helm", "app.kubernetes.io/instance": "convox"}
+	controller := &corev1.Pod{ObjectMeta: am.ObjectMeta{Name: "envoy-gateway-abc", Namespace: "rack-ns", Labels: labels}, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
+	evicted := &corev1.Pod{ObjectMeta: am.ObjectMeta{Name: "envoy-gateway-old", Namespace: "rack-ns", Labels: labels}, Status: corev1.PodStatus{Phase: corev1.PodFailed}}
+
+	typed := slices.DeleteFunc(uninstallTestTyped(true), func(o runtime.Object) bool {
+		pod, ok := o.(*corev1.Pod)
+		return ok && pod.Name == "envoy-router-abc"
+	})
+
+	h := newUninstallHarness(t, append(typed, controller, evicted))
+	status := uninstallTestStatus(time.Hour)
+
+	for i := 0; i < 2; i++ {
+		done, err := h.step(status, false)
+		require.NoError(t, err, "call %d", i)
+		require.False(t, done, "call %d", i)
+		require.Empty(t, h.take(), "call %d: the controller pod is still running", i)
+	}
+
+	d, err := h.kk.AppsV1().Deployments("rack-ns").Get(context.Background(), routerGatewayDeployment, am.GetOptions{})
+	require.NoError(t, err)
+	require.NotNil(t, d.Spec.Replicas)
+	require.Zero(t, *d.Spec.Replicas)
+
+	_, err = h.kk.CoordinationV1().Leases("rack-ns").Get(context.Background(), routerGatewayControllerLease, am.GetOptions{})
+	require.NoError(t, err)
+	require.Empty(t, h.deleted)
+	require.Zero(t, h.stopped)
+
+	require.NoError(t, h.kk.Tracker().Delete(corev1.SchemeGroupVersion.WithResource("pods"), "rack-ns", "envoy-gateway-abc"))
+
+	done, err := h.step(status, false)
+	require.NoError(t, err)
+	require.True(t, done)
+	require.Equal(t, []string{
+		"delete secrets rack-ns/envoy",
+		"delete secrets rack-ns/envoy-gateway",
+		"delete secrets rack-ns/envoy-rate-limit",
+		"delete secrets rack-ns/envoy-oidc-hmac",
+		"delete leases rack-ns/5b9825d2.gateway.envoyproxy.io",
+		"delete configmaps rack-ns/router-status",
+		"kubectl delete",
+	}, h.take())
+	require.Equal(t, 1, h.stopped)
 }
 
 func TestRouterGatewayUninstallAfterFailedInstall(t *testing.T) {

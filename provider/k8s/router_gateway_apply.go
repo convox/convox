@@ -20,7 +20,10 @@ import (
 	"k8s.io/client-go/dynamic"
 )
 
-const routerGatewayRackKey = "rack"
+const (
+	routerGatewayRackKey         = "rack"
+	routerGatewayRewriteAttempts = 3
+)
 
 var routerGatewayGVRs = map[string]schema.GroupVersionResource{
 	"GatewayClass":         {Group: "gateway.networking.k8s.io", Version: "v1", Resource: "gatewayclasses"},
@@ -33,15 +36,16 @@ var routerGatewayGVRs = map[string]schema.GroupVersionResource{
 	"BackendTrafficPolicy": {Group: "gateway.envoyproxy.io", Version: "v1alpha1", Resource: "backendtrafficpolicies"},
 	"SecurityPolicy":       {Group: "gateway.envoyproxy.io", Version: "v1alpha1", Resource: "securitypolicies"},
 	"Backend":              {Group: "gateway.envoyproxy.io", Version: "v1alpha1", Resource: "backends"},
+	"ReferenceGrant":       {Group: "gateway.networking.k8s.io", Version: "v1", Resource: "referencegrants"},
 }
 
-var routerGatewayStaleKinds = []string{"HTTPRoute", "GRPCRoute", "ListenerSet", "Backend", "BackendTrafficPolicy", "SecurityPolicy"}
+var routerGatewayStaleKinds = []string{"HTTPRoute", "GRPCRoute", "ListenerSet", "Backend", "BackendTrafficPolicy", "SecurityPolicy", "ReferenceGrant"}
 
 func routerGatewayRank(kind string) int {
 	switch kind {
 	case "EnvoyProxy":
 		return 0
-	case "GatewayClass":
+	case "GatewayClass", "ReferenceGrant":
 		return 1
 	case "Gateway":
 		return 2
@@ -119,15 +123,52 @@ func (p *Provider) routerGatewayResource(gvr schema.GroupVersionResource, namesp
 	return p.DynamicClient.Resource(gvr).Namespace(namespace)
 }
 
+type routerGatewayWrites struct {
+	rejected map[string][]string
+	failed   map[string]bool
+	involved map[string]bool
+	first    error
+}
+
+func newRouterGatewayWrites() *routerGatewayWrites {
+	return &routerGatewayWrites{rejected: map[string][]string{}, failed: map[string]bool{}, involved: map[string]bool{}}
+}
+
+func (w *routerGatewayWrites) record(u *unstructured.Unstructured, err error) {
+	kind := u.GetKind()
+	ingress := routerGatewayIngressOf(u)
+
+	if routerGatewayRefused(err) {
+		msg := fmt.Sprintf("%s %s was rejected: %s", kind, u.GetName(), routerGatewayFirstLine(err.Error(), 200))
+		fmt.Printf("ns=router_gateway at=apply_rejected kind=%s namespace=%s name=%s error=%q\n", kind, u.GetNamespace(), u.GetName(), err)
+		w.rejected[ingress] = append(w.rejected[ingress], msg)
+		w.involved[ingress] = true
+	} else {
+		fmt.Printf("ns=router_gateway at=apply_error kind=%s namespace=%s name=%s error=%q\n", kind, u.GetNamespace(), u.GetName(), err)
+		if w.first == nil {
+			w.first = fmt.Errorf("%s %s/%s: %w", kind, u.GetNamespace(), u.GetName(), err)
+		}
+	}
+
+	switch kind {
+	case "ListenerSet", "Backend":
+		w.failed[routerGatewayObjectKey(kind, u.GetNamespace(), u.GetName())] = true
+	case "SecurityPolicy", "BackendTrafficPolicy":
+		for _, ref := range routerGatewayPolicyTargets(u) {
+			w.failed[ref] = true
+		}
+	}
+}
+
 func (p *Provider) routerGatewayApply(ctx context.Context, st *routerGatewayState, desired []*unstructured.Unstructured, observed map[string]string) (map[string][]string, error) {
-	rejected := map[string][]string{}
+	w := newRouterGatewayWrites()
 
 	if err := ctx.Err(); err != nil {
-		return rejected, err
+		return w.rejected, err
 	}
 
 	if p.DynamicClient == nil {
-		return rejected, errors.New("dynamic client unavailable")
+		return w.rejected, errors.New("dynamic client unavailable")
 	}
 
 	objects := make([]*unstructured.Unstructured, 0, len(desired))
@@ -145,10 +186,7 @@ func (p *Provider) routerGatewayApply(ctx context.Context, st *routerGatewayStat
 		return routerGatewayRank(a.GetKind()) - routerGatewayRank(b.GetKind())
 	})
 
-	failed := map[string]bool{}
-	involved := map[string]bool{}
 	var held map[string]bool
-	var first error
 
 	for _, u := range objects {
 		kind := u.GetKind()
@@ -156,58 +194,43 @@ func (p *Provider) routerGatewayApply(ctx context.Context, st *routerGatewayStat
 
 		if routerGatewayIsRoute(kind) {
 			if held == nil {
-				held = routerGatewayHeldIngresses(objects, failed)
+				held = routerGatewayHeldIngresses(objects, w.failed)
 			}
 			if held[ingress] {
-				involved[ingress] = true
+				w.involved[ingress] = true
 				continue
 			}
 		}
 
 		if err := ctx.Err(); err != nil {
-			return rejected, err
+			return w.rejected, err
 		}
 
 		changed, err := p.routerGatewayWrite(ctx, st, u)
-
-		switch {
-		case err == nil:
-			if changed && routerGatewayIsRoute(kind) {
-				routerGatewayRouteChanged(st, u.GetLabels()[routerGatewayLabel])
-			}
+		if err != nil {
+			w.record(u, err)
 			continue
-		case routerGatewayRefused(err):
-			msg := fmt.Sprintf("%s %s was rejected: %s", kind, u.GetName(), routerGatewayFirstLine(err.Error(), 200))
-			fmt.Printf("ns=router_gateway at=apply_rejected kind=%s namespace=%s name=%s error=%q\n", kind, u.GetNamespace(), u.GetName(), err)
-			rejected[ingress] = append(rejected[ingress], msg)
-			involved[ingress] = true
-		default:
-			fmt.Printf("ns=router_gateway at=apply_error kind=%s namespace=%s name=%s error=%q\n", kind, u.GetNamespace(), u.GetName(), err)
-			if first == nil {
-				first = fmt.Errorf("%s %s/%s: %w", kind, u.GetNamespace(), u.GetName(), err)
-			}
 		}
 
-		switch kind {
-		case "ListenerSet", "Backend":
-			failed[routerGatewayObjectKey(kind, u.GetNamespace(), u.GetName())] = true
-		case "SecurityPolicy", "BackendTrafficPolicy":
-			for _, ref := range routerGatewayPolicyTargets(u) {
-				failed[ref] = true
-			}
+		if changed && routerGatewayIsRoute(kind) {
+			routerGatewayRouteChanged(st, u.GetLabels()[routerGatewayLabel])
 		}
 	}
 
-	if first != nil {
-		return rejected, first
+	if w.first != nil {
+		return w.rejected, w.first
 	}
 
+	return w.rejected, p.routerGatewayFinish(ctx, st, objects, wanted, w.involved, observed)
+}
+
+func (p *Provider) routerGatewayFinish(ctx context.Context, st *routerGatewayState, objects []*unstructured.Unstructured, wanted, involved map[string]bool, observed map[string]string) error {
 	if err := p.routerGatewayDeleteStale(ctx, st, wanted, involved); err != nil {
-		return rejected, err
+		return err
 	}
 
 	if err := p.routerGatewayDeleteStaleCopies(ctx, st, objects); err != nil {
-		return rejected, err
+		return err
 	}
 
 	translated := make(map[string]string, len(observed))
@@ -216,7 +239,7 @@ func (p *Provider) routerGatewayApply(ctx context.Context, st *routerGatewayStat
 	}
 	st.translated = translated
 
-	return rejected, nil
+	return nil
 }
 
 func routerGatewayRouteChanged(st *routerGatewayState, gateway string) {
@@ -357,6 +380,59 @@ func (p *Provider) routerGatewayWrite(ctx context.Context, st *routerGatewayStat
 	}
 
 	return true, nil
+}
+
+func (p *Provider) routerGatewayRewrite(ctx context.Context, u *unstructured.Unstructured, dryRun bool) (bool, error) {
+	gvr, ok := routerGatewayGVRs[u.GetKind()]
+	if !ok {
+		return false, errors.Errorf("unknown kind %s", u.GetKind())
+	}
+
+	hash := routerGatewayObjectHash(u)
+	client := p.routerGatewayResource(gvr, u.GetNamespace())
+
+	var dry []string
+	if dryRun {
+		dry = []string{am.DryRunAll}
+	}
+
+	for attempt := 1; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+
+		stored, err := client.Get(ctx, u.GetName(), am.GetOptions{})
+		if ae.IsNotFound(err) {
+			c := u.DeepCopy()
+			annotations := c.GetAnnotations()
+			if annotations == nil {
+				annotations = map[string]string{}
+			}
+			annotations[routerGatewayHashAnnotation] = hash
+			c.SetAnnotations(annotations)
+
+			_, err = client.Create(ctx, c, am.CreateOptions{FieldManager: routerGatewayFieldManager, DryRun: dry})
+			return err == nil, err
+		}
+		if err != nil {
+			return false, err
+		}
+
+		if _, ok := stored.GetLabels()[routerGatewayLabel]; !ok {
+			return false, ae.NewAlreadyExists(gvr.GroupResource(), u.GetName())
+		}
+
+		if stored.GetAnnotations()[routerGatewayHashAnnotation] == hash {
+			return false, nil
+		}
+
+		_, err = client.Update(ctx, routerGatewayMerged(stored, u, hash), am.UpdateOptions{FieldManager: routerGatewayFieldManager, DryRun: dry})
+		if ae.IsConflict(err) && attempt < routerGatewayRewriteAttempts {
+			continue
+		}
+
+		return err == nil, err
+	}
 }
 
 func (p *Provider) routerGatewayStored(ctx context.Context, st *routerGatewayState, gvr schema.GroupVersionResource, namespace, name string) (*unstructured.Unstructured, error) {

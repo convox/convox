@@ -235,6 +235,21 @@ func TestRouterGatewayGolden(t *testing.T) {
 	base("aws-ha", &rgAWSHA, rgRackHA)
 	base("do-single", &rgDOSingle, rgRackSingle)
 
+	shared, sharedEnv := rgSharedFixture()
+	write("shared", shared, sharedEnv)
+
+	rack := rgRackHA
+	rack.Certificates = translateIngresses(shared, sharedEnv).Certificates
+	all, _, _ := gatewayBaseObjects(rgAWSHA, rack)
+	gateways := []*unstructured.Unstructured{}
+	for _, o := range all {
+		if o.GetKind() == "Gateway" {
+			gateways = append(gateways, o)
+		}
+	}
+	out.WriteString("# gateways shared\n")
+	objects(gateways)
+
 	golden := filepath.Join("testdata", "router-gateway.golden")
 
 	if os.Getenv("UPDATE_GOLDEN") == "1" {

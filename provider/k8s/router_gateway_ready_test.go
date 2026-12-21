@@ -360,7 +360,7 @@ func TestRouterSharedCertificates(t *testing.T) {
 		rsGRPCRoute("stale-https", "rack-app/stale-rpc", "host-d"),
 	}
 
-	warnings, blocked := routerSharedCertificates(listenerSets, grpc)
+	warnings, blocked := routerSharedCertificates(listenerSets, nil, grpc, nil)
 	require.Equal(t, map[string][]string{
 		"rack-app/web": {"hostname a.example.com is served over HTTP/1.1: its certificate also covers another hostname on this router"},
 	}, warnings)
@@ -368,7 +368,7 @@ func TestRouterSharedCertificates(t *testing.T) {
 		"rack-app/rpc": {"hostname a.example.com is served over HTTP/1.1 (shared certificate): grpc needs HTTP/2"},
 	}, blocked)
 
-	warnings, blocked = routerSharedCertificates(nil, nil)
+	warnings, blocked = routerSharedCertificates(nil, nil, nil, nil)
 	require.Empty(t, warnings)
 	require.Empty(t, blocked)
 }

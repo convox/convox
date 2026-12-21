@@ -269,6 +269,15 @@ func gatewayResource(rack gatewayRack, gateway string) *unstructured.Unstructure
 		return map[string]interface{}{"namespaces": map[string]interface{}{"from": "All"}}
 	}
 
+	refs := []interface{}{map[string]interface{}{"kind": "Secret", "name": routerDefaultCertSecret}}
+	for _, ref := range rack.Certificates[gateway] {
+		r := map[string]interface{}{"kind": "Secret", "name": ref.Name}
+		if ref.Namespace != rack.Namespace {
+			r["namespace"] = ref.Namespace
+		}
+		refs = append(refs, r)
+	}
+
 	return gatewayObject(gatewayAPIVersion, "Gateway", rack.Namespace, gateway, gateway, "", map[string]interface{}{
 		"gatewayClassName": routerGatewayClassName,
 		"infrastructure": map[string]interface{}{
@@ -283,7 +292,7 @@ func gatewayResource(rack gatewayRack, gateway string) *unstructured.Unstructure
 				"protocol": "HTTPS",
 				"tls": map[string]interface{}{
 					"mode":            "Terminate",
-					"certificateRefs": []interface{}{map[string]interface{}{"kind": "Secret", "name": routerDefaultCertSecret}},
+					"certificateRefs": refs,
 				},
 				"allowedRoutes": fromAll(),
 			},

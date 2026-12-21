@@ -397,6 +397,22 @@ func TestRouterGatewayInstallChangedParamsReapplies(t *testing.T) {
 	require.Equal(t, hash, h.deployment().Annotations[routerGatewayManifestAnnotation])
 }
 
+func TestRouterGatewayInstallScaledDownReapplies(t *testing.T) {
+	d := installTestCurrentDeployment(t)
+	zero := int32(0)
+	d.Spec.Replicas = &zero
+
+	h := newInstallHarness(t, []runtime.Object{d, installTestSecret("envoy-gateway"), installTestSecret(routerDefaultCertSecret)})
+
+	require.NoError(t, h.p.routerGatewayInstall(context.Background(), h.st, installTestParams, installTestRack))
+	require.Equal(t, []string{
+		"apply crds " + installTestArgs,
+		"delete jobs/" + routerGatewayCertgenJob,
+		"apply manifest " + installTestArgsForce,
+		"patch deployments/envoy-gateway",
+	}, h.log)
+}
+
 func TestRouterGatewayInstallPartialApplyRetried(t *testing.T) {
 	h := newInstallHarness(t, nil)
 	h.applyErr["manifest"] = []error{errors.New("error: the server was unable to return a response")}

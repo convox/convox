@@ -5089,3 +5089,936 @@ spec:
 null
 # warnings
 null
+# shared
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  labels:
+    convox.com/router-gateway: router
+  name: router-certificates
+  namespace: rack-a
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    namespace: rack-system
+  to:
+  - group: ""
+    kind: Secret
+    name: multi-envoy-tls
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  labels:
+    convox.com/router-gateway: router
+  name: router-certificates
+  namespace: rack-b
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    namespace: rack-system
+  to:
+  - group: ""
+    kind: Secret
+    name: exact
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ReferenceGrant
+metadata:
+  labels:
+    convox.com/router-gateway: router-internal
+  name: router-internal-certificates
+  namespace: rack-d
+spec:
+  from:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    namespace: rack-system
+  to:
+  - group: ""
+    kind: Secret
+    name: inner
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/api
+  labels:
+    convox.com/router-gateway: router
+  name: api-https
+  namespace: rack-a
+spec:
+  circuitBreaker:
+    maxConnections: 4294967295
+    maxParallelRequests: 4294967295
+    maxPendingRequests: 4294967295
+  httpUpgrade:
+  - type: websocket
+  - type: spdy/3.1
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: api-https
+  timeout:
+    http:
+      connectionIdleTimeout: 1s
+      requestTimeout: 0s
+      streamIdleTimeout: 60s
+    tcp:
+      connectTimeout: 5s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/rpc
+  labels:
+    convox.com/router-gateway: router
+  name: rpc-https
+  namespace: rack-a
+spec:
+  circuitBreaker:
+    maxConnections: 4294967295
+    maxParallelRequests: 4294967295
+    maxPendingRequests: 4294967295
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: GRPCRoute
+    name: rpc-https
+  timeout:
+    http:
+      connectionIdleTimeout: 1s
+      requestTimeout: 0s
+      streamIdleTimeout: 60s
+    tcp:
+      connectTimeout: 5s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/web
+  labels:
+    convox.com/router-gateway: router
+  name: web-https
+  namespace: rack-a
+spec:
+  circuitBreaker:
+    maxConnections: 4294967295
+    maxParallelRequests: 4294967295
+    maxPendingRequests: 4294967295
+  httpUpgrade:
+  - type: websocket
+  - type: spdy/3.1
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: web-https
+  timeout:
+    http:
+      connectionIdleTimeout: 1s
+      requestTimeout: 0s
+      streamIdleTimeout: 60s
+    tcp:
+      connectTimeout: 5s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-b/exact
+  labels:
+    convox.com/router-gateway: router
+  name: exact-https
+  namespace: rack-b
+spec:
+  circuitBreaker:
+    maxConnections: 4294967295
+    maxParallelRequests: 4294967295
+    maxPendingRequests: 4294967295
+  httpUpgrade:
+  - type: websocket
+  - type: spdy/3.1
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: exact-https
+  timeout:
+    http:
+      connectionIdleTimeout: 1s
+      requestTimeout: 0s
+      streamIdleTimeout: 60s
+    tcp:
+      connectTimeout: 5s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-b/web
+  labels:
+    convox.com/router-gateway: router
+  name: web-https
+  namespace: rack-b
+spec:
+  circuitBreaker:
+    maxConnections: 4294967295
+    maxParallelRequests: 4294967295
+    maxPendingRequests: 4294967295
+  httpUpgrade:
+  - type: websocket
+  - type: spdy/3.1
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: web-https
+  timeout:
+    http:
+      connectionIdleTimeout: 1s
+      requestTimeout: 0s
+      streamIdleTimeout: 60s
+    tcp:
+      connectTimeout: 5s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-c/solo
+  labels:
+    convox.com/router-gateway: router
+  name: solo-https
+  namespace: rack-c
+spec:
+  circuitBreaker:
+    maxConnections: 4294967295
+    maxParallelRequests: 4294967295
+    maxPendingRequests: 4294967295
+  httpUpgrade:
+  - type: websocket
+  - type: spdy/3.1
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: solo-https
+  timeout:
+    http:
+      connectionIdleTimeout: 1s
+      requestTimeout: 0s
+      streamIdleTimeout: 60s
+    tcp:
+      connectTimeout: 5s
+---
+apiVersion: gateway.envoyproxy.io/v1alpha1
+kind: BackendTrafficPolicy
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-d/inner
+  labels:
+    convox.com/router-gateway: router-internal
+  name: inner-https
+  namespace: rack-d
+spec:
+  circuitBreaker:
+    maxConnections: 4294967295
+    maxParallelRequests: 4294967295
+    maxPendingRequests: 4294967295
+  httpUpgrade:
+  - type: websocket
+  - type: spdy/3.1
+  retry:
+    numRetries: 2
+    retryOn:
+      triggers:
+      - connect-failure
+      - refused-stream
+  targetRefs:
+  - group: gateway.networking.k8s.io
+    kind: HTTPRoute
+    name: inner-https
+  timeout:
+    http:
+      connectionIdleTimeout: 1s
+      requestTimeout: 0s
+      streamIdleTimeout: 60s
+    tcp:
+      connectTimeout: 5s
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-c/solo
+  labels:
+    convox.com/router-gateway: router
+  name: host-43d3530c02762910
+  namespace: rack-c
+spec:
+  listeners:
+  - hostname: solo.example.org
+    name: https
+    port: 443
+    protocol: HTTPS
+    tls:
+      certificateRefs:
+      - kind: Secret
+        name: solo
+      mode: Terminate
+  parentRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/api
+  labels:
+    convox.com/router-gateway: router
+  name: api-https
+  namespace: rack-a
+spec:
+  hostnames:
+  - x.w.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: web
+      port: 3000
+    filters:
+    - requestHeaderModifier:
+        remove:
+        - X-Envoy-External-Address
+        set:
+        - name: X-Forwarded-Port
+          value: "443"
+        - name: X-Forwarded-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+        - name: X-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/api
+  labels:
+    convox.com/router-gateway: router
+  name: api-redirect
+  namespace: rack-a
+spec:
+  hostnames:
+  - x.w.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: http
+  rules:
+  - filters:
+    - requestRedirect:
+        scheme: https
+        statusCode: 308
+      type: RequestRedirect
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/rpc
+  labels:
+    convox.com/router-gateway: router
+  name: rpc-redirect
+  namespace: rack-a
+spec:
+  hostnames:
+  - rpc.example.com
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: http
+  rules:
+  - filters:
+    - requestRedirect:
+        scheme: https
+        statusCode: 308
+      type: RequestRedirect
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/web
+  labels:
+    convox.com/router-gateway: router
+  name: web-https
+  namespace: rack-a
+spec:
+  hostnames:
+  - a.example.com
+  - b.example.com
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: web
+      port: 3000
+    filters:
+    - requestHeaderModifier:
+        remove:
+        - X-Envoy-External-Address
+        set:
+        - name: X-Forwarded-Port
+          value: "443"
+        - name: X-Forwarded-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+        - name: X-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/web
+  labels:
+    convox.com/router-gateway: router
+  name: web-redirect
+  namespace: rack-a
+spec:
+  hostnames:
+  - a.example.com
+  - b.example.com
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: http
+  rules:
+  - filters:
+    - requestRedirect:
+        scheme: https
+        statusCode: 308
+      type: RequestRedirect
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-b/exact
+  labels:
+    convox.com/router-gateway: router
+  name: exact-https
+  namespace: rack-b
+spec:
+  hostnames:
+  - z.w.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: web
+      port: 3000
+    filters:
+    - requestHeaderModifier:
+        remove:
+        - X-Envoy-External-Address
+        set:
+        - name: X-Forwarded-Port
+          value: "443"
+        - name: X-Forwarded-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+        - name: X-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-b/exact
+  labels:
+    convox.com/router-gateway: router
+  name: exact-redirect
+  namespace: rack-b
+spec:
+  hostnames:
+  - z.w.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: http
+  rules:
+  - filters:
+    - requestRedirect:
+        scheme: https
+        statusCode: 308
+      type: RequestRedirect
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-b/web
+  labels:
+    convox.com/router-gateway: router
+  name: web-https
+  namespace: rack-b
+spec:
+  hostnames:
+  - y.w.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: web
+      port: 3000
+    filters:
+    - requestHeaderModifier:
+        remove:
+        - X-Envoy-External-Address
+        set:
+        - name: X-Forwarded-Port
+          value: "443"
+        - name: X-Forwarded-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+        - name: X-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-b/web
+  labels:
+    convox.com/router-gateway: router
+  name: web-redirect
+  namespace: rack-b
+spec:
+  hostnames:
+  - y.w.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: http
+  rules:
+  - filters:
+    - requestRedirect:
+        scheme: https
+        statusCode: 308
+      type: RequestRedirect
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-c/solo
+  labels:
+    convox.com/router-gateway: router
+  name: solo-https
+  namespace: rack-c
+spec:
+  hostnames:
+  - solo.example.org
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: ListenerSet
+    name: host-43d3530c02762910
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: web
+      port: 3000
+    filters:
+    - requestHeaderModifier:
+        remove:
+        - X-Envoy-External-Address
+        set:
+        - name: X-Forwarded-Port
+          value: "443"
+        - name: X-Forwarded-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+        - name: X-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-c/solo
+  labels:
+    convox.com/router-gateway: router
+  name: solo-redirect
+  namespace: rack-c
+spec:
+  hostnames:
+  - solo.example.org
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: http
+  rules:
+  - filters:
+    - requestRedirect:
+        scheme: https
+        statusCode: 308
+      type: RequestRedirect
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-d/inner
+  labels:
+    convox.com/router-gateway: router-internal
+  name: inner-https
+  namespace: rack-d
+spec:
+  hostnames:
+  - c.internal.test
+  - d.internal.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router-internal
+    namespace: rack-system
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: web
+      port: 3000
+    filters:
+    - requestHeaderModifier:
+        remove:
+        - X-Envoy-External-Address
+        set:
+        - name: X-Forwarded-Port
+          value: "443"
+        - name: X-Forwarded-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+        - name: X-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+      type: RequestHeaderModifier
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: HTTPRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-d/inner
+  labels:
+    convox.com/router-gateway: router-internal
+  name: inner-redirect
+  namespace: rack-d
+spec:
+  hostnames:
+  - c.internal.test
+  - d.internal.test
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router-internal
+    namespace: rack-system
+    sectionName: http
+  rules:
+  - filters:
+    - requestRedirect:
+        scheme: https
+        statusCode: 308
+      type: RequestRedirect
+    matches:
+    - path:
+        type: PathPrefix
+        value: /
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: GRPCRoute
+metadata:
+  annotations:
+    convox.com/router-ingress: rack-a/rpc
+  labels:
+    convox.com/router-gateway: router
+  name: rpc-https
+  namespace: rack-a
+spec:
+  hostnames:
+  - rpc.example.com
+  parentRefs:
+  - group: gateway.networking.k8s.io
+    kind: Gateway
+    name: router
+    namespace: rack-system
+    sectionName: https
+  rules:
+  - backendRefs:
+    - name: web
+      port: 3000
+    filters:
+    - requestHeaderModifier:
+        remove:
+        - X-Envoy-External-Address
+        set:
+        - name: X-Forwarded-Port
+          value: "443"
+        - name: X-Forwarded-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+        - name: X-Scheme
+          value: '%REQ(X-FORWARDED-PROTO)%'
+      type: RequestHeaderModifier
+# results
+Blocked: null
+Gateway: router
+Name: web
+Namespace: rack-a
+Routes:
+- web-https
+Warnings: null
+---
+Blocked: null
+Gateway: router
+Name: rpc
+Namespace: rack-a
+Routes:
+- rpc-https
+Warnings: null
+---
+Blocked: null
+Gateway: router
+Name: api
+Namespace: rack-a
+Routes:
+- api-https
+Warnings: null
+---
+Blocked: null
+Gateway: router
+Name: web
+Namespace: rack-b
+Routes:
+- web-https
+Warnings: null
+---
+Blocked: null
+Gateway: router
+Name: exact
+Namespace: rack-b
+Routes:
+- exact-https
+Warnings: null
+---
+Blocked: null
+Gateway: router
+Name: solo
+Namespace: rack-c
+Routes:
+- solo-https
+Warnings: null
+---
+Blocked: null
+Gateway: router-internal
+Name: inner
+Namespace: rack-d
+Routes:
+- inner-https
+Warnings: null
+# gateways shared
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  labels:
+    convox.com/router-gateway: router
+  name: router
+  namespace: rack-system
+spec:
+  allowedListeners:
+    namespaces:
+      from: All
+  gatewayClassName: convox
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: router
+  listeners:
+  - allowedRoutes:
+      namespaces:
+        from: All
+    name: http
+    port: 80
+    protocol: HTTP
+  - allowedRoutes:
+      namespaces:
+        from: All
+    name: https
+    port: 443
+    protocol: HTTPS
+    tls:
+      certificateRefs:
+      - kind: Secret
+        name: router-default-cert
+      - kind: Secret
+        name: multi-envoy-tls
+        namespace: rack-a
+      - kind: Secret
+        name: exact
+        namespace: rack-b
+      - kind: Secret
+        name: wild
+      mode: Terminate
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: Gateway
+metadata:
+  labels:
+    convox.com/router-gateway: router-internal
+  name: router-internal
+  namespace: rack-system
+spec:
+  allowedListeners:
+    namespaces:
+      from: All
+  gatewayClassName: convox
+  infrastructure:
+    parametersRef:
+      group: gateway.envoyproxy.io
+      kind: EnvoyProxy
+      name: router-internal
+  listeners:
+  - allowedRoutes:
+      namespaces:
+        from: All
+    name: http
+    port: 80
+    protocol: HTTP
+  - allowedRoutes:
+      namespaces:
+        from: All
+    name: https
+    port: 443
+    protocol: HTTPS
+    tls:
+      certificateRefs:
+      - kind: Secret
+        name: router-default-cert
+      - kind: Secret
+        name: inner
+        namespace: rack-d
+      mode: Terminate

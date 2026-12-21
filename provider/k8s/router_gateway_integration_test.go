@@ -8,12 +8,14 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"maps"
 	"net"
 	"os"
 	"slices"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	ae "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/watch"
 )
 
 func TestRouterGatewayLab(t *testing.T) {
@@ -66,6 +69,7 @@ func TestRouterGatewayLab(t *testing.T) {
 func (r *labRack) stepSetup(t *testing.T) {
 	r.createNamespace(t, r.p.Namespace, map[string]string{"rack": r.rack, "system": "convox", "type": "rack"})
 	r.createRackObjects(t)
+	r.importWildcard(t)
 
 	apps := labApps(r.p.Domain)
 	for i := range apps {
@@ -375,11 +379,7 @@ func (r *labRack) translated(t *testing.T, plan gatewayPlan) (bool, string) {
 }
 
 func (r *labRack) expectedWarnings() []string {
-	return []string{
-		"app05/web: ",
-		"app02/web: hostname a.app02.lab.test is served over HTTP/1.1: its certificate also covers another hostname on this router",
-		"app02/web: hostname b.app02.lab.test is served over HTTP/1.1: its certificate also covers another hostname on this router",
-	}
+	return []string{"app05/web: "}
 }
 
 func labHasPrefix(lines []string, prefix string) bool {
@@ -394,7 +394,7 @@ func labHasPrefix(lines []string, prefix string) bool {
 
 func (r *labRack) stepTranslate(t *testing.T) {
 	ings := r.ingresses(t)
-	plan := translateIngresses(ings, r.liveEnv())
+	plan, _ := translateIngressesShared(ings, r.liveEnv(), gatewaySharedInput{Stored: r.liveStored(t)})
 
 	routes := 0
 	for _, res := range plan.Ingresses {
@@ -466,6 +466,7 @@ func (r *labRack) stepTranslate(t *testing.T) {
 	r.checkCertificateList(t, "after the install", true)
 	r.checkDefaultCertificates(t, plan)
 	r.checkCoveredHost(t, plan)
+	r.checkShared(t, plan)
 	r.checkCertificateDelete(t)
 }
 
@@ -957,7 +958,9 @@ func (r *labRack) labCertificateIDs() (all, rack []string) {
 		}
 	}
 
-	all = append(slices.Clone(rack), labOutsideSecret, labExpiredCert, labMismatchCert)
+	rack = append(rack, r.wildcard)
+
+	all = append(slices.Clone(rack), labOutsideSecret, labExpiredCert, labMismatchCert, labMoveCert)
 
 	for i := range apps {
 		for name := range apps[i].Secrets {
@@ -1197,14 +1200,12 @@ func (r *labRack) checkCoveredHost(t *testing.T, plan gatewayPlan) {
 	require.Empty(t, labOverlappingCertificates(overlapping))
 
 	control := "a.app02.lab.test"
-	controlLS, err := r.object("ListenerSet", r.p.AppNamespace("app02"), listenerSetName(routerGatewayPublic, control))
-	require.NoError(t, err)
-	_, controlOverlapping, _ := labListenerConditions(controlLS)
+	_, controlErr := r.object("ListenerSet", r.p.AppNamespace("app02"), listenerSetName(routerGatewayPublic, control))
 	_, controlProto, err := labHandshake(r.envoyVia().https, control, []string{"h2", "http/1.1"})
 	require.NoError(t, err)
-	labStepLog(t, "covered host control %s (certificate shared with b.app02.lab.test): OverlappingTLSConfig %q, envoy ALPN %q", control, controlOverlapping, controlProto)
-	require.NotEmpty(t, labOverlappingCertificates(controlOverlapping))
-	require.Equal(t, "http/1.1", controlProto)
+	labStepLog(t, "covered host control %s (certificate shared with b.app02.lab.test, on the Gateway https listener): ListenerSet %v, envoy ALPN %q", control, controlErr, controlProto)
+	require.True(t, ae.IsNotFound(controlErr), "ListenerSet for %s: %v", control, controlErr)
+	require.Equal(t, "h2", controlProto)
 
 	https, err := r.object("HTTPRoute", ns, "web-https")
 	require.NoError(t, err)
@@ -1368,6 +1369,921 @@ func (r *labRack) checkCertificateDelete(t *testing.T) {
 	require.NoError(t, secrets.Delete(r.ctx(), labOpaqueID, am.DeleteOptions{}))
 }
 
+type labSharedHost struct {
+	app, host string
+	grpc      bool
+	cert      []byte
+}
+
+func (r *labRack) secretCert(t *testing.T, namespace, name string) []byte {
+	t.Helper()
+
+	s, err := r.p.Cluster.CoreV1().Secrets(namespace).Get(r.ctx(), name, am.GetOptions{})
+	require.NoError(t, err, "%s/%s", namespace, name)
+
+	return s.Data[corev1.TLSCertKey]
+}
+
+func (r *labRack) sharedHosts(t *testing.T) []labSharedHost {
+	t.Helper()
+
+	app02 := r.secretCert(t, r.p.AppNamespace("app02"), "cert-web-domains")
+	exact := r.secretCert(t, r.p.AppNamespace("app20"), "cert-web-domains")
+
+	return []labSharedHost{
+		{"app18", labWildHTTP, false, r.wildcardPEM},
+		{"app19", labWildGRPC, true, r.wildcardPEM},
+		{"app20", labWildExact, false, exact},
+		{"app02", "a.app02.lab.test", false, app02},
+		{"app02", "b.app02.lab.test", false, app02},
+	}
+}
+
+func labGatewayRefsOf(u *unstructured.Unstructured) []string {
+	refs := []string{}
+
+	for _, l := range routerNestedMaps(u.Object, "spec", "listeners") {
+		if name, _ := l["name"].(string); name != "https" {
+			continue
+		}
+
+		tls, _ := l["tls"].(map[string]interface{})
+		for _, ref := range routerNestedMaps(tls, "certificateRefs") {
+			ns, _ := ref["namespace"].(string)
+			if ns == "" {
+				ns = u.GetNamespace()
+			}
+			refs = append(refs, fmt.Sprintf("%s/%v", ns, ref["name"]))
+		}
+	}
+
+	return refs
+}
+
+func labGatewayListener(u *unstructured.Unstructured, name string) (conditions, overlapping []string, resolved bool) {
+	conditions, overlapping = []string{}, []string{}
+
+	for _, l := range routerNestedMaps(u.Object, "status", "listeners") {
+		if n, _ := l["name"].(string); n != name {
+			continue
+		}
+
+		for _, c := range routerNestedMaps(l, "conditions") {
+			conditions = append(conditions, fmt.Sprintf("%v=%v(%v)", c["type"], c["status"], c["reason"]))
+			if c["type"] == "OverlappingTLSConfig" {
+				overlapping = append(overlapping, fmt.Sprintf("%v %v: %v", c["status"], c["reason"], c["message"]))
+			}
+		}
+
+		c := routerCondition(l, "ResolvedRefs")
+		resolved = c != nil && c["status"] == "True" && routerConditionGeneration(c) == u.GetGeneration()
+	}
+
+	return conditions, overlapping, resolved
+}
+
+func (r *labRack) gatewayRefs(t *testing.T, gw string) ([]string, *unstructured.Unstructured) {
+	t.Helper()
+
+	u, err := r.object("Gateway", r.p.Namespace, gw)
+	require.NoError(t, err, gw)
+
+	return labGatewayRefsOf(u), u
+}
+
+type labGrant struct {
+	namespace, name, label string
+	from, to               []string
+}
+
+func (r *labRack) referenceGrants(t *testing.T) []labGrant {
+	t.Helper()
+
+	out := []labGrant{}
+
+	for _, ns := range r.namespaces {
+		list, err := r.dyn.Resource(routerGatewayGVRs["ReferenceGrant"]).Namespace(ns).List(r.ctx(), am.ListOptions{})
+		require.NoError(t, err, ns)
+
+		for i := range list.Items {
+			u := &list.Items[i]
+			g := labGrant{namespace: ns, name: u.GetName(), label: u.GetLabels()[routerGatewayLabel], from: []string{}, to: []string{}}
+
+			for _, f := range routerNestedMaps(u.Object, "spec", "from") {
+				g.from = append(g.from, fmt.Sprintf("%v/%v/%v", f["group"], f["kind"], f["namespace"]))
+			}
+			for _, to := range routerNestedMaps(u.Object, "spec", "to") {
+				g.to = append(g.to, fmt.Sprintf("%v/%v", to["kind"], to["name"]))
+			}
+
+			out = append(out, g)
+		}
+	}
+
+	return out
+}
+
+func labGrantNames(grants []labGrant) map[string][]string {
+	out := map[string][]string{}
+
+	for i := range grants {
+		for _, to := range grants[i].to {
+			out[grants[i].namespace] = append(out[grants[i].namespace], strings.TrimPrefix(to, "Secret/"))
+		}
+	}
+
+	for ns := range out {
+		sort.Strings(out[ns])
+	}
+
+	return out
+}
+
+func (r *labRack) refNames(refs []string) map[string][]string {
+	out := map[string][]string{}
+
+	for _, ref := range refs {
+		ns, name, _ := strings.Cut(ref, "/")
+		if ns != r.p.Namespace {
+			out[ns] = append(out[ns], name)
+		}
+	}
+
+	for ns := range out {
+		sort.Strings(out[ns])
+	}
+
+	return out
+}
+
+func labSameNames(a, b map[string][]string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+
+	for k, v := range a {
+		if !slices.Equal(v, b[k]) {
+			return false
+		}
+	}
+
+	return true
+}
+
+func (r *labRack) checkGrants(t *testing.T, when string, apps ...string) []labGrant {
+	t.Helper()
+
+	start := time.Now()
+
+	var grants []labGrant
+	var refs []string
+
+	labEventually(t, time.Minute, 500*time.Millisecond, "ReferenceGrants "+when, func() (bool, string) {
+		refs = []string{}
+		for _, gw := range routerGatewayGateways {
+			list, _ := r.gatewayRefs(t, gw)
+			refs = append(refs, list...)
+		}
+
+		grants = r.referenceGrants(t)
+
+		namespaces := []string{}
+		for ns := range labGrantNames(grants) {
+			namespaces = append(namespaces, ns)
+		}
+		sort.Strings(namespaces)
+
+		want := []string{}
+		for _, app := range apps {
+			want = append(want, r.p.AppNamespace(app))
+		}
+		sort.Strings(want)
+
+		return labSameNames(r.refNames(refs), labGrantNames(grants)) && slices.Equal(want, namespaces), fmt.Sprintf("Gateway refs %v, grants %v", refs, grants)
+	})
+
+	for i := range grants {
+		g := &grants[i]
+		labStepLog(t, "reference grants %s: %s/%s label %s=%s from %v to %v", when, g.namespace, g.name, routerGatewayLabel, g.label, g.from, g.to)
+		require.Equal(t, []string{"gateway.networking.k8s.io/Gateway/" + r.p.Namespace}, g.from, g.name)
+		require.Equal(t, routerGatewayPublic, g.label, g.name)
+	}
+
+	labStepLog(t, "reference grants %s: namespaces %v match the Gateway certificate refs %v outside %s (%s)", when, apps, refs, r.p.Namespace, time.Since(start).Round(100*time.Millisecond))
+
+	return grants
+}
+
+func (r *labRack) sharedCertificateLabel(t *testing.T, extra map[string][]byte) func(*x509.Certificate) string {
+	t.Helper()
+
+	labels := map[string]string{
+		string(labLeaf(r.wildcardPEM).Raw):           "wildcard",
+		string(labLeaf(r.defaultCertificate(t)).Raw): "default",
+	}
+
+	for name, pem := range extra {
+		labels[string(labLeaf(pem).Raw)] = name
+	}
+
+	return func(c *x509.Certificate) string {
+		if name, ok := labels[string(c.Raw)]; ok {
+			return name
+		}
+		return labLeafString(c)
+	}
+}
+
+func (r *labRack) checkShared(t *testing.T, plan gatewayPlan) {
+	hosts := r.sharedHosts(t)
+
+	shared := slices.Sorted(maps.Keys(plan.Shared))
+	labStepLog(t, "shared: plan shared hostnames %v, Gateway certificates %v", shared, plan.Certificates)
+
+	want := []string{}
+	for i := range hosts {
+		want = append(want, routerGatewayPublic+"/"+hosts[i].host)
+	}
+	sort.Strings(want)
+	require.Equal(t, want, shared)
+
+	wildcard := r.p.Namespace + "/" + r.wildcard
+	planRefs := []string{r.p.AppNamespace("app02") + "/cert-web-domains", r.p.AppNamespace("app20") + "/cert-web-domains", wildcard}
+
+	got := []string{}
+	for _, ref := range plan.Certificates[routerGatewayPublic] {
+		got = append(got, ref.Namespace+"/"+ref.Name)
+	}
+	require.Equal(t, planRefs, got)
+	require.Empty(t, plan.Certificates[routerGatewayInternal])
+
+	var refs []string
+	var gw *unstructured.Unstructured
+
+	labEventually(t, time.Minute, time.Second, "Gateway "+routerGatewayPublic+" names the shared certificates", func() (bool, string) {
+		refs, gw = r.gatewayRefs(t, routerGatewayPublic)
+		_, _, resolved := labGatewayListener(gw, "https")
+		return slices.Equal(refs, slices.Concat([]string{r.p.Namespace + "/" + routerDefaultCertSecret}, planRefs)) && resolved, fmt.Sprintf("refs %v, https ResolvedRefs at generation %d: %t", refs, gw.GetGeneration(), resolved)
+	})
+
+	conditions, overlapping, _ := labGatewayListener(gw, "https")
+	labStepLog(t, "shared: Gateway %s generation %d https certificateRefs %v; listener conditions %v; OverlappingTLSConfig %q", routerGatewayPublic, gw.GetGeneration(), refs, conditions, overlapping)
+
+	wild := 0
+	for _, ref := range refs {
+		if ref == wildcard {
+			wild++
+		}
+	}
+	require.Equal(t, 1, wild, "certificateRefs naming the wildcard %s: %v", wildcard, refs)
+	require.Empty(t, labOverlappingCertificates(overlapping), "OverlappingCertificates on the Gateway https listener")
+
+	internal, _ := r.gatewayRefs(t, routerGatewayInternal)
+	labStepLog(t, "shared: Gateway %s https certificateRefs %v", routerGatewayInternal, internal)
+	require.Equal(t, []string{r.p.Namespace + "/" + routerDefaultCertSecret}, internal)
+
+	for i := range hosts {
+		h := &hosts[i]
+		ns := r.p.AppNamespace(h.app)
+
+		_, err := r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, h.host))
+		require.True(t, ae.IsNotFound(err), "ListenerSet for %s: %v", h.host, err)
+
+		route := r.route(t, ns, "web-https")
+		hostnames, _, _ := unstructured.NestedStringSlice(route.Object, "spec", "hostnames")
+		labStepLog(t, "shared %s: %s %s/%s parents %v hostnames %v accepted %t, no ListenerSet", h.host, route.GetKind(), ns, route.GetName(), labParents(route), hostnames, r.routeAccepted(route))
+
+		require.Contains(t, labParents(route), "Gateway/"+routerGatewayPublic+"/https", h.host)
+		require.Contains(t, hostnames, h.host)
+		require.True(t, r.routeAccepted(route), h.host)
+		require.Equal(t, h.grpc, route.GetKind() == "GRPCRoute", h.host)
+	}
+
+	sr := r.status(t)
+	for _, app := range []string{"app02", "app18", "app19", "app20"} {
+		require.Empty(t, labLinesFor(sr, app+"/"), labStatusString(sr))
+	}
+	for _, l := range slices.Concat(sr.Warnings, sr.Blocked) {
+		require.NotContains(t, l, "served over HTTP/1.1", labStatusString(sr))
+	}
+	require.Empty(t, sr.Blocked, labStatusString(sr))
+	labStepLog(t, "shared: no status line for app02, app18, app19, app20, no served over HTTP/1.1 line, no blocked line")
+
+	r.checkGrants(t, "after translate", "app02", "app20")
+
+	for _, v := range r.vias() {
+		for i := range hosts {
+			h := &hosts[i]
+
+			var res labH2Result
+
+			labEventually(t, 30*time.Second, time.Second, v.router+" HTTP/2 to "+h.host, func() (bool, string) {
+				res = labH2Check(v.https, h.host, h.grpc)
+				return res.ok(v.router, h.grpc) && res.Leaf != nil && bytes.Equal(res.Leaf.Raw, labLeaf(h.cert).Raw), res.String()
+			})
+
+			labStepLog(t, "shared %s https://%s/ SNI %s: %s", v.router, h.host, h.host, res.String())
+
+			if h.grpc {
+				g := labGRPCHealth(v.https, h.host)
+				labStepLog(t, "shared %s grpc health %s: %s", v.router, h.host, g)
+				require.True(t, g.serving(), "%s %s: %s", v.router, h.host, g)
+			}
+		}
+	}
+
+	def := r.defaultCertificate(t)
+	name := func(q *labTLSResult) string {
+		switch {
+		case q.presents(def):
+			return "router-default-cert"
+		case q.Leaf != nil && q.Leaf.Subject.CommonName == labNginxFakeCertificate:
+			return "nginx fake certificate"
+		case q.presents(r.wildcardPEM):
+			return "wildcard"
+		}
+		return labLeafString(q.Leaf)
+	}
+
+	for _, v := range r.vias() {
+		for _, app := range []string{"app18", "app19"} {
+			q := labTLSGet(v.https, r.apps[app], r.apps[app], "/")
+			labStepLog(t, "shared %s uncovered rack host %s: status %d router %s certificate %s err %q", v.router, r.apps[app], q.Status, requestRouter([]byte(q.Body)), name(&q), q.Err)
+		}
+
+		for _, host := range []string{labWildHTTP, labWildExact, "a.app02.lab.test", r.apps["app01"]} {
+			q := labTLSGet(v.https, "", host, "/")
+			labStepLog(t, "shared %s no SNI, Host %s: status %d router %s certificate %s err %q", v.router, host, q.Status, requestRouter([]byte(q.Body)), name(&q), q.Err)
+		}
+	}
+}
+
+func (r *labRack) route(t *testing.T, namespace, name string) *unstructured.Unstructured {
+	t.Helper()
+
+	u, err := r.routeObject(namespace, name)
+	require.NoError(t, err, "%s/%s", namespace, name)
+
+	return u
+}
+
+func (r *labRack) routeObject(namespace, name string) (*unstructured.Unstructured, error) {
+	u, err := r.object("HTTPRoute", namespace, name)
+	if ae.IsNotFound(err) {
+		u, err = r.object("GRPCRoute", namespace, name)
+	}
+
+	return u, err
+}
+
+func (r *labRack) requireSharedClean(t *testing.T, when string) {
+	t.Helper()
+
+	sr := r.status(t)
+
+	for _, app := range []string{"app02", "app18", "app19", "app20"} {
+		require.Empty(t, labLinesFor(sr, app+"/"), "%s: %s", when, labStatusString(sr))
+	}
+	for _, l := range slices.Concat(sr.Warnings, sr.Blocked) {
+		require.NotContains(t, l, "served over HTTP/1.1", "%s: %s", when, labStatusString(sr))
+	}
+
+	refs, _ := r.gatewayRefs(t, routerGatewayPublic)
+	require.Contains(t, refs, r.p.Namespace+"/"+r.wildcard, when)
+
+	labStepLog(t, "shared certificates %s: Gateway %s certificateRefs %v; no status line for app02, app18, app19, app20", when, routerGatewayPublic, refs)
+}
+
+func (r *labRack) checkSharedAfterSwitch(t *testing.T) {
+	addr := net.JoinHostPort(r.nodes[0], strconv.Itoa(int(r.nodePorts["router"][1])))
+	hosts := r.sharedHosts(t)
+
+	for i := range hosts {
+		h := &hosts[i]
+
+		res := labH2Check(addr, h.host, h.grpc)
+		labStepLog(t, "shared after the switch via %s https://%s/: %s", addr, h.host, res.String())
+
+		require.True(t, res.ok(routerTypeEnvoy, h.grpc), "%s: %s", h.host, res.String())
+		require.NotNil(t, res.Leaf, h.host)
+		require.Equal(t, labLeaf(h.cert).Raw, res.Leaf.Raw, h.host)
+	}
+}
+
+type labWrite struct {
+	At     time.Duration
+	RV     int64
+	Type   string
+	Kind   string
+	Key    string
+	Detail []string
+}
+
+func (w *labWrite) String() string {
+	return fmt.Sprintf("+%.3fs rv %d %s %s %s %v", w.At.Seconds(), w.RV, w.Type, w.Kind, w.Key, w.Detail)
+}
+
+func labWriteDetail(kind string, u *unstructured.Unstructured) []string {
+	switch kind {
+	case "HTTPRoute", "GRPCRoute":
+		return labParents(u)
+	case "Gateway":
+		return labGatewayRefsOf(u)
+	case "ListenerSet":
+		hosts := []string{}
+		for _, l := range routerNestedMaps(u.Object, "spec", "listeners") {
+			hosts = append(hosts, fmt.Sprint(l["hostname"]))
+		}
+		return hosts
+	case "ReferenceGrant":
+		names := []string{}
+		for _, to := range routerNestedMaps(u.Object, "spec", "to") {
+			names = append(names, fmt.Sprint(to["name"]))
+		}
+		return names
+	}
+
+	return nil
+}
+
+func (r *labRack) recordWrites(t *testing.T, t0 time.Time, namespaces []string) func() []labWrite {
+	t.Helper()
+
+	ctx, cancel := context.WithCancel(context.Background())
+
+	var mu sync.Mutex
+	var wg sync.WaitGroup
+
+	out := []labWrite{}
+	watchers := []watch.Interface{}
+
+	for _, kind := range []string{"ReferenceGrant", "Gateway", "ListenerSet", "HTTPRoute", "GRPCRoute"} {
+		ri := r.dyn.Resource(routerGatewayGVRs[kind])
+
+		list, err := ri.List(ctx, am.ListOptions{LabelSelector: routerGatewayLabel})
+		require.NoError(t, err, kind)
+
+		generations := map[string]int64{}
+		for i := range list.Items {
+			generations[list.Items[i].GetNamespace()+"/"+list.Items[i].GetName()] = list.Items[i].GetGeneration()
+		}
+
+		w, err := ri.Watch(ctx, am.ListOptions{LabelSelector: routerGatewayLabel, ResourceVersion: list.GetResourceVersion()})
+		require.NoError(t, err, kind)
+
+		watchers = append(watchers, w)
+		wg.Add(1)
+
+		go func() {
+			defer wg.Done()
+
+			for ev := range w.ResultChan() {
+				u, ok := ev.Object.(*unstructured.Unstructured)
+				if !ok || !slices.Contains(namespaces, u.GetNamespace()) {
+					continue
+				}
+
+				key := u.GetNamespace() + "/" + u.GetName()
+				if ev.Type == watch.Modified && generations[key] == u.GetGeneration() {
+					continue
+				}
+				generations[key] = u.GetGeneration()
+
+				rv, _ := strconv.ParseInt(u.GetResourceVersion(), 10, 64)
+
+				mu.Lock()
+				out = append(out, labWrite{At: time.Since(t0), RV: rv, Type: string(ev.Type), Kind: kind, Key: key, Detail: labWriteDetail(kind, u)})
+				mu.Unlock()
+			}
+		}()
+	}
+
+	var once sync.Once
+	var res []labWrite
+
+	stop := func() []labWrite {
+		once.Do(func() {
+			cancel()
+			for _, w := range watchers {
+				w.Stop()
+			}
+			wg.Wait()
+
+			mu.Lock()
+			res = slices.Clone(out)
+			mu.Unlock()
+
+			sort.SliceStable(res, func(i, j int) bool { return res[i].RV < res[j].RV })
+		})
+
+		return res
+	}
+
+	t.Cleanup(func() { stop() })
+
+	return stop
+}
+
+func labWriteIndex(writes []labWrite, from time.Duration, match func(w *labWrite) bool) int {
+	for i := range writes {
+		if writes[i].At >= from && match(&writes[i]) {
+			return i
+		}
+	}
+
+	return -1
+}
+
+type labMover struct {
+	app, host, label string
+	grpc             bool
+	cert             []byte
+	ref              string
+}
+
+func (m *labMover) listenerSet() string {
+	return listenerSetName(routerGatewayPublic, m.host)
+}
+
+func (r *labRack) moved(t *testing.T, movers []labMover, shared bool, refs []string) (bool, string) {
+	t.Helper()
+
+	gw, err := r.object("Gateway", r.p.Namespace, routerGatewayPublic)
+	if err != nil {
+		return false, err.Error()
+	}
+
+	got := labGatewayRefsOf(gw)
+	_, overlapping, resolved := labGatewayListener(gw, "https")
+	states := []string{fmt.Sprintf("Gateway refs %v resolved %t overlapping %q", got, resolved, overlapping)}
+	ok := slices.Equal(got, refs) && resolved
+
+	for i := range movers {
+		m := &movers[i]
+		ns := r.p.AppNamespace(m.app)
+
+		ls, lerr := r.object("ListenerSet", ns, m.listenerSet())
+		route, rerr := r.routeObject(ns, "web-https")
+		if rerr != nil {
+			return false, rerr.Error()
+		}
+
+		parents := labParents(route)
+		want := []string{"Gateway/" + routerGatewayPublic + "/https"}
+
+		if shared {
+			ok = ok && ae.IsNotFound(lerr)
+		} else {
+			want = []string{"ListenerSet/" + m.listenerSet() + "/https"}
+			programmed := []string{}
+			if lerr == nil {
+				_, _, programmed = labListenerConditions(ls)
+			}
+			ok = ok && lerr == nil && slices.Equal(programmed, []string{"True"})
+		}
+
+		ok = ok && slices.Equal(parents, want) && r.routeAccepted(route)
+		states = append(states, fmt.Sprintf("%s: ListenerSet %v, route parents %v accepted %t", m.host, lerr, parents, r.routeAccepted(route)))
+	}
+
+	return ok, strings.Join(states, "; ")
+}
+
+func (r *labRack) checkSharedMove(t *testing.T) {
+	envoy := r.envoyVia()
+	app08, app14 := r.p.AppNamespace("app08"), r.p.AppNamespace("app14")
+
+	movers := []labMover{
+		{"app14", r.apps["app14"], "web.app14", false, r.secretCert(t, app14, "cert-web"), app14 + "/cert-web"},
+		{"app08", r.apps["app08"], "web.app08", true, r.secretCert(t, app08, "cert-web"), app08 + "/cert-web"},
+	}
+
+	before, _ := r.gatewayRefs(t, routerGatewayPublic)
+	into := slices.Concat(before[1:], []string{app08 + "/cert-web", app14 + "/" + labMoveCert, app14 + "/cert-web"})
+	sort.Strings(into)
+	into = slices.Concat(before[:1], into)
+
+	labEventually(t, time.Minute, time.Second, "moving hostnames on their ListenerSets", func() (bool, string) {
+		return r.moved(t, movers, false, before)
+	})
+
+	extra := map[string][]byte{}
+	for i := range movers {
+		extra[movers[i].label] = movers[i].cert
+	}
+	label := r.sharedCertificateLabel(t, extra)
+
+	hosts := []labConnHost{
+		{Label: "web.app14", Host: r.apps["app14"]},
+		{Label: "web.app08", Host: r.apps["app08"], GRPC: true},
+		{Label: "a.wild", Host: labWildHTTP},
+		{Label: "g.wild", Host: labWildGRPC, GRPC: true},
+	}
+	wants := map[string]string{"web.app14": "web.app14", "web.app08": "web.app08", "a.wild": "wildcard", "g.wild": "wildcard"}
+
+	trigger := labMoveIngress + ".app14." + r.p.Domain
+
+	l := startLabConnLoad(t, envoy.https, routerTypeEnvoy, hosts, label)
+	writes := r.recordWrites(t, l.t0, []string{r.p.Namespace, app08, app14})
+	_, stopMirror := startLabLoad(t, r.envoy, 200)
+
+	time.Sleep(5 * time.Second)
+
+	in := l.since()
+	r.createPathIngress(t, app14, labMoveIngress, trigger, "/", "web", 8080, labMoveCert)
+
+	labEventually(t, time.Minute, 100*time.Millisecond, "both hostnames on the Gateway https listener", func() (bool, string) {
+		return r.moved(t, movers, true, into)
+	})
+
+	inDone := l.since()
+	labStepLog(t, "shared move: Ingress %s/%s for %s created at +%.3fs; web.app14 and web.app08 on the Gateway https listener, Gateway refs %v, %s later", app14, labMoveIngress, trigger, in.Seconds(), into, (inDone - in).Round(100*time.Millisecond))
+
+	gw, err := r.object("Gateway", r.p.Namespace, routerGatewayPublic)
+	require.NoError(t, err)
+	conditions, overlapping, _ := labGatewayListener(gw, "https")
+	labStepLog(t, "shared move: in the shared set: Gateway https listener conditions %v, OverlappingTLSConfig %q", conditions, overlapping)
+	require.Empty(t, labOverlappingCertificates(overlapping))
+
+	r.checkGrants(t, "after the move into the shared set", "app02", "app08", "app14", "app20")
+
+	labPokeAt(l, inDone+5*time.Second, inDone+10*time.Second)
+	time.Sleep(time.Until(l.t0.Add(inDone + 15*time.Second)))
+
+	kept := slices.DeleteFunc(slices.Clone(into), func(ref string) bool { return ref == app14+"/"+labMoveCert })
+
+	_, gw = r.gatewayRefs(t, routerGatewayPublic)
+	generation := gw.GetGeneration()
+
+	out := l.since()
+	require.NoError(t, r.p.Cluster.NetworkingV1().Ingresses(app14).Delete(r.ctx(), labMoveIngress, am.DeleteOptions{}))
+
+	labEventually(t, time.Minute, 100*time.Millisecond, "both hostnames kept on the Gateway https listener", func() (bool, string) {
+		return r.moved(t, movers, true, kept)
+	})
+
+	outDone := l.since()
+	labStepLog(t, "shared move: Ingress %s/%s deleted at +%.3fs; both hostnames still on the Gateway https listener, Gateway refs %v, %s later", app14, labMoveIngress, out.Seconds(), kept, (outDone - out).Round(100*time.Millisecond))
+
+	labPokeAt(l, outDone+5*time.Second, outDone+15*time.Second)
+	time.Sleep(time.Until(l.t0.Add(outDone + 17*time.Second)))
+
+	events := l.stop()
+	mirror := stopMirror()
+
+	_, gw = r.gatewayRefs(t, routerGatewayPublic)
+	labStepLog(t, "shared move: Gateway %s generation %d before the delete, %d after", routerGatewayPublic, generation, gw.GetGeneration())
+
+	for _, m := range movers {
+		_, err := r.object("ListenerSet", r.p.AppNamespace(m.app), m.listenerSet())
+		require.True(t, ae.IsNotFound(err), "ListenerSet for %s after the delete: %v", m.host, err)
+	}
+
+	r.checkGrants(t, "after the Ingress that made the certificates shared is deleted", "app02", "app08", "app14", "app20")
+
+	ws := writes()
+
+	writeLabConnCSV(t, "shared_move", events)
+	writeLabCSV(t, "shared_move_mirror", mirror)
+
+	for i := range ws {
+		labStepLog(t, "shared move write %s", ws[i].String())
+	}
+
+	r.checkMoveOrder(t, ws, movers, in, out)
+
+	labStepLog(t, "shared move mirror load %s", mirror.Summary())
+	require.Empty(t, mirror.Failed(), mirror.Summary())
+
+	for i := range hosts {
+		h := &hosts[i]
+		want := wants[h.Label]
+
+		windows := []struct {
+			name     string
+			from, to time.Duration
+		}{{"before", 0, in}, {"into", in, out}, {"after the delete", out, time.Hour}}
+
+		for _, w := range windows {
+			s := labConnAnalyze(events, h.Label, w.from, w.to, want)
+			labStepLog(t, "shared move %s %s", w.name, s.String())
+
+			require.Positive(t, s.Sent, "%s %s", w.name, h.Label)
+			require.Empty(t, s.Failed, "%s %s", w.name, s.String())
+			require.Empty(t, s.Wrong, "%s %s", w.name, s.String())
+			require.Empty(t, s.NotH2, "%s %s", w.name, s.String())
+			if w.from > 0 {
+				require.Positive(t, s.Idle, "%s: no idle connection used: %s", w.name, s.String())
+			}
+		}
+	}
+
+	require.Equal(t, generation+1, gw.GetGeneration(), "Gateway generation across the delete")
+
+	labStepLog(t, "shared move: 0 failed requests on every hostname, into the shared set and after the Ingress that made the certificates shared was deleted")
+}
+
+func (r *labRack) checkMoveOrder(t *testing.T, ws []labWrite, movers []labMover, in, out time.Duration) {
+	t.Helper()
+
+	gatewayKey := r.p.Namespace + "/" + routerGatewayPublic
+	gatewayParent := "Gateway/" + routerGatewayPublic + "/https"
+
+	after := []string{}
+	for i := range ws {
+		if ws[i].At >= out && ws[i].Kind == "Gateway" && ws[i].Key == gatewayKey {
+			after = append(after, ws[i].String())
+		}
+	}
+	require.Len(t, after, 1, "Gateway writes after the delete: %v", after)
+
+	for i := range movers {
+		m := &movers[i]
+		ns := r.p.AppNamespace(m.app)
+		routeKey := ns + "/web-https"
+		lsKey := ns + "/" + m.listenerSet()
+		lsParent := "ListenerSet/" + m.listenerSet() + "/https"
+
+		route := func(parents ...string) func(w *labWrite) bool {
+			return func(w *labWrite) bool {
+				return (w.Kind == "HTTPRoute" || w.Kind == "GRPCRoute") && w.Key == routeKey && w.Type == string(watch.Modified) && slices.Equal(w.Detail, parents)
+			}
+		}
+		union := func(w *labWrite) bool {
+			return (w.Kind == "HTTPRoute" || w.Kind == "GRPCRoute") && w.Key == routeKey && w.Type == string(watch.Modified) && len(w.Detail) == 2 && slices.Contains(w.Detail, gatewayParent) && slices.Contains(w.Detail, lsParent)
+		}
+		listenerSet := func(typ watch.EventType) func(w *labWrite) bool {
+			return func(w *labWrite) bool { return w.Kind == "ListenerSet" && w.Key == lsKey && w.Type == string(typ) }
+		}
+		gateway := func(named bool) func(w *labWrite) bool {
+			return func(w *labWrite) bool {
+				return w.Kind == "Gateway" && w.Key == gatewayKey && slices.Contains(w.Detail, m.ref) == named
+			}
+		}
+		grant := func(typ watch.EventType) func(w *labWrite) bool {
+			return func(w *labWrite) bool {
+				return w.Kind == "ReferenceGrant" && strings.HasPrefix(w.Key, ns+"/") && w.Type == string(typ)
+			}
+		}
+
+		steps := []struct {
+			name  string
+			from  time.Duration
+			match func(w *labWrite) bool
+		}{
+			{"into: grant created", in, grant(watch.Added)},
+			{"into: route with both parents", in, union},
+			{"into: ListenerSet deleted", in, listenerSet(watch.Deleted)},
+			{"into: Gateway names the certificate", in, gateway(true)},
+			{"into: route on the Gateway only", in, route(gatewayParent)},
+		}
+
+		order := []string{}
+		last := -1
+
+		for _, s := range steps {
+			at := labWriteIndex(ws, s.from, s.match)
+			if at >= 0 {
+				order = append(order, fmt.Sprintf("%s at rv %d (+%.3fs)", s.name, ws[at].RV, ws[at].At.Seconds()))
+			} else {
+				order = append(order, s.name+" not seen")
+			}
+
+			require.GreaterOrEqual(t, at, 0, "%s: %s; order %v", m.host, s.name, order)
+			require.Greater(t, at, last, "%s: %s out of order; order %v", m.host, s.name, order)
+
+			last = at
+		}
+
+		labStepLog(t, "shared move write order %s: %s", m.host, strings.Join(order, ", "))
+
+		moveRef := r.p.AppNamespace("app14") + "/" + labMoveCert
+		dropped := labWriteIndex(ws, out, func(w *labWrite) bool {
+			return w.Kind == "Gateway" && w.Key == gatewayKey && !slices.Contains(w.Detail, moveRef) && slices.Contains(w.Detail, m.ref)
+		})
+		require.GreaterOrEqual(t, dropped, 0, "%s: no Gateway write after the delete drops %s and keeps %s", m.host, moveRef, m.ref)
+
+		touched := labWriteIndex(ws, out, func(w *labWrite) bool {
+			return (w.Kind == "ListenerSet" && w.Key == lsKey) || ((w.Kind == "HTTPRoute" || w.Kind == "GRPCRoute") && w.Key == routeKey) || (w.Kind == "ReferenceGrant" && strings.HasPrefix(w.Key, ns+"/") && w.Type == string(watch.Deleted))
+		})
+		if touched >= 0 {
+			require.Failf(t, "write after the delete", "%s: %s", m.host, ws[touched].String())
+		}
+
+		labStepLog(t, "shared move after the delete %s: Gateway drops %s and keeps %s at rv %d (+%.3fs); no ListenerSet, route or grant delete for %s", m.host, moveRef, m.ref, ws[dropped].RV, ws[dropped].At.Seconds(), m.host)
+	}
+}
+
+func (r *labRack) checkSharedReplace(t *testing.T) {
+	envoy := r.envoyVia()
+	ns := r.p.AppNamespace("app02")
+	secrets := r.p.Cluster.CoreV1().Secrets(ns)
+
+	cur, err := secrets.Get(r.ctx(), "cert-web-domains", am.GetOptions{})
+	require.NoError(t, err)
+
+	old := cur.Data[corev1.TLSCertKey]
+
+	cert, key, err := labCertificate("a.app02.lab.test", "b.app02.lab.test")
+	require.NoError(t, err)
+
+	label := r.sharedCertificateLabel(t, map[string][]byte{"old": old, "new": cert})
+
+	hosts := []labConnHost{
+		{Label: "a.app02", Host: "a.app02.lab.test"},
+		{Label: "b.app02", Host: "b.app02.lab.test"},
+		{Label: "g.wild", Host: labWildGRPC, GRPC: true},
+	}
+
+	refs, gw := r.gatewayRefs(t, routerGatewayPublic)
+	generation := gw.GetGeneration()
+
+	l := startLabConnLoad(t, envoy.https, routerTypeEnvoy, hosts, label)
+	writes := r.recordWrites(t, l.t0, []string{r.p.Namespace, ns})
+	_, stopMirror := startLabLoad(t, r.envoy, 200)
+
+	time.Sleep(5 * time.Second)
+
+	at := l.since()
+	cur.Data = map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key}
+	_, err = secrets.Update(r.ctx(), cur, am.UpdateOptions{})
+	require.NoError(t, err)
+
+	labStepLog(t, "shared replace: %s/cert-web-domains replaced in place at +%.3fs, %s to %s", ns, at.Seconds(), labLeafString(labLeaf(old)), labLeafString(labLeaf(cert)))
+
+	time.Sleep(20 * time.Second)
+
+	events := l.stop()
+	mirror := stopMirror()
+	ws := writes()
+
+	writeLabConnCSV(t, "shared_replace", events)
+	writeLabCSV(t, "shared_replace_mirror", mirror)
+
+	for i := range ws {
+		labStepLog(t, "shared replace write %s", ws[i].String())
+		require.NotEqual(t, "Gateway", ws[i].Kind, ws[i].String())
+		require.NotEqual(t, "ReferenceGrant", ws[i].Kind, ws[i].String())
+	}
+
+	after, gw := r.gatewayRefs(t, routerGatewayPublic)
+	labStepLog(t, "shared replace: Gateway %s generation %d before, %d after; certificateRefs %v before, %v after", routerGatewayPublic, generation, gw.GetGeneration(), refs, after)
+	require.Equal(t, refs, after)
+
+	labStepLog(t, "shared replace mirror load %s", mirror.Summary())
+	require.Empty(t, mirror.Failed(), mirror.Summary())
+
+	for i := range hosts {
+		h := &hosts[i]
+
+		want := []string{"old", "new"}
+		if h.GRPC {
+			want = []string{"wildcard"}
+		}
+
+		before := labConnAnalyze(events, h.Label, 0, at, want...)
+		post := labConnAnalyze(events, h.Label, at, time.Hour, want...)
+		labStepLog(t, "shared replace before %s", before.String())
+		labStepLog(t, "shared replace after %s", post.String())
+
+		for _, s := range []*labConnStats{&before, &post} {
+			require.Empty(t, s.Failed, s.String())
+			require.Empty(t, s.Wrong, s.String())
+			require.Empty(t, s.NotH2, s.String())
+		}
+
+		if h.GRPC {
+			continue
+		}
+
+		require.Zero(t, before.Certs["new"], before.String())
+
+		first, ok := post.First["new"]
+		require.True(t, ok, "no new connection to %s presented the new leaf: %s", h.Label, post.String())
+		require.Less(t, first-at, 30*time.Second, post.String())
+
+		lastOld, seen := post.Last["old"]
+		if seen {
+			require.Less(t, lastOld, first+5*time.Second, post.String())
+		}
+
+		labStepLog(t, "shared replace %s: first new connection with the new leaf %.3fs after the update, last with the old leaf %.3fs after it (seen %t); new connections of the long-lived clients after the update h1 %d h2 %d", h.Label, (first - at).Seconds(), (lastOld - at).Seconds(), seen, post.Conns["h1"], post.Conns["h2"])
+	}
+
+	nginx := net.JoinHostPort(r.nodes[0], strconv.Itoa(int(r.nodePorts["router"][1])))
+
+	for _, host := range []string{"a.app02.lab.test", "b.app02.lab.test"} {
+		var q labTLSResult
+
+		labEventually(t, time.Minute, time.Second, "nginx presents the new leaf for "+host, func() (bool, string) {
+			q = labTLSGet(nginx, host, host, "/")
+			return q.Err == "" && q.Status == 200 && q.presents(cert), q.String()
+		})
+
+		labStepLog(t, "shared replace nginx %s: %s", host, q.String())
+	}
+}
+
 func (r *labRack) requireCacheSynced(t *testing.T) {
 	t.Helper()
 
@@ -1509,11 +2425,13 @@ func (r *labRack) stepSwitchUnderLoad(t *testing.T) {
 
 	time.Sleep(10 * time.Second)
 	r.requireDefaultCertificateLines(t, "before migration=auto")
+	r.requireSharedClean(t, "before migration=auto")
 	r.setParams(t, "migration", routerMigrationAuto)
 
 	at := r.waitServing(t, labAll(routerTypeEnvoy), 3*time.Minute)
 	labStepLog(t, "switched %s after the parameter change", at.Sub(t0)-10*time.Second)
 	r.requireDefaultCertificateLines(t, "at the switch")
+	r.requireSharedClean(t, "at the switch")
 
 	r.checkProxyMin(t, "at the switch")
 
@@ -1550,6 +2468,7 @@ func (r *labRack) stepSwitchUnderLoad(t *testing.T) {
 
 	r.checkCertificateAfterSwitch(t)
 	r.checkDefaultCertificatesAfterSwitch(t)
+	r.checkSharedAfterSwitch(t)
 }
 
 func (r *labRack) requireDefaultCertificateLines(t *testing.T, when string) {
@@ -1841,6 +2760,304 @@ func (r *labRack) stepHold(t *testing.T) {
 	r.checkExpiring(t, expiring)
 	r.checkRenewal(t, expiring)
 	r.checkNotAccepted(t)
+	r.checkSharedMove(t)
+	r.checkSharedReplace(t)
+	r.checkSharedKept(t)
+}
+
+func (r *labRack) keptShared(t *testing.T, hosts map[string]string, present []string, refs []string) (bool, string) {
+	t.Helper()
+
+	gw, err := r.object("Gateway", r.p.Namespace, routerGatewayPublic)
+	if err != nil {
+		return false, err.Error()
+	}
+
+	got := labGatewayRefsOf(gw)
+	_, overlapping, resolved := labGatewayListener(gw, "https")
+	ok := slices.Equal(got, refs) && resolved
+	states := []string{fmt.Sprintf("Gateway generation %d refs %v resolved %t overlapping %q", gw.GetGeneration(), got, resolved, overlapping)}
+
+	for _, app := range present {
+		ns := r.p.AppNamespace(app)
+
+		_, lerr := r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, hosts[app]))
+		route, rerr := r.routeObject(ns, labKeptIngress+"-https")
+		if rerr != nil {
+			return false, fmt.Sprintf("%s: %v", hosts[app], rerr)
+		}
+
+		parents := labParents(route)
+		ok = ok && ae.IsNotFound(lerr) && slices.Equal(parents, []string{"Gateway/" + routerGatewayPublic + "/https"}) && r.routeAccepted(route)
+		states = append(states, fmt.Sprintf("%s: ListenerSet %v, route parents %v accepted %t", hosts[app], lerr, parents, r.routeAccepted(route)))
+	}
+
+	return ok, strings.Join(states, "; ")
+}
+
+func (r *labRack) checkSharedKept(t *testing.T) {
+	envoy := r.envoyVia()
+	hosts := map[string]string{"app11": "a." + labKeptDomain, "app16": "b." + labKeptDomain, "app05": "c." + labKeptDomain}
+
+	cert, key, err := labCertificate("*." + labKeptDomain)
+	require.NoError(t, err)
+
+	for _, app := range []string{"app05", "app11", "app16"} {
+		r.createSecretPEM(t, r.p.AppNamespace(app), labKeptCert, corev1.SecretTypeOpaque, cert, key)
+	}
+
+	app11 := r.p.AppNamespace("app11")
+	copyName := routerGatewayCertificateCopy(app11, labKeptCert)
+	ref := app11 + "/" + copyName
+	ls := listenerSetName(routerGatewayPublic, hosts["app11"])
+
+	labStepLog(t, "shared kept: Opaque Secret %s holding %s in %s, %s and %s", labKeptCert, labLeafString(labLeaf(cert)), r.p.AppNamespace("app05"), app11, r.p.AppNamespace("app16"))
+
+	before, _ := r.gatewayRefs(t, routerGatewayPublic)
+	with := slices.Concat(before[1:], []string{ref})
+	sort.Strings(with)
+	with = slices.Concat(before[:1], with)
+
+	add := func(app string) {
+		r.createPathIngress(t, r.p.AppNamespace(app), labKeptIngress, hosts[app], "/", "web", 8080, labKeptCert)
+	}
+
+	remove := func(app string) {
+		ns := r.p.AppNamespace(app)
+		require.NoError(t, r.p.Cluster.NetworkingV1().Ingresses(ns).Delete(r.ctx(), labKeptIngress, am.DeleteOptions{}))
+
+		labEventually(t, time.Minute, 200*time.Millisecond, "routes of "+hosts[app]+" deleted", func() (bool, string) {
+			_, err := r.routeObject(ns, labKeptIngress+"-https")
+			return ae.IsNotFound(err), fmt.Sprint(err)
+		})
+	}
+
+	generation := func() int64 {
+		_, gw := r.gatewayRefs(t, routerGatewayPublic)
+		return gw.GetGeneration()
+	}
+
+	add("app11")
+
+	labEventually(t, 2*time.Minute, time.Second, hosts["app11"]+" on its own ListenerSet", func() (bool, string) {
+		refs, _ := r.gatewayRefs(t, routerGatewayPublic)
+		u, err := r.object("ListenerSet", app11, ls)
+		if err != nil {
+			return false, err.Error()
+		}
+		_, _, programmed := labListenerConditions(u)
+		route, err := r.routeObject(app11, labKeptIngress+"-https")
+		if err != nil {
+			return false, err.Error()
+		}
+		return slices.Equal(refs, before) && slices.Equal(programmed, []string{"True"}) && slices.Equal(labParents(route), []string{"ListenerSet/" + ls + "/https"}) && r.routeAccepted(route), fmt.Sprintf("refs %v, ListenerSet programmed %v, route parents %v", refs, programmed, labParents(route))
+	})
+
+	labStepLog(t, "shared kept: %s alone on its ListenerSet %s/%s, Gateway refs %v", hosts["app11"], app11, ls, before)
+
+	label := r.sharedCertificateLabel(t, map[string][]byte{"kept": cert})
+	load := []labConnHost{{Label: "a.kept", Host: hosts["app11"]}, {Label: "a.wild", Host: labWildHTTP}, {Label: "g.wild", Host: labWildGRPC, GRPC: true}}
+	wants := map[string]string{"a.kept": "kept", "a.wild": "wildcard", "g.wild": "wildcard"}
+	namespaces := []string{r.p.Namespace, r.p.AppNamespace("app05"), app11, r.p.AppNamespace("app16")}
+
+	l := startLabConnLoad(t, envoy.https, routerTypeEnvoy, load, label)
+	writes := r.recordWrites(t, l.t0, namespaces)
+	_, stopMirror := startLabLoad(t, r.envoy, 200)
+
+	time.Sleep(5 * time.Second)
+
+	shared := l.since()
+	add("app16")
+
+	labEventually(t, time.Minute, 200*time.Millisecond, hosts["app11"]+" and "+hosts["app16"]+" on the Gateway https listener", func() (bool, string) {
+		return r.keptShared(t, hosts, []string{"app11", "app16"}, with)
+	})
+
+	sharedDone := l.since()
+	labStepLog(t, "shared kept: Ingress %s/%s for %s created at +%.3fs; %s and %s on the Gateway https listener %s later, Gateway generation %d refs %v", r.p.AppNamespace("app16"), labKeptIngress, hosts["app16"], shared.Seconds(), hosts["app11"], hosts["app16"], (sharedDone - shared).Round(100*time.Millisecond), generation(), with)
+
+	r.checkGrants(t, "with the kept certificate shared", "app02", "app08", "app11", "app14", "app20")
+
+	labPokeAt(l, sharedDone+5*time.Second, sharedDone+10*time.Second)
+	time.Sleep(time.Until(l.t0.Add(sharedDone + 15*time.Second)))
+
+	g0 := generation()
+	joined := l.since()
+	add("app05")
+
+	labEventually(t, time.Minute, 200*time.Millisecond, hosts["app05"]+" on the Gateway https listener", func() (bool, string) {
+		return r.keptShared(t, hosts, []string{"app11", "app16", "app05"}, with)
+	})
+
+	joinDone := l.since()
+
+	labPokeAt(l, joinDone+5*time.Second, joinDone+15*time.Second)
+	time.Sleep(time.Until(l.t0.Add(joinDone + 17*time.Second)))
+
+	require.Equal(t, g0, generation(), "Gateway generation when a hostname in another namespace started using the shared wildcard")
+	r.checkGrants(t, "after a hostname in another namespace joined", "app02", "app08", "app11", "app14", "app20")
+
+	_, err = r.p.Cluster.CoreV1().Secrets(r.p.AppNamespace("app05")).Get(r.ctx(), routerGatewayCertificateCopy(r.p.AppNamespace("app05"), labKeptCert), am.GetOptions{})
+	labStepLog(t, "shared kept: Ingress %s/%s for %s created at +%.3fs, on the Gateway https listener %s later; Gateway generation %d before and after, refs %v; copy in %s: %v", r.p.AppNamespace("app05"), labKeptIngress, hosts["app05"], joined.Seconds(), (joinDone - joined).Round(100*time.Millisecond), g0, with, r.p.AppNamespace("app05"), err)
+
+	left := l.since()
+	remove("app05")
+
+	labEventually(t, time.Minute, 200*time.Millisecond, hosts["app11"]+" and "+hosts["app16"]+" kept on the Gateway https listener", func() (bool, string) {
+		return r.keptShared(t, hosts, []string{"app11", "app16"}, with)
+	})
+
+	leftDone := l.since()
+
+	labPokeAt(l, leftDone+5*time.Second)
+	time.Sleep(time.Until(l.t0.Add(leftDone + 10*time.Second)))
+
+	deleted := l.since()
+	remove("app16")
+
+	labEventually(t, time.Minute, 200*time.Millisecond, hosts["app11"]+" kept on the Gateway https listener", func() (bool, string) {
+		return r.keptShared(t, hosts, []string{"app11"}, with)
+	})
+
+	deletedDone := l.since()
+
+	labPokeAt(l, deletedDone+5*time.Second, deletedDone+15*time.Second)
+	time.Sleep(time.Until(l.t0.Add(deletedDone + 17*time.Second)))
+
+	g1 := generation()
+	_, lerr := r.object("ListenerSet", app11, ls)
+	labStepLog(t, "shared kept: Ingress %s/%s for %s deleted at +%.3fs; %s still on the Gateway https listener %s later, Gateway generation %d before and %d after, ListenerSet %s: %v", r.p.AppNamespace("app16"), labKeptIngress, hosts["app16"], deleted.Seconds(), hosts["app11"], (deletedDone - deleted).Round(100*time.Millisecond), g0, g1, ls, lerr)
+
+	require.Equal(t, g0, g1, "Gateway generation when the Ingress that made the wildcard shared was deleted")
+	require.True(t, ae.IsNotFound(lerr), "ListenerSet %s: %v", ls, lerr)
+
+	events := l.stop()
+	mirror := stopMirror()
+	ws := writes()
+
+	writeLabConnCSV(t, "shared_kept", events)
+	writeLabCSV(t, "shared_kept_mirror", mirror)
+
+	for i := range ws {
+		labStepLog(t, "shared kept write %s", ws[i].String())
+	}
+
+	at := labWriteIndex(ws, joined, func(w *labWrite) bool {
+		return w.Kind == "Gateway" || w.Kind == "ListenerSet" || w.Kind == "ReferenceGrant"
+	})
+	if at >= 0 {
+		require.Failf(t, "write while the wildcard stays shared", "%s", ws[at].String())
+	}
+
+	labStepLog(t, "shared kept mirror load %s", mirror.Summary())
+	require.Empty(t, mirror.Failed(), mirror.Summary())
+
+	windows := []struct {
+		name     string
+		from, to time.Duration
+		quiet    bool
+	}{
+		{"before", 0, shared, false},
+		{"the certificate becomes shared", shared, joined, false},
+		{"another namespace joins", joined, left, true},
+		{"the joining hostname removed", left, deleted, false},
+		{"the Ingress that made it shared deleted", deleted, time.Hour, false},
+	}
+
+	for i := range load {
+		h := &load[i]
+
+		for _, w := range windows {
+			s := labConnAnalyze(events, h.Label, w.from, w.to, wants[h.Label])
+			labStepLog(t, "shared kept %s %s", w.name, s.String())
+
+			require.Positive(t, s.Sent, "%s %s", w.name, h.Label)
+			require.Empty(t, s.Failed, "%s %s", w.name, s.String())
+			require.Empty(t, s.Wrong, "%s %s", w.name, s.String())
+			require.Empty(t, s.NotH2, "%s %s", w.name, s.String())
+			if w.from > 0 {
+				require.Positive(t, s.Idle, "%s: no idle connection used: %s", w.name, s.String())
+			}
+			if w.quiet {
+				require.Zero(t, s.closed(), "%s: connections closed: %s", w.name, s.String())
+			}
+		}
+	}
+
+	others := []labConnHost{{Label: "a.wild", Host: labWildHTTP}, {Label: "g.wild", Host: labWildGRPC, GRPC: true}}
+
+	l = startLabConnLoad(t, envoy.https, routerTypeEnvoy, others, label)
+	writes = r.recordWrites(t, l.t0, namespaces)
+	_, stopMirror = startLabLoad(t, r.envoy, 200)
+
+	time.Sleep(5 * time.Second)
+
+	last := l.since()
+	remove("app11")
+
+	labEventually(t, time.Minute, 200*time.Millisecond, ref+" leaves the Gateway https listener", func() (bool, string) {
+		refs, _ := r.gatewayRefs(t, routerGatewayPublic)
+		return slices.Equal(refs, before), fmt.Sprintf("refs %v", refs)
+	})
+
+	gone := l.since()
+
+	r.checkGrants(t, "after the last hostname using the kept certificate was deleted", "app02", "app08", "app14", "app20")
+
+	labEventually(t, time.Minute, 200*time.Millisecond, "copy "+ref+" deleted", func() (bool, string) {
+		_, err := r.p.Cluster.CoreV1().Secrets(app11).Get(r.ctx(), copyName, am.GetOptions{})
+		return ae.IsNotFound(err), fmt.Sprint(err)
+	})
+
+	copied := l.since()
+
+	labPokeAt(l, gone+5*time.Second, gone+15*time.Second)
+	time.Sleep(time.Until(l.t0.Add(gone + 17*time.Second)))
+
+	events = l.stop()
+	mirror = stopMirror()
+	ws = writes()
+
+	writeLabConnCSV(t, "shared_kept_last", events)
+	writeLabCSV(t, "shared_kept_last_mirror", mirror)
+
+	for i := range ws {
+		labStepLog(t, "shared kept last write %s", ws[i].String())
+	}
+
+	gwAt := labWriteIndex(ws, last, func(w *labWrite) bool {
+		return w.Kind == "Gateway" && !slices.Contains(w.Detail, ref)
+	})
+	grantAt := labWriteIndex(ws, last, func(w *labWrite) bool {
+		return w.Kind == "ReferenceGrant" && strings.HasPrefix(w.Key, app11+"/") && w.Type == string(watch.Deleted)
+	})
+	require.GreaterOrEqual(t, gwAt, 0, "no Gateway write dropping %s", ref)
+	require.GreaterOrEqual(t, grantAt, 0, "no ReferenceGrant delete in %s", app11)
+
+	labStepLog(t, "shared kept: Ingress %s/%s for %s, the last hostname using the certificate, deleted at +%.3fs; Gateway write dropping %s %.3fs later, ReferenceGrant %s deleted %.3fs later, copy gone %s later", app11, labKeptIngress, hosts["app11"], last.Seconds(), ref, (ws[gwAt].At - last).Seconds(), ws[grantAt].Key, (ws[grantAt].At - last).Seconds(), (copied - last).Round(100*time.Millisecond))
+
+	require.Less(t, ws[gwAt].At-last, 30*time.Second)
+	require.Less(t, ws[grantAt].At-last, 30*time.Second)
+
+	labStepLog(t, "shared kept last mirror load %s", mirror.Summary())
+	require.Empty(t, mirror.Failed(), mirror.Summary())
+
+	for i := range others {
+		h := &others[i]
+
+		s := labConnAnalyze(events, h.Label, last, time.Hour, "wildcard")
+		labStepLog(t, "shared kept last hostname deleted %s", s.String())
+
+		require.Positive(t, s.Sent, h.Label)
+		require.Positive(t, s.Idle, s.String())
+		require.Empty(t, s.Failed, s.String())
+		require.Empty(t, s.Wrong, s.String())
+		require.Empty(t, s.NotH2, s.String())
+	}
+
+	for _, app := range []string{"app05", "app11", "app16"} {
+		require.NoError(t, r.p.Cluster.CoreV1().Secrets(r.p.AppNamespace(app)).Delete(r.ctx(), labKeptCert, am.DeleteOptions{}))
+	}
 }
 
 type labExpiringCase struct {
@@ -2854,13 +4071,23 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 	chain := r.createChainFixture(t)
 	r.waitAvailable(t, 3*time.Minute)
 
-	labEventually(t, 3*time.Minute, 2*time.Second, "blocked lines for app09/web, app03/blocked and app03/chain", func() (bool, string) {
+	labEventually(t, 3*time.Minute, 2*time.Second, "blocked lines for app03/blocked and app03/chain, app09 on the Gateway https listener", func() (bool, string) {
 		sr := r.status(t)
-		grpc, annotation := labBlockedLines(sr)
-		return grpc && annotation && slices.Contains(sr.Blocked, chain.status()), labStatusString(sr)
+		_, annotation := labBlockedLines(sr)
+		shared, state := r.app09Shared(t)
+		return annotation && slices.Contains(sr.Blocked, chain.status()) && shared, labStatusString(sr) + "; " + state
 	})
 
-	labStepLog(t, "blocked: status under hold %s", labStatusString(r.status(t)))
+	sr := r.status(t)
+	_, state := r.app09Shared(t)
+	labStepLog(t, "blocked: status under hold %s", labStatusString(sr))
+	labStepLog(t, "blocked: app09 %s", state)
+
+	grpc, _ := labBlockedLines(sr)
+	require.False(t, grpc, labStatusString(sr))
+	require.Empty(t, labLinesFor(sr, "app09/"), labStatusString(sr))
+
+	r.checkGrants(t, "with app09", "app02", "app08", "app09", "app14", "app20")
 
 	r.checkChain(t, &chain)
 
@@ -2877,9 +4104,9 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 		time.Sleep(2 * time.Second)
 	}
 
-	sr := r.status(t)
+	sr = r.status(t)
 	grpc, annotation := labBlockedLines(sr)
-	require.True(t, grpc && annotation, labStatusString(sr))
+	require.True(t, !grpc && annotation, labStatusString(sr))
 	require.Contains(t, sr.Blocked, chain.status(), labStatusString(sr))
 	public := labGateway(sr, "public")
 	require.NotNil(t, public, labStatusString(sr))
@@ -2900,7 +4127,7 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 
 	sr = r.status(t)
 	grpc, annotation = labBlockedLines(sr)
-	require.True(t, grpc && annotation, labStatusString(sr))
+	require.True(t, !grpc && annotation, labStatusString(sr))
 	labStepLog(t, "blocked: status under force %s", labStatusString(sr))
 
 	router := r.nodePorts["router"]
@@ -2974,6 +4201,16 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 		}
 	}
 
+	app09Cert := r.secretCert(t, r.p.AppNamespace("app09"), "cert-web-domains")
+
+	for _, host := range []string{"a.app09.lab.test", "b.app09.lab.test"} {
+		res := labH2Check(httpsAddr, host, true)
+		labStepLog(t, "blocked: app09 grpc via %s https://%s/: %s", httpsAddr, host, res.String())
+		require.True(t, res.ok(routerTypeEnvoy, true), "%s: %s", host, res.String())
+		require.NotNil(t, res.Leaf, host)
+		require.Equal(t, labLeaf(app09Cert).Raw, res.Leaf.Raw, host)
+	}
+
 	r.setParams(t, "type", routerTypeNginx, "migration", routerMigrationAuto)
 
 	require.NoError(t, r.p.Cluster.NetworkingV1().Ingresses(r.p.AppNamespace("app03")).Delete(r.ctx(), "blocked", am.DeleteOptions{}))
@@ -2984,6 +4221,40 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 	labStepLog(t, "blocked: back on nginx, status %s", labStatusString(r.status(t)))
 
 	return observed
+}
+
+func (r *labRack) app09Shared(t *testing.T) (bool, string) {
+	t.Helper()
+
+	ns := r.p.AppNamespace("app09")
+	ref := ns + "/cert-web-domains"
+
+	gw, err := r.object("Gateway", r.p.Namespace, routerGatewayPublic)
+	if err != nil {
+		return false, err.Error()
+	}
+
+	refs := labGatewayRefsOf(gw)
+	_, overlapping, resolved := labGatewayListener(gw, "https")
+	ok := slices.Contains(refs, ref) && resolved && len(labOverlappingCertificates(overlapping)) == 0
+	states := []string{fmt.Sprintf("Gateway refs %v resolved %t overlapping %q", refs, resolved, overlapping)}
+
+	route, err := r.routeObject(ns, "web-https")
+	if err != nil {
+		return false, err.Error()
+	}
+
+	hostnames, _, _ := unstructured.NestedStringSlice(route.Object, "spec", "hostnames")
+	ok = ok && route.GetKind() == "GRPCRoute" && slices.Contains(labParents(route), "Gateway/"+routerGatewayPublic+"/https") && r.routeAccepted(route)
+	states = append(states, fmt.Sprintf("%s %s parents %v hostnames %v accepted %t", route.GetKind(), route.GetName(), labParents(route), hostnames, r.routeAccepted(route)))
+
+	for _, host := range []string{"a.app09.lab.test", "b.app09.lab.test"} {
+		_, err := r.object("ListenerSet", ns, listenerSetName(routerGatewayPublic, host))
+		ok = ok && ae.IsNotFound(err) && slices.Contains(hostnames, host)
+		states = append(states, fmt.Sprintf("ListenerSet for %s: %v", host, err))
+	}
+
+	return ok, strings.Join(states, "; ")
 }
 
 type labChainCase struct {
@@ -3165,10 +4436,19 @@ func (r *labRack) uninstallLeft(t *testing.T) []string {
 	require.NoError(t, err)
 
 	for i := range leases.Items {
-		switch leases.Items[i].Name {
+		l := &leases.Items[i]
+
+		switch l.Name {
 		case routerGatewayLeaseName, "ingress-nginx-leader", "ingress-nginx-internal-leader":
 		default:
-			left = append(left, "Lease "+leases.Items[i].Name)
+			holder, renewed := "", ""
+			if l.Spec.HolderIdentity != nil {
+				holder = *l.Spec.HolderIdentity
+			}
+			if l.Spec.RenewTime != nil {
+				renewed = l.Spec.RenewTime.UTC().Format(time.RFC3339Nano)
+			}
+			left = append(left, fmt.Sprintf("Lease %s (holder %q, created %s, renewed %s)", l.Name, holder, l.CreationTimestamp.UTC().Format(time.RFC3339), renewed))
 		}
 	}
 
@@ -3181,6 +4461,10 @@ func (r *labRack) stepUninstall(t *testing.T, observed time.Time) {
 	for _, name := range []string{labMirrorPublic, labMirrorInternal} {
 		require.NoError(t, r.p.Cluster.CoreV1().Services(r.p.Namespace).Delete(r.ctx(), name, am.DeleteOptions{}))
 	}
+
+	grants := r.referenceGrants(t)
+	labStepLog(t, "uninstall: ReferenceGrants before %v", grants)
+	require.NotEmpty(t, grants)
 
 	_, stop := startLabLoad(t, r.targets, 200)
 
@@ -3210,6 +4494,10 @@ func (r *labRack) stepUninstall(t *testing.T, observed time.Time) {
 	labStepLog(t, "uninstall %s", res.TargetSummary("http", r.apps["app05"]))
 
 	require.Empty(t, left)
+
+	grants = r.referenceGrants(t)
+	labStepLog(t, "uninstall: ReferenceGrants after %v", grants)
+	require.Empty(t, grants)
 
 	crds, err := r.dyn.Resource(labCRDGVR).List(r.ctx(), am.ListOptions{LabelSelector: routerGatewayLabel + "=" + routerGatewayCRDLabelValue})
 	require.NoError(t, err)

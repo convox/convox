@@ -6,8 +6,10 @@ import (
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	crand "crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"maps"
@@ -272,13 +274,13 @@ func TestRouterGatewayCertificateCopyName(t *testing.T) {
 
 func TestTranslateCertificateSecretTypes(t *testing.T) {
 	cert := certTestValid(t, "typed.example.com", "untyped.example.com", "opaque.example.com", "nokey.example.com", "emptykey.example.com")
-	both := certTestData(cert)
+	untyped := certTestValid(t, "untyped.example.com")
 
 	st := newRouterGatewayState(passTestNow)
 	st.secrets = certTestStore(t,
-		certTestSecret("rack-myapp", "typed", "1", corev1.SecretTypeTLS, both),
-		certTestSecret("rack-myapp", "untyped", "2", "", map[string]string{corev1.TLSCertKey: cert.crt, corev1.TLSPrivateKeyKey: cert.pem, "ca.crt": "ca"}),
-		certTestSecret("rack-myapp", "opaque", "3", corev1.SecretTypeOpaque, both),
+		certTestSecret("rack-myapp", "typed", "1", corev1.SecretTypeTLS, certTestData(certTestValid(t, "typed.example.com"))),
+		certTestSecret("rack-myapp", "untyped", "2", "", map[string]string{corev1.TLSCertKey: untyped.crt, corev1.TLSPrivateKeyKey: untyped.pem, "ca.crt": "ca"}),
+		certTestSecret("rack-myapp", "opaque", "3", corev1.SecretTypeOpaque, certTestData(certTestValid(t, "opaque.example.com"))),
 		certTestSecret("rack-myapp", "nokey", "4", "", map[string]string{corev1.TLSCertKey: cert.crt}),
 		certTestSecret("rack-myapp", "emptykey", "5", "", map[string]string{corev1.TLSCertKey: cert.crt, corev1.TLSPrivateKeyKey: ""}),
 	)
@@ -757,6 +759,33 @@ func certTestRecord(t *testing.T, crt, key string) *gatewayCertificate {
 	return routerSecretCertificate(s)
 }
 
+func certTestFingerprint(p *certTestPair) string {
+	sum := sha256.Sum256(p.cert.Raw)
+	return hex.EncodeToString(sum[:])
+}
+
+func TestRouterGatewaySecretTransformFingerprint(t *testing.T) {
+	root := certTestIssue(t, nil, passTestNow.Add(-72*time.Hour), passTestNow.AddDate(5, 0, 0), "root")
+	intermediate := certTestIssue(t, root, passTestNow.Add(-48*time.Hour), passTestNow.AddDate(2, 0, 0), "intermediate")
+	leaf := certTestIssue(t, intermediate, passTestNow.Add(-24*time.Hour), passTestNow.AddDate(1, 0, 0), "web.example.com", "web.example.com")
+	same := certTestIssue(t, intermediate, passTestNow.Add(-24*time.Hour), passTestNow.AddDate(1, 0, 0), "web.example.com", "web.example.com")
+
+	alone := certTestRecord(t, leaf.crt, leaf.pem)
+	chained := certTestRecord(t, leaf.crt+intermediate.crt+root.crt, leaf.pem)
+
+	require.Len(t, alone.Fingerprint, 64)
+	require.Equal(t, certTestFingerprint(leaf), alone.Fingerprint)
+	require.Equal(t, alone.Fingerprint, chained.Fingerprint)
+	require.NotEqual(t, alone.Fingerprint, certTestRecord(t, same.crt, same.pem).Fingerprint)
+	require.Empty(t, certTestRecord(t, leaf.crt, same.pem).Fingerprint)
+
+	obj, err := routerGatewaySecretTransform(certTestSecret("rack-myapp", "my-cert", "1", corev1.SecretTypeTLS, certTestData(leaf)))
+	require.NoError(t, err)
+	s, ok := obj.(*corev1.Secret)
+	require.True(t, ok)
+	require.Contains(t, s.Annotations[routerGatewayCertificateRecord], `"fingerprint":"`+alone.Fingerprint+`"`)
+}
+
 func TestRouterGatewaySecretTransformRecordsCertificate(t *testing.T) {
 	year := passTestNow.AddDate(1, 0, 0)
 
@@ -783,7 +812,7 @@ func TestRouterGatewaySecretTransformRecordsCertificate(t *testing.T) {
 	legacyEncrypted := block("EC PRIVATE KEY", []byte("encrypted bytes"), map[string]string{"Proc-Type": "4,ENCRYPTED", "DEK-Info": "AES-256-CBC,00112233445566778899AABBCCDDEEFF"})
 
 	window := func(p *certTestPair, names ...string) *gatewayCertificate {
-		return &gatewayCertificate{Valid: true, NotBefore: p.cert.NotBefore, NotAfter: p.cert.NotAfter, Names: names}
+		return &gatewayCertificate{Valid: true, NotBefore: p.cert.NotBefore, NotAfter: p.cert.NotAfter, Names: names, Fingerprint: certTestFingerprint(p)}
 	}
 
 	for _, tt := range []struct {
@@ -797,10 +826,10 @@ func TestRouterGatewaySecretTransformRecordsCertificate(t *testing.T) {
 		{"text around the blocks", "leaf\n" + valid.crt + "trailing", valid.pem, window(valid, "web.example.com", "*.web.example.com")},
 		{"expired leaf", expired.crt, expired.pem, window(expired, "web.example.com")},
 		{"not yet valid", future.crt, future.pem, window(future, "web.example.com")},
-		{"expired intermediate", leaf.crt + intermediate.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: intermediate.cert.NotBefore, ChainNotAfter: intermediate.cert.NotAfter, Names: []string{"web.example.com"}}},
-		{"intermediate not yet valid", leaf.crt + pending.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: pending.cert.NotBefore, ChainNotAfter: pending.cert.NotAfter, Names: []string{"web.example.com"}}},
-		{"expired root after a current intermediate", leaf.crt + current.crt + expiredRoot.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: current.cert.NotBefore, ChainNotAfter: expiredRoot.cert.NotAfter, Names: []string{"web.example.com"}}},
-		{"common name only", commonName.crt, commonName.pem, &gatewayCertificate{Valid: true, NotBefore: commonName.cert.NotBefore, NotAfter: commonName.cert.NotAfter, CommonName: "web.example.com"}},
+		{"expired intermediate", leaf.crt + intermediate.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: intermediate.cert.NotBefore, ChainNotAfter: intermediate.cert.NotAfter, Names: []string{"web.example.com"}, Fingerprint: certTestFingerprint(leaf)}},
+		{"intermediate not yet valid", leaf.crt + pending.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: pending.cert.NotBefore, ChainNotAfter: pending.cert.NotAfter, Names: []string{"web.example.com"}, Fingerprint: certTestFingerprint(leaf)}},
+		{"expired root after a current intermediate", leaf.crt + current.crt + expiredRoot.crt, leaf.pem, &gatewayCertificate{Valid: true, NotBefore: leaf.cert.NotBefore, NotAfter: leaf.cert.NotAfter, ChainNotBefore: current.cert.NotBefore, ChainNotAfter: expiredRoot.cert.NotAfter, Names: []string{"web.example.com"}, Fingerprint: certTestFingerprint(leaf)}},
+		{"common name only", commonName.crt, commonName.pem, &gatewayCertificate{Valid: true, NotBefore: commonName.cert.NotBefore, NotAfter: commonName.cert.NotAfter, CommonName: "web.example.com", Fingerprint: certTestFingerprint(commonName)}},
 		{"garbage", "not a certificate", valid.pem, &gatewayCertificate{}},
 		{"key block in tls.crt", valid.pem, valid.pem, &gatewayCertificate{}},
 		{"key block after the certificate", valid.crt + valid.pem, valid.pem, &gatewayCertificate{}},
@@ -831,7 +860,7 @@ func TestRouterGatewaySecretTransformCertificateRecordIsKept(t *testing.T) {
 	require.True(t, ok)
 	once := s.DeepCopy()
 
-	require.Equal(t, &gatewayCertificate{Valid: true, NotBefore: cert.cert.NotBefore, NotAfter: cert.cert.NotAfter, Names: []string{"web.example.com"}}, routerSecretCertificate(once))
+	require.Equal(t, &gatewayCertificate{Valid: true, NotBefore: cert.cert.NotBefore, NotAfter: cert.cert.NotAfter, Names: []string{"web.example.com"}, Fingerprint: certTestFingerprint(cert)}, routerSecretCertificate(once))
 	require.Len(t, once.Annotations, 2)
 	for _, line := range strings.Split(strings.TrimSpace(cert.pem), "\n") {
 		for _, v := range once.Annotations {

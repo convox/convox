@@ -38,6 +38,7 @@ type gatewayCertificate struct {
 	ChainNotAfter  time.Time `json:"chainNotAfter,omitzero"`
 	Names          []string  `json:"names,omitempty"`
 	CommonName     string    `json:"commonName,omitempty"`
+	Fingerprint    string    `json:"fingerprint,omitempty"`
 }
 
 type gatewayCertificateUse int
@@ -146,8 +147,10 @@ type ingressResult struct {
 }
 
 type gatewayPlan struct {
-	Objects   []*unstructured.Unstructured
-	Ingresses []ingressResult
+	Objects      []*unstructured.Unstructured
+	Ingresses    []ingressResult
+	Certificates map[string][]gatewaySecretRef
+	Shared       map[string]string
 }
 
 func ingressGateway(ing *networkingv1.Ingress) string {
@@ -391,6 +394,7 @@ type gatewayHost struct {
 	Copy                                string
 	Missing                             string
 	Default                             bool
+	Shared                              bool
 }
 
 func (h *gatewayHost) hasTLS() bool {
@@ -549,7 +553,7 @@ func sortedIngresses(ings []*networkingv1.Ingress) []*networkingv1.Ingress {
 
 const routerACMEPath = "/.well-known/acme-challenge"
 
-var gatewayObjectKinds = []string{"Backend", "BackendTrafficPolicy", "SecurityPolicy", "ListenerSet", "HTTPRoute", "GRPCRoute"}
+var gatewayObjectKinds = []string{"ReferenceGrant", "Backend", "BackendTrafficPolicy", "SecurityPolicy", "ListenerSet", "HTTPRoute", "GRPCRoute"}
 
 type gatewayPathMatch struct {
 	Type, Value string
@@ -579,25 +583,48 @@ type gatewayPlanBuilder struct {
 }
 
 func translateIngresses(ings []*networkingv1.Ingress, env gatewayEnv) gatewayPlan {
+	plan, _ := translateIngressesShared(ings, env, gatewaySharedInput{})
+	return plan
+}
+
+func translateIngressesShared(ings []*networkingv1.Ingress, env gatewayEnv, in gatewaySharedInput) (gatewayPlan, []gatewaySharedGroup) {
 	sorted := sortedIngresses(ings)
 	hosts, hostBlocked := gatewayHostnames(sorted, env)
 
 	b := &gatewayPlanBuilder{env: env, hosts: hosts, paths: map[string]string{}, objects: map[string]*unstructured.Unstructured{}}
 	plan := gatewayPlan{}
 
+	var groups []gatewaySharedGroup
+	plan.Certificates, groups = gatewaySharedCertificates(sorted, hosts, env, in)
+
 	for _, ing := range sorted {
 		plan.Ingresses = append(plan.Ingresses, b.ingress(ing, hostBlocked[ingressKey(ing)]))
 	}
 
-	for _, h := range hosts {
-		if h.Secret != "" {
+	for key, h := range hosts {
+		switch {
+		case h.Shared:
+			if plan.Shared == nil {
+				plan.Shared = map[string]string{}
+			}
+			plan.Shared[key] = h.Owner
+		case h.Secret != "":
 			b.listenerSet(h)
+		}
+	}
+
+	for gw, refs := range plan.Certificates {
+		b.referenceGrants(gw, slices.Concat(refs, in.Stored[gw]))
+	}
+	for gw, refs := range in.Stored {
+		if _, ok := plan.Certificates[gw]; !ok {
+			b.referenceGrants(gw, refs)
 		}
 	}
 
 	plan.Objects = b.sortedObjects()
 
-	return plan
+	return plan, groups
 }
 
 func (b *gatewayPlanBuilder) ingress(ing *networkingv1.Ingress, hostBlocked []string) ingressResult {
@@ -932,7 +959,7 @@ func (b *gatewayPlanBuilder) route(ing *networkingv1.Ingress, gw string, setting
 	case "https":
 		bare := false
 		for _, host := range hosts {
-			if b.hosts[gw+"/"+host].Secret == "" {
+			if h := b.hosts[gw+"/"+host]; h.Secret == "" || h.Shared {
 				bare = true
 				continue
 			}
@@ -1148,6 +1175,39 @@ func (b *gatewayPlanBuilder) listenerSet(h *gatewayHost) {
 			},
 		}},
 	}))
+}
+
+func (b *gatewayPlanBuilder) referenceGrants(gw string, refs []gatewaySecretRef) {
+	names := map[string][]string{}
+	for _, ref := range refs {
+		if ref.Namespace != b.env.RackNamespace {
+			names[ref.Namespace] = append(names[ref.Namespace], ref.Name)
+		}
+	}
+
+	for ns, list := range names {
+		for i, chunk := range slices.Collect(slices.Chunk(sortedUnique(list), gatewayGrantNames)) {
+			to := []interface{}{}
+			for _, name := range chunk {
+				to = append(to, map[string]interface{}{"group": "", "kind": "Secret", "name": name})
+			}
+
+			b.add(gatewayObject(gatewayAPIVersion, "ReferenceGrant", ns, gatewayGrantName(gw, ns, i), gw, "", map[string]interface{}{
+				"from": []interface{}{map[string]interface{}{"group": "gateway.networking.k8s.io", "kind": "Gateway", "namespace": b.env.RackNamespace}},
+				"to":   to,
+			}))
+		}
+	}
+}
+
+func gatewayGrantName(gw, ns string, i int) string {
+	if i == 0 {
+		return gatewayObjectName(gw, ns+"/"+gw, "certificates")
+	}
+
+	n := strconv.Itoa(i + 1)
+
+	return gatewayObjectName(gw, ns+"/"+gw+"/"+n, "certificates-"+n)
 }
 
 func gatewayObject(apiVersion, kind, namespace, name, gateway, ingress string, spec map[string]interface{}) *unstructured.Unstructured {

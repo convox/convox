@@ -102,6 +102,7 @@ type labApp struct {
 	LoadHost         bool
 	NoRackCert       bool
 	CertificateHosts []string
+	Wildcard         bool
 }
 
 type labRack struct {
@@ -119,6 +120,9 @@ type labRack struct {
 	envoy      []labTarget
 	namespaces []string
 	upperCase  map[string]map[string]string
+
+	wildcard    string
+	wildcardPEM []byte
 
 	stopController func()
 
@@ -228,6 +232,13 @@ func labApps(domain string) []labApp {
 			Secrets: map[string][]string{"cert-web-domains": {"d.app16.lab.test"}}},
 		{Name: "app17", Image: "eglab/backend:2", Port: 8080, Target: 8080, CertificateHosts: []string{labCoveredHost},
 			Service: web(manifest.Service{Tls: manifest.ServiceTls{Redirect: true}, Domains: manifest.ServiceDomains{labCoveredHost}, Certificate: manifest.Certificate{Id: labCoveredCertificate}})},
+		{Name: "app18", Image: "eglab/backend:2", Port: 8080, Target: 8080, Wildcard: true,
+			Service: web(manifest.Service{Tls: manifest.ServiceTls{Redirect: true}, Domains: manifest.ServiceDomains{labWildHTTP}})},
+		{Name: "app19", Image: "eglab/labsrv:2", Port: 50051, Target: 9000, Wildcard: true,
+			Service: web(manifest.Service{Port: manifest.ServicePortScheme{Port: 50051, Scheme: "grpc"}, Tls: manifest.ServiceTls{Redirect: true}, Domains: manifest.ServiceDomains{labWildGRPC}})},
+		{Name: "app20", Image: "eglab/backend:2", Port: 8080, Target: 8080,
+			Service: web(manifest.Service{Tls: manifest.ServiceTls{Redirect: true}, Domains: manifest.ServiceDomains{labWildExact}}),
+			Secrets: map[string][]string{"cert-web": {host("app20")}, "cert-web-domains": {labWildExact}}},
 	}
 }
 
@@ -248,6 +259,15 @@ const (
 	labExpiringCert       = "cert-expiring"
 	labChain              = "chain"
 	labChainCert          = "cert-chain"
+	labWildDomain         = "wild.lab.test"
+	labWildHTTP           = "a.wild.lab.test"
+	labWildGRPC           = "g.wild.lab.test"
+	labWildExact          = "c.wild.lab.test"
+	labMoveCert           = "cert-move"
+	labMoveIngress        = "move"
+	labKeptDomain         = "kept.lab.test"
+	labKeptIngress        = "kept"
+	labKeptCert           = "cert-kept"
 )
 
 const labFixtureObjects = `
@@ -396,6 +416,7 @@ func (r *labRack) createFixtures(t *testing.T) {
 	outside := r.outsideHosts()
 
 	r.createTLSSecret(t, r.p.AppNamespace("app07"), labOutsideSecret, outside[0])
+	r.createTLSSecret(t, r.p.AppNamespace("app14"), labMoveCert, "*.app08."+r.p.Domain, "*.app14."+r.p.Domain)
 	r.createCertificateFixtures(t)
 
 	r.create(t, r.render(t, labFixtureObjects, map[string]interface{}{
@@ -474,25 +495,41 @@ func (r *labRack) createPathIngress(t *testing.T, ns, name, host, path, service 
 func (r *labRack) createAppCertificate(t *testing.T, a *labApp) {
 	t.Helper()
 
-	hosts := labHosts(a, r.p.Domain)
-	if len(a.CertificateHosts) > 0 {
-		hosts = a.CertificateHosts
+	if !a.Wildcard {
+		hosts := labHosts(a, r.p.Domain)
+		if len(a.CertificateHosts) > 0 {
+			hosts = a.CertificateHosts
+		}
+
+		cert, key, err := labCertificate(hosts...)
+		require.NoError(t, err)
+
+		_, err = r.p.Cluster.CoreV1().Secrets(r.p.Namespace).Create(r.ctx(), &corev1.Secret{
+			ObjectMeta: am.ObjectMeta{Name: a.Service.Certificate.Id, Namespace: r.p.Namespace, Labels: map[string]string{"system": "convox", "type": "certificate"}},
+			Type:       corev1.SecretTypeTLS,
+			Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
+		}, am.CreateOptions{})
+		require.NoError(t, err)
 	}
-
-	cert, key, err := labCertificate(hosts...)
-	require.NoError(t, err)
-
-	_, err = r.p.Cluster.CoreV1().Secrets(r.p.Namespace).Create(r.ctx(), &corev1.Secret{
-		ObjectMeta: am.ObjectMeta{Name: a.Service.Certificate.Id, Namespace: r.p.Namespace, Labels: map[string]string{"system": "convox", "type": "certificate"}},
-		Type:       corev1.SecretTypeTLS,
-		Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
-	}, am.CreateOptions{})
-	require.NoError(t, err)
 
 	data, err := r.p.releaseTemplateCertSecret(&structs.App{Name: a.Name}, a.Service)
 	require.NoError(t, err)
 
 	r.create(t, data)
+}
+
+func (r *labRack) importWildcard(t *testing.T) {
+	t.Helper()
+
+	cert, key, err := labCertificate("*." + labWildDomain)
+	require.NoError(t, err)
+
+	c, err := r.p.CertificateCreate(string(cert), string(key), structs.CertificateCreateOptions{})
+	require.NoError(t, err)
+
+	r.wildcard, r.wildcardPEM = c.Id, cert
+
+	labStepLog(t, "wildcard certificate imported into %s as %s: %s, domains %v", r.p.Namespace, c.Id, labLeafString(labLeaf(cert)), c.Domains)
 }
 
 func (r *labRack) rotateAppCertificate(t *testing.T, app string) (cert []byte, secret *corev1.Secret) {
@@ -1058,9 +1095,15 @@ func (r *labRack) createTLSSecret(t *testing.T, namespace, name string, hosts ..
 func (r *labRack) createTLSSecretPEM(t *testing.T, namespace, name string, cert, key []byte) *corev1.Secret {
 	t.Helper()
 
+	return r.createSecretPEM(t, namespace, name, corev1.SecretTypeTLS, cert, key)
+}
+
+func (r *labRack) createSecretPEM(t *testing.T, namespace, name string, typ corev1.SecretType, cert, key []byte) *corev1.Secret {
+	t.Helper()
+
 	s, err := r.p.Cluster.CoreV1().Secrets(namespace).Create(r.ctx(), &corev1.Secret{
 		ObjectMeta: am.ObjectMeta{Name: name, Namespace: namespace},
-		Type:       corev1.SecretTypeTLS,
+		Type:       typ,
 		Data:       map[string][]byte{corev1.TLSCertKey: cert, corev1.TLSPrivateKeyKey: key},
 	}, am.CreateOptions{})
 	require.NoError(t, err)
@@ -1495,6 +1538,11 @@ func (r *labRack) createApp(t *testing.T, a *labApp) {
 	t.Helper()
 
 	ns := r.p.AppNamespace(a.Name)
+
+	if a.Wildcard {
+		require.NotEmpty(t, r.wildcard, "%s names the wildcard certificate before it was imported", a.Name)
+		a.Service.Certificate.Id = r.wildcard
+	}
 
 	r.createNamespace(t, ns, map[string]string{"app": a.Name, "rack": r.rack, "system": "convox", "type": "app"})
 
@@ -1985,6 +2033,29 @@ func (r *labRack) liveEnv() gatewayEnv {
 			return s.Spec.ExternalName
 		},
 	}
+}
+
+func (r *labRack) liveStored(t *testing.T) map[string][]gatewaySecretRef {
+	t.Helper()
+
+	var out map[string][]gatewaySecretRef
+
+	for _, gw := range routerGatewayGateways {
+		u, err := r.object("Gateway", r.p.Namespace, gw)
+		if ae.IsNotFound(err) {
+			continue
+		}
+		require.NoError(t, err, gw)
+
+		if refs := routerGatewayHTTPSRefs(u, r.p.Namespace); len(refs) > 0 {
+			if out == nil {
+				out = map[string][]gatewaySecretRef{}
+			}
+			out[gw] = refs
+		}
+	}
+
+	return out
 }
 
 func (r *labRack) object(kind, namespace, name string) (*unstructured.Unstructured, error) {

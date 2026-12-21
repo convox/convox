@@ -231,10 +231,11 @@ func TestRouterGatewayGVRs(t *testing.T) {
 		"BackendTrafficPolicy": eg("backendtrafficpolicies"),
 		"SecurityPolicy":       eg("securitypolicies"),
 		"Backend":              eg("backends"),
+		"ReferenceGrant":       gw("referencegrants"),
 	}, routerGatewayGVRs)
 
 	ranks := map[string]int{
-		"EnvoyProxy": 0, "GatewayClass": 1, "Gateway": 2, "ClientTrafficPolicy": 3,
+		"EnvoyProxy": 0, "GatewayClass": 1, "ReferenceGrant": 1, "Gateway": 2, "ClientTrafficPolicy": 3,
 		"BackendTrafficPolicy": 4, "SecurityPolicy": 4, "Backend": 4, "ListenerSet": 5, "HTTPRoute": 6, "GRPCRoute": 6,
 	}
 	for kind, rank := range ranks {
@@ -258,6 +259,11 @@ func TestRouterGatewayGVRs(t *testing.T) {
 		}}}},
 	}}
 	objects = append(objects, translateIngresses([]*networkingv1.Ingress{grpc}, gatewayEnv{RackNamespace: "rack-ns"}).Objects...)
+
+	shared := sharedTestIngress("rack-app", "multi", 1, "multi", "a.example.com", "b.example.com")
+	objects = append(objects, translateIngresses([]*networkingv1.Ingress{shared}, sharedTestEnv(sharedTestNow, map[string]sharedTestSecret{
+		"rack-app/multi": {cert: sharedTestCert("fp-multi", "a.example.com", "b.example.com"), typed: true},
+	})).Objects...)
 
 	kinds := map[string]bool{}
 	for _, o := range objects {
