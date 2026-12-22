@@ -9,7 +9,6 @@ import (
 	"math"
 	"os"
 	"path"
-	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -37,10 +36,6 @@ import (
 const (
 	ScannerStartSize = 4096
 	ScannerMaxSize   = 1024 * 1024
-)
-
-var (
-	kubernetesNameFilter = regexp.MustCompile(`[^a-z-.]`)
 )
 
 type Patch struct {
@@ -207,7 +202,7 @@ func (p *Provider) namespaceTid(ns, app string) string {
 }
 
 func nameFilter(name string) string {
-	return kubernetesNameFilter.ReplaceAllString(name, "")
+	return manifest.ResourceObjectName(name)
 }
 
 func nameFilterV2(name string) string {
