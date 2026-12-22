@@ -433,7 +433,10 @@ func EnvMaskSet(rack sdk.Interface, c *stdcli.Context) error {
 		}
 	}
 
-	existing, _ := getMaskedEnvKeys(rack, app(c))
+	existing, err := getMaskedEnvKeys(rack, app(c))
+	if err != nil {
+		return err
+	}
 
 	keySet := map[string]bool{}
 	for _, k := range existing {
@@ -488,7 +491,10 @@ func EnvMaskSet(rack sdk.Interface, c *stdcli.Context) error {
 }
 
 func EnvMaskUnset(rack sdk.Interface, c *stdcli.Context) error {
-	existing, _ := getMaskedEnvKeys(rack, app(c))
+	existing, err := getMaskedEnvKeys(rack, app(c))
+	if err != nil {
+		return err
+	}
 
 	remove := map[string]bool{}
 	for _, k := range c.Args {
@@ -537,12 +543,14 @@ func EnvMaskUnset(rack sdk.Interface, c *stdcli.Context) error {
 	return c.OK()
 }
 
-// getMaskedEnvKeys reads the mask list from AppConfig. Returns empty slice on any error
-// (old racks, missing config, transient failures) — never surfaces an error to the caller.
+// getMaskedEnvKeys reads the mask list from AppConfig, empty when the app or rack has none.
 func getMaskedEnvKeys(rack sdk.Interface, appName string) ([]string, error) {
 	cfg, err := rack.AppConfigGet(appName, maskedEnvKeysConfigName)
+	if err != nil && !isMaskListAbsent(err) {
+		return nil, fmt.Errorf("could not read the masked env keys: %w", err)
+	}
 	if err != nil || cfg == nil {
-		//nolint:nilerr // intentional: swallow read errors; absent mask list = no masking
+		//nolint:nilerr // intentional: absent mask list = no masking
 		return nil, nil
 	}
 
@@ -576,6 +584,12 @@ func maskedKeysSet(rack sdk.Interface, appName string) map[string]bool {
 		set[k] = true
 	}
 	return set
+}
+
+// isMaskListAbsent also matches the Kubernetes text that racks before 3.24.1 answer with.
+func isMaskListAbsent(err error) bool {
+	return isAppConfigUnsupported(err) ||
+		strings.Contains(err.Error(), fmt.Sprintf("secrets \"cfg-%s\" not found", maskedEnvKeysConfigName))
 }
 
 // isAppConfigUnsupported detects errors from racks that don't have the AppConfig
