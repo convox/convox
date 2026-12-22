@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/convox/convox/pkg/common"
+	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/structs"
 	"github.com/convox/exec"
@@ -94,6 +95,12 @@ func (bb *Build) Execute() error {
 
 func (bb *Build) Printf(format string, args ...interface{}) {
 	fmt.Fprintf(bb.writer, format, args...)
+}
+
+func (bb *Build) warnResourceNames(m *manifest.Manifest) {
+	for _, c := range m.Resources.NameConflicts() {
+		bb.Printf("WARNING: resources %s and %s differ only in digits, so both get the same URL and only one of them is in use. Renaming or removing either one can delete its data, and the one not in use can still hold data from before the other was added. \"convox resources\" shows the URL: an RDS or ElastiCache host is named after the one in use, otherwise the one listed is in use.\n", c[0], c[1])
+	}
 }
 
 func (bb *Build) buildEnvs() (map[string]string, error) {

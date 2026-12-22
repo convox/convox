@@ -145,6 +145,8 @@ func (m *Manifest) validateResources() []error {
 	for _, r := range m.Resources {
 		if !NameValidator.MatchString(r.Name) {
 			errs = append(errs, fmt.Errorf("resource name %s invalid, %s", r.Name, ValidNameDescription))
+		} else if strings.HasSuffix(ResourceObjectName(r.Name), "-") {
+			errs = append(errs, fmt.Errorf("resource name %s invalid, must not end with a dash after digits are removed", r.Name))
 		}
 
 		if strings.TrimSpace(r.Type) == "" {

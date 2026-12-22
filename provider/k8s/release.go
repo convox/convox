@@ -188,8 +188,10 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 
 		progressDeadlines, crashRestartLimits, maxProgressDeadline = p.fastFailStateForPromote(m.Services)
 
+		var current *manifest.Manifest
+
 		if a.Release != "" && a.Release != id {
-			current, _, err := common.ReleaseManifest(p, app, a.Release)
+			current, _, err = common.ReleaseManifest(p, app, a.Release)
 			if err != nil {
 				return errors.WithStack(err)
 			}
@@ -228,6 +230,10 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 		// AppUpdate re-promotes the current release to apply app params and lock
 		// changes, and must keep working when the manifest names a removed pool.
 		if id != a.Release && !common.DefaultBool(opts.Force, false) {
+			if err := validateResourceNames(m, current); err != nil {
+				return errors.WithStack(err)
+			}
+
 			if err := p.validateManifestNodePools(m); err != nil {
 				return errors.WithStack(err)
 			}
@@ -791,6 +797,32 @@ func validateReleaseIdentifiers(m *manifest.Manifest) error {
 		if f.value != "" && !releaseIdentifier.MatchString(f.value) {
 			return structs.ErrBadRequest("invalid %s: %q", f.name, f.value)
 		}
+	}
+
+	return nil
+}
+
+// validateResourceNames refuses a pair of resources that share one set of objects, unless the current release already has both.
+func validateResourceNames(m, current *manifest.Manifest) error {
+	running := map[string]bool{}
+	if current != nil {
+		for i := range current.Resources {
+			running[current.Resources[i].Name] = true
+		}
+	}
+
+	for _, c := range m.Resources.NameConflicts() {
+		if running[c[0]] && running[c[1]] {
+			continue
+		}
+
+		return structs.ErrBadRequest(
+			"resources %s and %s differ only in digits, which are dropped from the names of the objects behind them, so both would get the same URL.\n"+
+				"  If you are adding one of them, give the new one a name that differs in letters. Keep the name of the one already deployed, because renaming it can delete its data.\n"+
+				"  If another app already runs this convox.yml, run \"convox resources\" on that app first, because renaming or removing either one can delete its data.\n"+
+				"  To go back to a release that already ran both, use \"convox releases rollback <release> --force\".",
+			c[0], c[1],
+		)
 	}
 
 	return nil

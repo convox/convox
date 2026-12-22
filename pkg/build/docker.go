@@ -55,6 +55,8 @@ func (d *Docker) Build(bb *Build, dir string) error {
 		return err
 	}
 
+	bb.warnResourceNames(m)
+
 	prefix := fmt.Sprintf("%s/%s", bb.Rack, bb.App)
 
 	builds := map[string]manifest.ServiceBuild{}

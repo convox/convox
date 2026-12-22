@@ -24,6 +24,8 @@ var (
 	}
 
 	RdsNameValidationRegex = regexp.MustCompile("^[a-z]([a-z0-9-]*[a-z0-9])?$")
+
+	resourceObjectNameFilter = regexp.MustCompile(`[^a-z-.]`)
 )
 
 type Resource struct {
@@ -35,6 +37,33 @@ type Resource struct {
 }
 
 type Resources []Resource
+
+// ResourceObjectName returns the resource name as it appears in the names of its Kubernetes objects, without digits.
+func ResourceObjectName(name string) string {
+	return resourceObjectNameFilter.ReplaceAllString(name, "")
+}
+
+// NameConflicts returns the pairs of resources whose different names give the same object name.
+func (rs Resources) NameConflicts() [][2]string {
+	conflicts := [][2]string{}
+	names := map[string]string{}
+
+	for i := range rs {
+		key := ResourceObjectName(rs[i].Name)
+
+		name, ok := names[key]
+		if !ok {
+			names[key] = rs[i].Name
+			continue
+		}
+
+		if name != rs[i].Name {
+			conflicts = append(conflicts, [2]string{name, rs[i].Name})
+		}
+	}
+
+	return conflicts
+}
 
 func (r Resource) DefaultEnv() string {
 	return fmt.Sprintf("%s_URL", strings.Replace(strings.ToUpper(r.Name), "-", "_", -1))

@@ -55,6 +55,8 @@ func (bk *BuildKit) Build(bb *Build, dir string) error {
 		return err
 	}
 
+	bb.warnResourceNames(m)
+
 	if os.Getenv("CONVOX_TID") != "" {
 		if err := m.ValidateTenantIngressAnnotations(); err != nil {
 			return err
