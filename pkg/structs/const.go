@@ -13,6 +13,8 @@ const (
 	ConvoxJwtScopeParam = "CONVOX_JWT_SCOPE"
 	// ConvoxScopeRegistry limits a JWT to the registry proxy.
 	ConvoxScopeRegistry = "registry"
+	// ConvoxScopeRegistryApp, followed by an app name, limits a JWT to that app's repository.
+	ConvoxScopeRegistryApp = "registry:"
 
 	// SunsetDate3250 is the RFC 7231 Sunset header for AppBudget deprecation; update at 3.25.0.
 	SunsetDate3250 = "Thu, 01 Oct 2026 00:00:00 GMT"

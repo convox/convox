@@ -63,10 +63,13 @@ module "k8s" {
 
   env = {
     APP_RACK_URL_DISABLE         = var.app_rack_url_disable
+    BUILD_REGISTRY_SCOPE         = var.build_registry_scope
     BUCKET                       = digitalocean_spaces_bucket.storage.name
     CERT_MANAGER                 = "true"
     ELASTIC_URL                  = module.elasticsearch.url
     ELASTICSEARCH_DISK           = var.elasticsearch_disk
+    POD_SECURITY_MODE            = var.pod_security_mode
+    POD_SECURITY_STANDARD        = var.pod_security_standard
     PROVIDER                     = "do"
     REGION                       = var.region
     REGISTRY                     = "registry.${var.domain}"

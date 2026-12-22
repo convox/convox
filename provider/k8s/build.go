@@ -235,6 +235,10 @@ func (p *Provider) BuildCreate(app, url string, opts structs.BuildCreateOptions)
 
 	env["BUILD_PUSH"] = repo
 
+	if p.BuildRegistryScope == "app" {
+		env["BUILD_REGISTRY_SCOPE"] = "app"
+	}
+
 	buildCmd := fmt.Sprintf("build -method tgz -cache %t", cache)
 	if opts.BuildArgs != nil {
 		for _, v := range *opts.BuildArgs {
@@ -696,6 +700,14 @@ func (p *Provider) BuildImportImage(app, id, image string, opts structs.BuildImp
 	}
 	if len(m.Services) == 0 {
 		return errors.WithStack(structs.ErrUnprocessable("manifest has no services to relay"))
+	}
+
+	images := []appImage{{"build " + id, image}}
+	for i := range m.Services {
+		images = append(images, appImage{"service " + m.Services[i].Name, m.Services[i].Image})
+	}
+	if err := p.validateAppImages(app, images); err != nil {
+		return errors.WithStack(err)
 	}
 
 	ns, err := p.Cluster.CoreV1().Namespaces().Get(context.TODO(), p.AppNamespace(app), am.GetOptions{})
@@ -1177,7 +1189,10 @@ func (p *Provider) buildAuth(b *structs.Build) ([]byte, error) {
 	type authEntry struct {
 		Username string
 		Password string
+		Rack     bool `json:",omitempty"`
 	}
+
+	scoped := p.BuildRegistryScope == "app"
 
 	auth := map[string]authEntry{}
 
@@ -1195,6 +1210,7 @@ func (p *Provider) buildAuth(b *structs.Build) ([]byte, error) {
 		auth[r.Server] = authEntry{
 			Username: un,
 			Password: pw,
+			Rack:     scoped && r.Username == "" && un != "",
 		}
 	}
 
@@ -1213,6 +1229,7 @@ func (p *Provider) buildAuth(b *structs.Build) ([]byte, error) {
 			auth[repo] = authEntry{
 				Username: user,
 				Password: pass,
+				Rack:     scoped,
 			}
 		}
 	}

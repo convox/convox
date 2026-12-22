@@ -3,6 +3,11 @@ variable "app_rack_url_disable" {
   default = false
 }
 
+variable "build_registry_scope" {
+  type    = string
+  default = "rack"
+}
+
 variable "buildkit_enabled" {
   default = false
 }
@@ -71,6 +76,16 @@ variable "project_id" {
 
 variable "region" {
   type = string
+}
+
+variable "pod_security_standard" {
+  type    = string
+  default = ""
+}
+
+variable "pod_security_mode" {
+  type    = string
+  default = "warn"
 }
 
 variable "release" {

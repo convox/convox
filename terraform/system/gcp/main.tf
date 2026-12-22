@@ -59,6 +59,7 @@ module "rack" {
   }
 
   app_rack_url_disable         = var.app_rack_url_disable
+  build_registry_scope         = var.build_registry_scope
   buildkit_enabled             = var.buildkit_enabled
   cluster                      = module.cluster.id
   cost_tracking_enable         = var.cost_tracking_enable
@@ -70,6 +71,8 @@ module "rack" {
   fluentd_memory               = var.fluentd_memory
   image                        = var.image
   name                         = local.name
+  pod_security_mode            = var.pod_security_mode
+  pod_security_standard        = var.pod_security_standard
   rack_name                    = local.rack_name
   network                      = module.cluster.network
   nodes_account                = module.cluster.nodes_account

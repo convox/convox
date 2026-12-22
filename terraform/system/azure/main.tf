@@ -71,6 +71,7 @@ module "rack" {
   }
 
   app_rack_url_disable                 = var.app_rack_url_disable
+  build_registry_scope                 = var.build_registry_scope
   cluster                              = module.cluster.id
   azure_files_enable                   = module.cluster.azure_files_enable
   cost_tracking_enable                 = var.cost_tracking_enable
@@ -85,6 +86,8 @@ module "rack" {
   nginx_additional_config              = var.nginx_additional_config
   nginx_image                          = var.nginx_image
   pdb_default_min_available_percentage = var.pdb_default_min_available_percentage
+  pod_security_mode                    = var.pod_security_mode
+  pod_security_standard                = var.pod_security_standard
   rack_name                            = local.rack_name
   region                               = var.region
   release                              = local.release

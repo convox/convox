@@ -74,6 +74,7 @@ module "k8s" {
 
   env = {
     APP_RACK_URL_DISABLE                 = var.app_rack_url_disable
+    BUILD_REGISTRY_SCOPE                 = var.build_registry_scope
     AZURE_CLIENT_ID                      = azuread_service_principal.api.client_id
     AZURE_CLIENT_SECRET                  = azuread_service_principal_password.api.value
     AZURE_FILES_ENABLED                  = tostring(var.azure_files_enable)
@@ -83,6 +84,8 @@ module "k8s" {
     ELASTIC_URL                          = module.elasticsearch.url
     ELASTICSEARCH_DISK                   = var.elasticsearch_disk
     PDB_DEFAULT_MIN_AVAILABLE_PERCENTAGE = var.pdb_default_min_available_percentage
+    POD_SECURITY_MODE                    = var.pod_security_mode
+    POD_SECURITY_STANDARD                = var.pod_security_standard
     PROVIDER                             = "azure"
     REGION                               = var.region
     REGISTRY                             = azurerm_container_registry.registry.login_server
