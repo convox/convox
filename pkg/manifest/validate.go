@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/url"
 	"os"
+	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -244,6 +245,7 @@ func (m *Manifest) validateServices() []error {
 
 		claimIds := map[string]bool{}
 		filestoreIds := map[string]bool{}
+		tokenIds := map[string]bool{}
 
 		for i := range s.VolumeOptions {
 			if err := s.VolumeOptions[i].Validate(); err != nil {
@@ -257,6 +259,12 @@ func (m *Manifest) validateServices() []error {
 					errs = append(errs, fmt.Errorf("service %s: gcpFilestore id %s is too long, the service name and id together must be 52 characters or fewer", s.Name, fs.Id))
 				}
 				filestoreIds[fs.Id] = true
+			}
+			if token := s.VolumeOptions[i].ServiceAccountToken; token != nil {
+				if tokenIds[token.Id] {
+					errs = append(errs, fmt.Errorf("service %s: duplicate serviceAccountToken id %s", s.Name, token.Id))
+				}
+				tokenIds[token.Id] = true
 			}
 			claim := s.VolumeOptions[i].PersistentVolumeClaim
 			if claim == nil {
@@ -299,10 +307,22 @@ func (m *Manifest) validateServices() []error {
 		} else if s.PodManagementPolicy != "" {
 			errs = append(errs, fmt.Errorf("service %s: podManagementPolicy requires stateful: true", s.Name))
 		}
+		errs = append(errs, validateTokenMounts("service "+s.Name+":", s.VolumeOptions, s.ConfigMounts)...)
+
 		if s.InitContainer != nil {
+			errs = append(errs, validateTokenMounts("service "+s.Name+": initContainer", s.InitContainer.VolumeOptions, s.InitContainer.ConfigMounts)...)
+
 			for i := range s.InitContainer.VolumeOptions {
 				if fs := s.InitContainer.VolumeOptions[i].GcpFilestore; fs != nil && !filestoreIds[fs.Id] {
 					errs = append(errs, fmt.Errorf("service %s: initContainer gcpFilestore id %s is not declared in volumeOptions", s.Name, fs.Id))
+				}
+				if token := s.InitContainer.VolumeOptions[i].ServiceAccountToken; token != nil {
+					if !tokenIds[token.Id] {
+						errs = append(errs, fmt.Errorf("service %s: initContainer serviceAccountToken id %s is not declared in volumeOptions", s.Name, token.Id))
+					}
+					if err := token.validateMountPath(); err != nil {
+						errs = append(errs, fmt.Errorf("service %s: initContainer %s", s.Name, err))
+					}
 				}
 				claim := s.InitContainer.VolumeOptions[i].PersistentVolumeClaim
 				if claim == nil {
@@ -352,6 +372,33 @@ func (m *Manifest) validateServices() []error {
 
 		errs = append(errs, validateServiceScale(&s)...)
 	}
+	return errs
+}
+
+func validateTokenMounts(owner string, vos []VolumeOption, cms ConfigMounts) []error {
+	var errs []error
+
+	seen := map[string]bool{}
+
+	for _, vo := range vos {
+		if vo.ServiceAccountToken == nil {
+			continue
+		}
+
+		dir := path.Clean(vo.ServiceAccountToken.MountPath)
+
+		if seen[dir] {
+			errs = append(errs, fmt.Errorf("%s serviceAccountToken.mountPath %s is used more than once", owner, dir))
+		}
+		seen[dir] = true
+
+		for _, cm := range cms {
+			if strings.HasPrefix(path.Join(cm.Dir, cm.Filename), dir+"/") {
+				errs = append(errs, fmt.Errorf("%s config mount %s can not be inside serviceAccountToken.mountPath %s", owner, cm.Id, dir))
+			}
+		}
+	}
+
 	return errs
 }
 

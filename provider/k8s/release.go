@@ -756,6 +756,9 @@ func validateReleaseIdentifiers(m *manifest.Manifest) error {
 			if vo.PersistentVolumeClaim != nil {
 				fs = append(fs, field{"volume id", vo.PersistentVolumeClaim.Id})
 			}
+			if vo.ServiceAccountToken != nil {
+				fs = append(fs, field{"volume id", vo.ServiceAccountToken.Id})
+			}
 		}
 		for _, cm := range cms {
 			fs = append(fs, field{"config mount id", cm.Id})
