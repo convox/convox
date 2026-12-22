@@ -98,6 +98,10 @@ func (c *PodController) Add(obj interface{}) error {
 }
 
 func (c *PodController) Delete(obj interface{}) error {
+	if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+		obj = d.Obj
+	}
+
 	p, err := assertPod(obj)
 	if err != nil {
 		return errors.WithStack(err)
@@ -105,7 +109,20 @@ func (c *PodController) Delete(obj interface{}) error {
 
 	fmt.Printf("pod delete: %s/%s\n", p.ObjectMeta.Namespace, p.ObjectMeta.Name)
 
+	// a service can set service-type in convox.yml, but not type
+	if p.Labels["type"] == "process" && p.Labels["service-type"] == "build" {
+		go c.failLostBuild(p)
+	}
+
 	return nil
+}
+
+func (c *PodController) failLostBuild(p *ac.Pod) {
+	time.Sleep(podCleanupDelay)
+
+	if err := c.Provider.failLostBuild(p); err != nil {
+		fmt.Printf("lost build check failed: %s/%s: %s\n", p.Namespace, p.Name, err)
+	}
 }
 
 func (c *PodController) Update(prev, cur interface{}) error {
