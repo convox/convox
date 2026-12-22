@@ -388,6 +388,11 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 	}
 	timeout := int32(promoteTimeout)
 
+	ns, err := p.Cluster.CoreV1().Namespaces().Get(context.TODO(), p.AppNamespace(app), am.GetOptions{})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
 	if err := p.Apply(p.AppNamespace(app), "app", PromoteApplyConfig{
 		Version:      id,
 		Data:         tdata,
@@ -396,6 +401,10 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 		Dependencies: dependencies,
 	}); err != nil {
 		return errors.WithStack(err)
+	}
+
+	if err := p.markPromotePending(ns, id); err != nil {
+		fmt.Printf("ns=release at=mark_pending app=%s id=%s err=%q\n", app, id, err)
 	}
 
 	if id != "" && !strings.EqualFold(id, priorRelease) {

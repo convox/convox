@@ -18,6 +18,9 @@ import (
 	"k8s.io/client-go/tools/cache"
 )
 
+// missedCancelWindow is counted from the deadline of the cancelled rollout.
+const missedCancelWindow = 15 * time.Minute
+
 type AtomController struct {
 	atom       *Client
 	controller *kctl.Controller
@@ -91,8 +94,24 @@ func (c *AtomController) Stop() error {
 	return nil
 }
 
+// Add rolls back an atom that was cancelled while no controller was leading.
 func (c *AtomController) Add(obj interface{}) error {
-	return nil
+	a, ok := obj.(*ct.Atom)
+	if !ok || a.Status != "Cancelled" {
+		return nil
+	}
+
+	deadline := a.Started.Add(time.Duration(a.Spec.ProgressDeadlineSeconds) * time.Second)
+	if time.Since(deadline) > missedCancelWindow {
+		return nil
+	}
+
+	// also empty when the last leader stopped partway through this rollback
+	if a.Spec.PreviousVersion == "" {
+		return nil
+	}
+
+	return c.Update(&ct.Atom{}, a)
 }
 
 func (c *AtomController) Delete(obj interface{}) error {

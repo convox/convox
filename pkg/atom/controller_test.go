@@ -3,6 +3,7 @@ package atom
 import (
 	"context"
 	"testing"
+	"time"
 
 	aa "github.com/convox/convox/pkg/atom/pkg/apis/atom/v1"
 	afake "github.com/convox/convox/pkg/atom/pkg/client/clientset/versioned/fake"
@@ -37,6 +38,54 @@ func TestAdd(t *testing.T) {
 	testController(func(ac *AtomController) {
 		assert.Nil(t, ac.Add(5))
 	})
+}
+
+func TestAddCancelled(t *testing.T) {
+	tests := []struct {
+		Name     string
+		Status   string
+		Previous string
+		Deadline int32
+		Age      time.Duration
+		Expect   string
+	}{
+		{Name: "missed cancel", Status: "Cancelled", Previous: "v1", Deadline: 30, Age: 10 * time.Minute, Expect: "Rollback"},
+		{Name: "missed cancel of a long rollout", Status: "Cancelled", Previous: "v1", Deadline: 3000, Age: 50 * time.Minute, Expect: "Rollback"},
+		{Name: "old cancel", Status: "Cancelled", Previous: "v1", Deadline: 3000, Age: 66 * time.Minute, Expect: "Cancelled"},
+		{Name: "no previous version", Status: "Cancelled", Expect: "Cancelled"},
+		{Name: "error", Status: "Error", Previous: "v1", Expect: "Error"},
+		{Name: "running", Status: "Running", Previous: "v1", Expect: "Running"},
+		{Name: "updating", Status: "Updating", Previous: "v1", Expect: "Updating"},
+	}
+
+	for _, test := range tests {
+		t.Run(test.Name, func(t *testing.T) {
+			calls := stubKubectl(t, nil, nil)
+
+			testController(func(ac *AtomController) {
+				spec := aa.AtomSpec{CurrentVersion: "v2", PreviousVersion: test.Previous, ProgressDeadlineSeconds: test.Deadline}
+				require.NoError(t, atomCreate(ac.convox, "ns1", "app", test.Status, "v1", spec))
+
+				a, err := ac.convox.AtomV1().Atoms("ns1").Get(context.Background(), "app", am.GetOptions{})
+				require.NoError(t, err)
+				a.Started = am.NewTime(time.Now().Add(-test.Age))
+
+				require.NoError(t, ac.Add(a))
+
+				got, err := ac.convox.AtomV1().Atoms("ns1").Get(context.Background(), "app", am.GetOptions{})
+				require.NoError(t, err)
+				require.Equal(t, aa.AtomStatus(test.Expect), got.Status)
+
+				if test.Expect == "Rollback" {
+					require.Equal(t, "v1", got.Spec.CurrentVersion)
+					require.NotEmpty(t, *calls)
+				} else {
+					require.Equal(t, "v2", got.Spec.CurrentVersion)
+					require.Empty(t, *calls)
+				}
+			})
+		})
+	}
 }
 
 func TestDelete(t *testing.T) {

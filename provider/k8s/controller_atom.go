@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -334,6 +335,36 @@ func (a *AtomController) updateNamespace(obj *atomv1.Atom) {
 		fmt.Printf("failed to patch namespace '%s' err=%q\n", obj.Namespace, err)
 		return
 	}
+}
+
+// markPromotePending shows an accepted promote on the namespace while the
+// AtomController may have no leader. ns must be read before the atom is applied.
+func (p *Provider) markPromotePending(ns *ac.Namespace, id string) error {
+	// AppGet reads the atom itself when there is no release here, and a promote
+	// of the current release (AppUpdate) has no stale release to correct
+	if cur := ns.Annotations["convox.com/app-release"]; cur == "" || cur == id {
+		return nil
+	}
+
+	patch, err := patchBytes(map[string]interface{}{
+		"metadata": map[string]interface{}{
+			"resourceVersion": ns.ResourceVersion,
+			"annotations": map[string]string{
+				"convox.com/app-status":  "Pending",
+				"convox.com/app-release": id,
+			},
+		},
+	})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	_, err = p.Cluster.CoreV1().Namespaces().Patch(context.TODO(), ns.Name, types.MergePatchType, patch, am.PatchOptions{})
+	if ae.IsConflict(err) { // the AtomController wrote first
+		return nil
+	}
+
+	return errors.WithStack(err)
 }
 
 func assertAtom(v interface{}) (*atomv1.Atom, error) {
