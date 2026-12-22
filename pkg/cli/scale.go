@@ -304,6 +304,12 @@ func formatAutoscaleSummary(a *structs.ServiceAutoscaleState) string {
 	if a.QueueThreshold != nil {
 		parts = append(parts, fmt.Sprintf("queue>%d", *a.QueueThreshold))
 	}
+	if a.HttpConcurrency > 0 {
+		parts = append(parts, fmt.Sprintf("http-concurrency>%d", a.HttpConcurrency))
+	}
+	if a.HttpRequestRate > 0 {
+		parts = append(parts, fmt.Sprintf("http-rate>%d", a.HttpRequestRate))
+	}
 	if a.CustomTriggers > 0 {
 		parts = append(parts, fmt.Sprintf("custom=%d", a.CustomTriggers))
 	}

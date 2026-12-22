@@ -494,6 +494,11 @@ func (v *ServiceScale) UnmarshalYAML(unmarshal func(interface{}) error) error {
 			if err := remarshalUsingKyaml(w, &a); err != nil {
 				return err
 			}
+			if am, ok := w.(map[interface{}]interface{}); ok && a.Http == nil {
+				if _, ok := am["http"]; ok {
+					a.Http = &ServiceAutoscaleHttp{}
+				}
+			}
 			v.Autoscale = &a
 		}
 		if w, ok := t["vpa"].(interface{}); ok {

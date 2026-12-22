@@ -768,6 +768,10 @@ func buildServiceAutoscaleState(a *manifest.ServiceAutoscale) *structs.ServiceAu
 			st.MetricName = a.QueueDepth.MetricName
 		}
 	}
+	if a.Http != nil {
+		st.HttpConcurrency = a.Http.Concurrency
+		st.HttpRequestRate = a.Http.RequestRate
+	}
 	st.CustomTriggers = len(a.Custom)
 	return st
 }
