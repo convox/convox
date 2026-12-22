@@ -28,6 +28,13 @@ import (
 	metricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 )
 
+const podLogsRetries = 30
+
+var (
+	podLogsIdle       = 15 * time.Second
+	podLogsRetryDelay = 2 * time.Second
+)
+
 func (p *Provider) ProcessExec(app, pid, command string, rw io.ReadWriter, opts structs.ProcessExecOptions) (int, error) {
 	pss, err := p.ProcessList(app, structs.ProcessListOptions{Service: options.String(pid)})
 	if err != nil {
@@ -336,51 +343,116 @@ pendingLoop:
 	tick.Stop()
 	pendingHeartbeat.Stop()
 
+	var last, resume time.Time
+	retries := 0
+
 	for {
-		r, err := p.Cluster.CoreV1().Pods(ns).GetLogs(pid, lopts).Stream(context.TODO())
-		if err != nil {
-			fmt.Printf("err: %+v\n", err)
-			fmt.Fprintf(w, "build log stream interrupted, retrying...\n")
-			break
-		}
+		var werr error
 
-		s := bufio.NewScanner(r)
-
-		s.Buffer(make([]byte, ScannerStartSize), ScannerMaxSize)
-
-		for s.Scan() {
-			line := s.Text()
-
+		err := p.readProcessLogs(ns, pid, lopts, func(line string) error {
 			parts := strings.SplitN(line, " ", 2)
 			if len(parts) != 2 {
 				fmt.Printf("err: short line\n")
-				continue
+				return nil
 			}
 
 			ts, err := time.Parse(time.RFC3339Nano, parts[0])
 			if err != nil {
 				fmt.Printf("err: %+v\n", err)
-				continue
+				return nil
+			}
+
+			// sinceTime is sent in whole seconds, so a reconnect repeats lines
+			if !ts.After(resume) {
+				return nil
 			}
 
 			prefix := ""
 
 			since := am.NewTime(ts)
 			lopts.SinceTime = &since
+			last = ts
+			retries = 0
 
 			if common.DefaultBool(opts.Prefix, false) {
 				prefix = fmt.Sprintf("%s %s ", ts.Format(time.RFC3339), fmt.Sprintf("service/%s/%s", service, pid))
 			}
 
-			fmt.Fprintf(w, "%s%s\n", prefix, strings.TrimSuffix(parts[1], "\n"))
+			_, werr = fmt.Fprintf(w, "%s%s\n", prefix, strings.TrimSuffix(parts[1], "\n"))
+
+			return werr
+		})
+		if err == nil || werr != nil {
+			return
 		}
 
-		if err := s.Err(); err != nil {
-			fmt.Printf("err: %+v\n", err)
-			continue
+		fmt.Printf("err: %+v\n", err)
+
+		if _, err := p.GetPodFromInformer(pid, ns); k8serrors.IsNotFound(err) {
+			fmt.Fprintf(w, "pod %s no longer exists\n", pid)
+			return
 		}
 
-		return
+		if retries == podLogsRetries || k8serrors.IsBadRequest(err) {
+			return
+		}
+
+		if retries == 0 {
+			if _, err := fmt.Fprintf(w, "log stream interrupted, retrying...\n"); err != nil {
+				return
+			}
+		}
+
+		retries++
+		resume = last
+		time.Sleep(podLogsRetryDelay)
+	}
+}
+
+// readProcessLogs passes each line of a pod's log to emit until the log ends, the read fails, or the pod is gone.
+func (p *Provider) readProcessLogs(ns, pid string, lopts *ac.PodLogOptions, emit func(line string) error) error {
+	ctx, cancel := context.WithCancel(context.TODO())
+	defer cancel()
+
+	r, err := p.Cluster.CoreV1().Pods(ns).GetLogs(pid, lopts).Stream(ctx)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	s := bufio.NewScanner(r)
+
+	s.Buffer(make([]byte, ScannerStartSize), ScannerMaxSize)
+
+	lines := make(chan string)
+
+	go func() {
+		defer close(lines)
+
+		// a broken read ends in a partial line, which the reconnect reads whole
+		for s.Scan() && s.Err() == nil {
+			select {
+			case lines <- s.Text():
+			case <-ctx.Done():
+				return
+			}
+		}
+	}()
+
+	for {
+		select {
+		case line, ok := <-lines:
+			if !ok {
+				return s.Err()
+			}
+			if err := emit(line); err != nil {
+				return err
+			}
+		case <-time.After(podLogsIdle):
+			if _, err := p.GetPodFromInformer(pid, ns); k8serrors.IsNotFound(err) {
+				return err
+			}
+		}
 	}
 }
 
