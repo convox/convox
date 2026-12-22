@@ -11,6 +11,7 @@ import (
 	"github.com/convox/convox/pkg/common"
 	"github.com/convox/convox/pkg/logstorage"
 	"github.com/convox/convox/pkg/structs"
+	"github.com/convox/convox/provider/k8s"
 )
 
 var logs = logstorage.New()
@@ -49,7 +50,7 @@ func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadC
 		case "object":
 			return p.ObjectFetch(u.Hostname(), u.Path)
 		default:
-			return nil, fmt.Errorf("unable to read logs for build: %s", id)
+			return nil, k8s.BuildLogsMissing(b)
 		}
 	}
 }

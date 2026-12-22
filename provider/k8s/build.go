@@ -1106,8 +1106,17 @@ func (p *Provider) buildLogsFromStorage(app, id string, b *structs.Build) (io.Re
 	case "object":
 		return p.ObjectFetch(u.Hostname(), u.Path)
 	default:
-		return nil, errors.WithStack(fmt.Errorf("unable to read logs for build: %s", id))
+		return nil, errors.WithStack(BuildLogsMissing(b))
 	}
+}
+
+// BuildLogsMissing is the error for a build that stored no logs.
+func BuildLogsMissing(b *structs.Build) error {
+	if b.Reason != "" {
+		return fmt.Errorf("build failed: %s", b.Reason)
+	}
+
+	return fmt.Errorf("unable to read logs for build: %s", b.Id)
 }
 
 func (p *Provider) BuildList(app string, opts structs.BuildListOptions) (structs.Builds, error) {
@@ -1164,6 +1173,9 @@ func (p *Provider) BuildUpdate(app, id string, opts structs.BuildUpdateOptions) 
 
 	if opts.Status != nil {
 		b.Status = *opts.Status
+		if b.Status == "complete" {
+			b.Reason = ""
+		}
 	}
 
 	if _, err := p.buildUpdate(b); err != nil {

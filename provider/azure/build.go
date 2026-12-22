@@ -1,11 +1,11 @@
 package azure
 
 import (
-	"fmt"
 	"io"
 	"net/url"
 
 	"github.com/convox/convox/pkg/structs"
+	"github.com/convox/convox/provider/k8s"
 )
 
 func (p *Provider) BuildExport(app, id string, w io.Writer) error {
@@ -37,7 +37,7 @@ func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadC
 		case "object":
 			return p.ObjectFetch(u.Hostname(), u.Path)
 		default:
-			return nil, fmt.Errorf("unable to read logs for build: %s", id)
+			return nil, k8s.BuildLogsMissing(b)
 		}
 	}
 }
