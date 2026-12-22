@@ -2,12 +2,14 @@ package k8s
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"fmt"
 	"io"
 	"math/rand"
 	"net/url"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -472,15 +474,26 @@ func resourceExportPostgres(url string) (io.ReadCloser, error) {
 	return rr, nil
 }
 
-func resourceImportMysql(rr *structs.Resource, r io.Reader) error {
-	cn, err := parseResourceURL(rr.Url)
+func resourceImportCommand(r io.Reader, command string, args ...string) error {
+	f, err := os.CreateTemp("", "")
+	if err != nil {
+		return errors.WithStack(fmt.Errorf("could not save import data, nothing was imported: %w", err))
+	}
+	defer f.Close()
+
+	if err := saveImportData(f, r); err != nil {
+		return errors.WithStack(fmt.Errorf("could not save import data, nothing was imported: %w", err))
+	}
+
+	gr, err := gzip.NewReader(f)
 	if err != nil {
 		return errors.WithStack(err)
 	}
 
-	cmd := exec.Command("mysql", "-h", cn.Host, "-P", cn.Port, "-u", cn.Username, fmt.Sprintf("-p%s", cn.Password), "-D", cn.Database)
+	// no request context: an import finishes even if its caller disconnects
+	cmd := exec.Command(command, args...)
 
-	cmd.Stdin = r
+	cmd.Stdin = gr
 
 	if err := cmd.Run(); err != nil {
 		return errors.WithStack(fmt.Errorf("ERROR: import failed"))
@@ -489,14 +502,38 @@ func resourceImportMysql(rr *structs.Resource, r io.Reader) error {
 	return nil
 }
 
-func resourceImportPostgres(rr *structs.Resource, r io.Reader) error {
-	cmd := exec.Command("psql", rr.Url)
-
-	cmd.Stdin = r
-
-	if err := cmd.Run(); err != nil {
-		return errors.WithStack(fmt.Errorf("ERROR: import failed"))
+func saveImportData(f *os.File, r io.Reader) error {
+	// unlinked while open so that a killed api leaves no dump on disk
+	if err := os.Remove(f.Name()); err != nil {
+		return err
 	}
 
-	return nil
+	gw, err := gzip.NewWriterLevel(f, gzip.BestSpeed)
+	if err != nil {
+		return err
+	}
+
+	if _, err := io.Copy(gw, r); err != nil {
+		return err
+	}
+
+	if err := gw.Close(); err != nil {
+		return err
+	}
+
+	_, err = f.Seek(0, io.SeekStart)
+	return err
+}
+
+func resourceImportMysql(rr *structs.Resource, r io.Reader) error {
+	cn, err := parseResourceURL(rr.Url)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	return resourceImportCommand(r, "mysql", "-h", cn.Host, "-P", cn.Port, "-u", cn.Username, fmt.Sprintf("-p%s", cn.Password), "-D", cn.Database)
+}
+
+func resourceImportPostgres(rr *structs.Resource, r io.Reader) error {
+	return resourceImportCommand(r, "psql", rr.Url)
 }
