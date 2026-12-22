@@ -258,6 +258,7 @@ func (h *helper) build(bb *Build, path, dockerfile, tag, prev string, env map[st
 			"--opt", fmt.Sprintf("platform=linux/%s", arch),
 			"--metadata-file", filepath.Join(tmp, arch+".json"),
 		}
+		a = append(a, h.bk.policy...)
 		a = append(a, h.bk.cacheArgs(bb, tag, prev, "-"+arch, local)...)
 		a = append(a, ba...)
 		if !bb.Cache {
@@ -296,7 +297,7 @@ func (h *helper) build(bb *Build, path, dockerfile, tag, prev string, env map[st
 		}
 	}
 	if failed != nil {
-		return platformError(bb, []string{"amd64", "arm64"}, failed)
+		return platformError(bb, []string{"amd64", "arm64"}, h.bk.policyError(bb, failed))
 	}
 
 	if err := combine(ctx, bb, tmp, repo, tag); err != nil {

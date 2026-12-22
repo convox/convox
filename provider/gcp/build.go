@@ -26,7 +26,7 @@ func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadC
 
 	switch b.Status {
 	case "running":
-		return p.ProcessLogs(app, b.Process, opts)
+		return p.Provider.BuildLogs(app, id, opts)
 	default:
 		u, err := url.Parse(b.Logs)
 		if err != nil {

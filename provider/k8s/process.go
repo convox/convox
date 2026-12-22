@@ -397,6 +397,12 @@ func (p *Provider) ProcessRun(app, service string, opts structs.ProcessRunOption
 		if err := p.budgetCircuitBreakerTripped(app); err != nil {
 			return nil, errors.WithStack(err)
 		}
+
+		if opts.Image != nil {
+			if err := p.validateRunImage(app, service, *opts.Image); err != nil {
+				return nil, errors.WithStack(err)
+			}
+		}
 	}
 
 	if opts.UseServiceVolume != nil && *opts.UseServiceVolume {

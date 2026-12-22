@@ -20,6 +20,8 @@ import (
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+var registryKinds = map[string]bool{"blobs": true, "manifests": true, "referrers": true, "tags": true}
+
 func (p *Provider) RegistryAdd(server, username, password string) (*structs.Registry, error) {
 	dc, err := p.dockerConfigLoad("registries")
 	if err != nil {
@@ -88,6 +90,13 @@ func (p *Provider) RegistryProxy(c *stdapi.Context) error {
 	path := c.Var("path")
 	prefix := p.Engine.RepositoryPrefix()
 
+	scope, _ := c.Get(structs.ConvoxJwtScopeParam).(string)
+	if app, ok := strings.CutPrefix(scope, structs.ConvoxScopeRegistryApp); ok {
+		if err := registryAppScope(c.Request(), prefix, path, app); err != nil {
+			return registryError(err)
+		}
+	}
+
 	if artifactUploadPath(prefix, c.Request().URL.Path) {
 		return p.registryUploadProxy(c, prefix)
 	}
@@ -113,6 +122,40 @@ func (p *Provider) RegistryProxy(c *stdapi.Context) error {
 	}
 
 	return registryForward(c, host, fmt.Sprintf("/v2/%s", path), user, pass, prefix)
+}
+
+// registryAppScope limits a request to the repository of app and to uploads that name no app.
+func registryAppScope(r *http.Request, prefix, path, app string) error {
+	if path == "" {
+		return nil
+	}
+
+	for _, s := range strings.Split(strings.TrimSuffix(path, "/"), "/") {
+		if s == "" || s == "." || s == ".." {
+			return structs.ErrBadRequest("invalid registry path")
+		}
+	}
+
+	if !artifactUploadPath(prefix, r.URL.Path) {
+		rest, ok := strings.CutPrefix(path, prefix+app+"/")
+		kind, _, _ := strings.Cut(rest, "/")
+
+		if !ok || !registryKinds[kind] {
+			return structs.ErrBadRequest("this token is limited to the repository of app %s", app)
+		}
+	}
+
+	// A registry mounts a blob from another repository when mount and from are sent, in the query or in a form body.
+	q := r.URL.Query()
+	q.Del("mount")
+	q.Del("from")
+	r.URL.RawQuery = q.Encode()
+
+	if r.Method == http.MethodPost {
+		r.Header.Set("Content-Type", "application/octet-stream")
+	}
+
+	return nil
 }
 
 func (p *Provider) registryUploadProxy(c *stdapi.Context, prefix string) error {

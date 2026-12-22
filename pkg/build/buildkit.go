@@ -18,7 +18,9 @@ import (
 	"github.com/pkg/errors"
 )
 
-type BuildKit struct{}
+type BuildKit struct {
+	policy []string
+}
 
 func (bk *BuildKit) Build(bb *Build, dir string) error {
 	config := filepath.Join(dir, bb.Manifest)
@@ -85,6 +87,18 @@ func (bk *BuildKit) Build(bb *Build, dir string) error {
 	prev := ""
 	if os.Getenv("ECR_IMMUTABLE_TAGS_ENABLED") == "true" && bk.imageManifestCacheProvider(os.Getenv("PROVIDER")) {
 		prev = bk.previousBuild(bb)
+	}
+
+	bk.policy = nil
+
+	if os.Getenv("BUILD_REGISTRY_SCOPE") == "app" && bb.Push != "" {
+		file, err := writeSourcePolicy(bb.Push)
+		if err != nil {
+			return err
+		}
+		defer os.Remove(file)
+
+		bk.policy = []string{"--source-policy-file", file}
 	}
 
 	h := newHelper(bk, bb)
@@ -285,6 +299,7 @@ func (bk *BuildKit) build(bb *Build, path, dockerfile, tag, prev string, env map
 		args = append(args, "--opt", fmt.Sprintf("platform=%s", strings.Join(platforms, ","))) // skipcq
 	}
 
+	args = append(args, bk.policy...)
 	args = append(args, bk.cacheArgs(bb, tag, prev, "", true)...)
 
 	df := filepath.Join(path, dockerfile)
@@ -306,6 +321,7 @@ func (bk *BuildKit) build(bb *Build, path, dockerfile, tag, prev string, env map
 		}
 	} else {
 		if err := bb.Exec.Run(bb.writer, "buildctl", args...); err != nil {
+			err = bk.policyError(bb, err)
 			if platformed {
 				return platformError(bb, archs, err)
 			}

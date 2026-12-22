@@ -3,6 +3,7 @@ package api
 import (
 	"fmt"
 	"net/url"
+	"os"
 	"time"
 
 	"github.com/convox/convox/pkg/jwt"
@@ -24,7 +25,12 @@ func (s *Server) repositoryWithToken(c *stdapi.Context, repository string) (stri
 
 	user, _ := c.Get(structs.ConvoxJwtUserParam).(string)
 
-	tk, err := s.JwtMngr.ScopedToken(user, structs.ConvoxScopeRegistry, registryTokenHours*time.Hour)
+	scope := structs.ConvoxScopeRegistry
+	if os.Getenv("BUILD_REGISTRY_SCOPE") == "app" {
+		scope = structs.ConvoxScopeRegistryApp + c.Var("app")
+	}
+
+	tk, err := s.JwtMngr.ScopedToken(user, scope, registryTokenHours*time.Hour)
 	if err != nil {
 		return "", err
 	}
@@ -32,7 +38,7 @@ func (s *Server) repositoryWithToken(c *stdapi.Context, repository string) (stri
 	u.User = url.UserPassword("jwt", tk)
 
 	e := auditEntry(c)
-	e.Minted, e.Granted, e.Hours = jwt.Fingerprint(tk), structs.ConvoxScopeRegistry, registryTokenHours
+	e.Minted, e.Granted, e.Hours = jwt.Fingerprint(tk), scope, registryTokenHours
 
 	return u.String(), nil
 }

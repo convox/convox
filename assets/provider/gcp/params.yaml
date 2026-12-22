@@ -16,11 +16,36 @@ Groups:
         sideNote: "Running processes keep RACK_URL until each app's next deploy."
         type: boolean
         description: "Stops the rack from adding &i RACK_URL &i, which carries the rack API password, to app processes. Apps that call the rack API need their own &i RACK_URL &i, set with &i convox env set &i."
+      - name: build_registry_scope
+        default: rack
+        sideNote: "Covers registry access only. Apps are separated further by the other settings in this section."
+        type: string
+        description: "Sets how much of the rack's registry a build can use. &l &b rack &b gives a build access to the images of every app on the rack. &l &b app &b limits it to the images of the app being built. Builds and deploys that use another app's image are refused, and external builds of different apps that run at the same time need separate Docker configurations. &l"
+        allowedValues:
+              - rack
+              - app
       - name: cert_duration
         default: 2160h
         type: string
         regex: ^\d+h$
         description: Certificate renewal period. The default is 90 days (2160h).
+      - name: pod_security_standard
+        default: ""
+        sideNote: Empty disables Pod Security Admission
+        type: string
+        description: Pod Security Admission standard applied to application
+          namespaces.
+        allowedValues:
+              - baseline
+              - restricted
+      - name: pod_security_mode
+        default: warn
+        type: string
+        description: Enforcement mode for Pod Security Admission.
+        allowedValues:
+              - warn
+              - audit
+              - enforce
       - name: router_user_snippets_disable
         default: "false"
         sideNote: "Has no effect on Convox's own router settings."
