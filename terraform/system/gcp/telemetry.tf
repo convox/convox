@@ -5,6 +5,7 @@ locals {
   telemetry_map = {
     additional_node_groups_config   = var.additional_node_groups_config
     app_rack_url_disable            = var.app_rack_url_disable
+    build_registry_scope            = var.build_registry_scope
     buildkit_enabled                = var.buildkit_enabled
     cert_duration                   = var.cert_duration
     cost_tracking_enable            = var.cost_tracking_enable
@@ -23,6 +24,8 @@ locals {
     nginx_additional_config         = var.nginx_additional_config
     node_disk                       = var.node_disk
     node_type                       = var.node_type
+    pod_security_mode               = var.pod_security_mode
+    pod_security_standard           = var.pod_security_standard
     preemptible                     = var.preemptible
     rack_name                       = var.rack_name
     region                          = var.region
@@ -41,6 +44,7 @@ locals {
   telemetry_default_map = {
     additional_node_groups_config   = ""
     app_rack_url_disable            = "false"
+    build_registry_scope            = "rack"
     buildkit_enabled                = "false"
     cert_duration                   = "2160h"
     cost_tracking_enable            = "false"
@@ -59,6 +63,8 @@ locals {
     nginx_additional_config         = ""
     node_disk                       = "100"
     node_type                       = "n1-standard-2"
+    pod_security_mode               = "warn"
+    pod_security_standard           = ""
     preemptible                     = "true"
     rack_name                       = ""
     region                          = "us-east1"

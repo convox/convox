@@ -72,6 +72,7 @@ module "k8s" {
     ECR_SCAN_ON_PUSH_ENABLE                   = var.ecr_scan_on_push_enable
     APP_CLOUDWATCH_DISABLE                    = var.app_cloudwatch_disable
     APP_RACK_URL_DISABLE                      = var.app_rack_url_disable
+    BUILD_REGISTRY_SCOPE                      = var.build_registry_scope
     CLOUDWATCH_DISABLE                        = var.cloudwatch_disable
     CLOUDWATCH_RETENTION_IN_DAYS              = var.cloudwatch_retention_in_days
     SUBNET_IDS                                = join(",", var.subnets)

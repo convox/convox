@@ -119,11 +119,11 @@ func (bb *Build) buildEnvs() (map[string]string, error) {
 	return env, nil
 }
 
-// buildArgValue returns the build's own value for name; outside AWS, BUILD_AUTH leaves out the rack registry entry.
+// buildArgValue returns the build's own value for name; BUILD_AUTH leaves out the rack's registry logins, on AWS only with BUILD_REGISTRY_SCOPE=app.
 func (bb *Build) buildArgValue(name string) string {
 	v := os.Getenv(name)
 
-	if name != "BUILD_AUTH" || os.Getenv("PROVIDER") == "aws" {
+	if name != "BUILD_AUTH" || (os.Getenv("PROVIDER") == "aws" && os.Getenv("BUILD_REGISTRY_SCOPE") != "app") {
 		return v
 	}
 
@@ -134,6 +134,13 @@ func (bb *Build) buildArgValue(name string) string {
 	}
 
 	delete(auth, bb.Push)
+
+	for host, entry := range auth {
+		var e struct{ Rack bool }
+		if err := json.Unmarshal(entry, &e); err == nil && e.Rack {
+			delete(auth, host)
+		}
+	}
 
 	data, err := json.Marshal(auth)
 	if err != nil {

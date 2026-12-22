@@ -63,6 +63,7 @@ module "k8s" {
 
   env = {
     APP_RACK_URL_DISABLE         = var.app_rack_url_disable
+    BUILD_REGISTRY_SCOPE         = var.build_registry_scope
     BUCKET                       = google_storage_bucket.storage.name
     CERT_MANAGER                 = "true"
     ELASTIC_URL                  = module.elasticsearch.url
@@ -70,6 +71,8 @@ module "k8s" {
     FILESTORE_ENABLED            = tostring(var.filestore_enable)
     KEY                          = google_service_account_key.api.private_key
     PROJECT                      = data.google_client_config.current.project,
+    POD_SECURITY_MODE            = var.pod_security_mode
+    POD_SECURITY_STANDARD        = var.pod_security_standard
     PROVIDER                     = "gcp"
     REGION                       = data.google_client_config.current.region
     REGISTRY                     = "${var.region}-docker.pkg.dev/${var.project_id}/${var.name}"

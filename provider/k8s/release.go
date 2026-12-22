@@ -238,6 +238,10 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 				return errors.WithStack(err)
 			}
 
+			if err := p.validateAppImages(app, manifestPodImages(m)); err != nil {
+				return errors.WithStack(err)
+			}
+
 			if err := m.ValidateLabels(); err != nil {
 				return structs.ErrBadRequest("%s", err)
 			}

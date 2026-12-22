@@ -113,6 +113,11 @@ variable "app_rack_url_disable" {
   default = false
 }
 
+variable "build_registry_scope" {
+  type    = string
+  default = "rack"
+}
+
 variable "cloudwatch_disable" {
   type    = bool
   default = false

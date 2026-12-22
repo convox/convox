@@ -46,6 +46,7 @@ module "rack" {
 
   access_id                    = var.access_id
   app_rack_url_disable         = var.app_rack_url_disable
+  build_registry_scope         = var.build_registry_scope
   buildkit_enabled             = var.buildkit_enabled
   cluster                      = module.cluster.id
   docker_hub_username          = var.docker_hub_username
@@ -55,6 +56,8 @@ module "rack" {
   high_availability            = var.high_availability
   image                        = var.image
   name                         = local.name
+  pod_security_mode            = var.pod_security_mode
+  pod_security_standard        = var.pod_security_standard
   rack_name                    = local.rack_name
   region                       = var.region
   registry_disk                = var.registry_disk

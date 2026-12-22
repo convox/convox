@@ -7,6 +7,7 @@ locals {
     additional_node_groups_config        = var.additional_node_groups_config
     app_rack_url_disable                 = var.app_rack_url_disable
     azure_files_enable                   = var.azure_files_enable
+    build_registry_scope                 = var.build_registry_scope
     cert_duration                        = var.cert_duration
     cost_tracking_enable                 = var.cost_tracking_enable
     cost_tracking_history_days           = var.cost_tracking_history_days
@@ -28,6 +29,8 @@ locals {
     nvidia_device_plugin_enable          = var.nvidia_device_plugin_enable
     nvidia_device_time_slicing_replicas  = var.nvidia_device_time_slicing_replicas
     pdb_default_min_available_percentage = var.pdb_default_min_available_percentage
+    pod_security_mode                    = var.pod_security_mode
+    pod_security_standard                = var.pod_security_standard
     rack_name                            = var.rack_name
     region                               = var.region
     release                              = var.release
@@ -50,6 +53,7 @@ locals {
     additional_node_groups_config        = ""
     app_rack_url_disable                 = "false"
     azure_files_enable                   = "false"
+    build_registry_scope                 = "rack"
     cert_duration                        = "2160h"
     cost_tracking_enable                 = "false"
     cost_tracking_history_days           = "62"
@@ -71,6 +75,8 @@ locals {
     nvidia_device_plugin_enable          = "false"
     nvidia_device_time_slicing_replicas  = "0"
     pdb_default_min_available_percentage = "50"
+    pod_security_mode                    = "warn"
+    pod_security_standard                = ""
     rack_name                            = ""
     region                               = "eastus"
     release                              = ""

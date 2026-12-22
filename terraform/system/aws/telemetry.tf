@@ -18,6 +18,7 @@ locals {
     build_node_min_count                      = var.build_node_min_count
     build_node_minimal_role_enabled           = var.build_node_minimal_role_enabled
     build_node_type                           = var.build_node_type
+    build_registry_scope                      = var.build_registry_scope
     buildkit_host_path_cache_enable           = var.buildkit_host_path_cache_enable
     cert_duration                             = var.cert_duration
     cidr                                      = var.cidr
@@ -199,6 +200,7 @@ locals {
     build_node_min_count                      = "0"
     build_node_minimal_role_enabled           = "false"
     build_node_type                           = ""
+    build_registry_scope                      = "rack"
     buildkit_host_path_cache_enable           = "false"
     cert_duration                             = "2160h"
     cidr                                      = "10.1.0.0/16"

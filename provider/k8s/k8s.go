@@ -64,6 +64,7 @@ type Provider struct {
 	Atom                                atom.Interface
 	AppRackURLDisable                   bool
 	BuildkitEnabled                     string
+	BuildRegistryScope                  string
 	BuildNodeEnabled                    string
 	CertManager                         bool
 	CertManagerRoleArn                  string
@@ -234,6 +235,7 @@ func FromEnv() (*Provider, error) {
 		Atom:                             ac,
 		AppRackURLDisable:                os.Getenv("APP_RACK_URL_DISABLE") == "true",
 		BuildkitEnabled:                  "true",
+		BuildRegistryScope:               os.Getenv("BUILD_REGISTRY_SCOPE"),
 		BuildNodeEnabled:                 os.Getenv("BUILD_NODE_ENABLED"),
 		BuildDisableResolver:             os.Getenv("BUILD_DISABLE_CONVOX_RESOLVER") == "true",
 		CertManager:                      os.Getenv("CERT_MANAGER") == "true",

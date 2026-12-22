@@ -40,7 +40,7 @@ var awsKnownParams = map[string]bool{
 	"access_log_retention_in_days": true, "additional_build_groups_config": true,
 	"additional_karpenter_nodepools_config": true, "additional_node_groups_config": true,
 	"api_feature_gates": true, "app_cloudwatch_disable": true, "app_rack_url_disable": true, "availability_zones": true,
-	"aws_ebs_csi_driver_version": true, "build_disable_convox_resolver": true,
+	"aws_ebs_csi_driver_version": true, "build_disable_convox_resolver": true, "build_registry_scope": true,
 	"build_node_enabled": true, "build_node_minimal_role_enabled": true, "build_node_min_count": true,
 	"build_node_type": true, "buildkit_host_path_cache_enable": true,
 	"cert_duration": true, "cidr": true, "cloudwatch_disable": true,
@@ -134,13 +134,13 @@ var awsKnownParams = map[string]bool{
 }
 
 var gcpKnownParams = map[string]bool{
-	"additional_node_groups_config": true, "app_rack_url_disable": true,
+	"additional_node_groups_config": true, "app_rack_url_disable": true, "build_registry_scope": true,
 	"buildkit_enabled": true, "cert_duration": true, "cost_tracking_enable": true, "cost_tracking_history_days": true,
 	"dcgm_scrape_interval": true, "docker_hub_password": true,
 	"docker_hub_username": true, "elasticsearch_disk": true, "filestore_enable": true,
 	"fluentd_memory": true, "gpu_observability_chart_version": true, "gpu_observability_enable": true, "image": true,
 	"k8s_version": true, "name": true, "nginx_additional_config": true,
-	"node_disk": true, "node_type": true, "preemptible": true,
+	"node_disk": true, "node_type": true, "pod_security_mode": true, "pod_security_standard": true, "preemptible": true,
 	"rack_name": true, "region": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true,
 	"router_user_snippets_disable": true, "settings": true,
 	"sync_tf_now": true, "syslog": true, "syslog_tls_verify": true, "telemetry": true,
@@ -150,14 +150,14 @@ var gcpKnownParams = map[string]bool{
 
 var azureKnownParams = map[string]bool{
 	"additional_build_groups_config": true, "additional_node_groups_config": true, "app_rack_url_disable": true,
-	"azure_files_enable": true, "cert_duration": true, "cost_tracking_enable": true, "cost_tracking_history_days": true,
+	"azure_files_enable": true, "build_registry_scope": true, "cert_duration": true, "cost_tracking_enable": true, "cost_tracking_history_days": true,
 	"docker_hub_password": true, "docker_hub_username": true, "elasticsearch_disk": true,
 	"fluentd_memory": true, "high_availability": true, "idle_timeout": true,
 	"image": true, "k8s_version": true, "max_on_demand_count": true,
 	"min_on_demand_count": true, "name": true, "nginx_additional_config": true,
 	"nginx_image": true, "node_disk": true, "node_type": true,
 	"nvidia_device_plugin_enable": true, "nvidia_device_time_slicing_replicas": true,
-	"pdb_default_min_available_percentage": true, "rack_name": true, "region": true,
+	"pdb_default_min_available_percentage": true, "pod_security_mode": true, "pod_security_standard": true, "rack_name": true, "region": true,
 	"release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_user_snippets_disable": true, "settings": true,
 	"ssl_ciphers": true, "ssl_protocols": true,
 	"sync_tf_now": true, "syslog": true, "syslog_tls_verify": true, "tags": true, "telemetry": true,
@@ -166,10 +166,10 @@ var azureKnownParams = map[string]bool{
 }
 
 var doKnownParams = map[string]bool{
-	"access_id": true, "app_rack_url_disable": true, "buildkit_enabled": true, "cert_duration": true,
+	"access_id": true, "app_rack_url_disable": true, "build_registry_scope": true, "buildkit_enabled": true, "cert_duration": true,
 	"docker_hub_password": true, "docker_hub_username": true, "elasticsearch_disk": true, "fluentd_memory": true,
 	"high_availability": true, "image": true, "k8s_version": true,
-	"name": true, "node_type": true, "rack_name": true, "region": true,
+	"name": true, "node_type": true, "pod_security_mode": true, "pod_security_standard": true, "rack_name": true, "region": true,
 	"registry_disk": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_user_snippets_disable": true,
 	"secret_key": true,
 	"settings":   true, "sync_tf_now": true, "syslog": true, "syslog_tls_verify": true, "telemetry": true,
@@ -178,8 +178,8 @@ var doKnownParams = map[string]bool{
 }
 
 var metalKnownParams = map[string]bool{
-	"app_rack_url_disable": true, "docker_hub_password": true, "docker_hub_username": true, "domain": true,
-	"elasticsearch_disk": true, "fluentd_memory": true, "image": true, "name": true, "rack_name": true,
+	"app_rack_url_disable": true, "build_registry_scope": true, "docker_hub_password": true, "docker_hub_username": true, "domain": true,
+	"elasticsearch_disk": true, "fluentd_memory": true, "image": true, "name": true, "pod_security_mode": true, "pod_security_standard": true, "rack_name": true,
 	"registry_disk": true, "release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_user_snippets_disable": true,
 	"sync_tf_now": true,
 	"syslog":      true, "syslog_tls_verify": true, "webhook_signing_key": true, "whitelist": true,
@@ -387,6 +387,7 @@ var paramGroups = map[string]map[string]bool{
 		"access_id":                           true,
 		"app_rack_url_disable":                true,
 		"build_node_minimal_role_enabled":     true, // dual-listed in build
+		"build_registry_scope":                true, // dual-listed in build
 		"disable_public_access":               true,
 		"docker_hub_password":                 true,
 		"ebs_volume_encryption_enabled":       true,
@@ -551,6 +552,7 @@ var paramGroups = map[string]map[string]bool{
 		"build_node_minimal_role_enabled":         true, // dual-listed in security
 		"build_node_type":                         true,
 		"buildkit_enabled":                        true,
+		"build_registry_scope":                    true, // dual-listed in security
 		"buildkit_host_path_cache_enable":         true,
 		"karpenter_build_capacity_types":          true,
 		"karpenter_build_consolidate_after":       true,
@@ -2520,6 +2522,10 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		return fmt.Errorf("param 'pod_security_mode' must be 'warn', 'audit', or 'enforce'")
 	}
 
+	if v, has := params["build_registry_scope"]; has && v != "rack" && v != "app" {
+		return fmt.Errorf("param 'build_registry_scope' must be 'rack' or 'app'")
+	}
+
 	if v, has := params["node_capacity_type"]; has && v != "" {
 		lower := strings.ToLower(v)
 		if lower != "on_demand" && lower != "spot" && lower != "mixed" {
@@ -2874,6 +2880,37 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		}
 		if appRackURL != "true" {
 			fmt.Fprintf(os.Stderr, "WARNING: router_user_snippets_disable does not stop apps that call the rack API through RACK_URL. Set app_rack_url_disable=true as well.\n")
+		}
+	}
+
+	if params["build_registry_scope"] == "app" {
+		effective := func(k string) string {
+			if v, ok := params[k]; ok {
+				return v
+			}
+			return currentParams[k]
+		}
+
+		related := []string{"app_rack_url_disable"}
+		if provider == "aws" {
+			related = append(related, "pod_imds_block_enabled", "build_imds_block_enabled")
+		}
+
+		missing := []string{}
+		for _, k := range related {
+			if effective(k) != "true" {
+				missing = append(missing, k+"=true")
+			}
+		}
+		if effectivePodSecurityStandard == "" {
+			missing = append(missing, "pod_security_standard=baseline")
+		}
+		if effectivePodSecurityMode != "enforce" {
+			missing = append(missing, "pod_security_mode=enforce")
+		}
+
+		if len(missing) > 0 {
+			fmt.Fprintf(os.Stderr, "WARNING: build_registry_scope=app covers registry access only. To separate apps further, also set %s.\n", strings.Join(missing, " "))
 		}
 	}
 

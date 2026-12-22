@@ -63,6 +63,14 @@ Groups:
         sideNote: "Running processes keep RACK_URL until each app's next deploy."
         type: boolean
         description: "Stops the rack from adding &i RACK_URL &i, which carries the rack API password, to app processes. Apps that call the rack API need their own &i RACK_URL &i, set with &i convox env set &i."
+      - name: build_registry_scope
+        default: rack
+        sideNote: "Covers registry access only. Apps are separated further by the other settings in this section."
+        type: string
+        description: "Sets how much of the rack's registry a build can use. &l &b rack &b gives a build access to the images of every app on the rack. &l &b app &b limits it to the images of the app being built. Builds and deploys that use another app's image are refused, and external builds of different apps that run at the same time need separate Docker configurations. &l"
+        allowedValues:
+              - rack
+              - app
       - name: pod_identity_agent_enable
         default: "false"
         type: boolean
