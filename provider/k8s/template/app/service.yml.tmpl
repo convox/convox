@@ -311,6 +311,11 @@ spec:
           readOnly: true
           {{ end }}
         {{ end }}
+        {{ with .ServiceAccountToken }}
+        - name: sat-{{ .Id }}
+          mountPath: {{ yamlQuote .MountPath }}
+          readOnly: true
+        {{ end }}
         {{ end }}
         {{ range .Service.InitContainer.ConfigMounts }}
         - name: cfg-{{ .Id }}
@@ -545,6 +550,11 @@ spec:
           readOnly: true
           {{ end }}
         {{ end }}
+        {{ with .ServiceAccountToken }}
+        - name: sat-{{ .Id }}
+          mountPath: {{ yamlQuote .MountPath }}
+          readOnly: true
+        {{ end }}
         {{ end }}
       volumes:
       - name: ca
@@ -589,6 +599,17 @@ spec:
       - name: filestore-{{ .Id }}
         persistentVolumeClaim:
           claimName: filestore-{{$.Service.Name}}-{{.Id}}
+      {{ end }}
+      {{ with .ServiceAccountToken }}
+      - name: sat-{{ .Id }}
+        projected:
+          sources:
+          - serviceAccountToken:
+              audience: {{ yamlQuote .Audience }}
+              {{ with .ExpirationSeconds }}
+              expirationSeconds: {{ . }}
+              {{ end }}
+              path: token
       {{ end }}
       {{ end }}
       {{ range $.Service.ConfigMounts }}

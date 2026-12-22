@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/convox/convox/pkg/options"
 	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
@@ -146,6 +147,7 @@ type VolumeOption struct {
 	AzureFiles            *VolumeAzureFiles            `yaml:"azureFiles,omitempty"`
 	PersistentVolumeClaim *VolumePersistentVolumeClaim `yaml:"persistentVolumeClaim,omitempty"`
 	GcpFilestore          *VolumeGcpFilestore          `yaml:"gcpFilestore,omitempty"`
+	ServiceAccountToken   *VolumeServiceAccountToken   `yaml:"serviceAccountToken,omitempty"`
 }
 
 func (v VolumeOption) Validate() error {
@@ -171,6 +173,11 @@ func (v VolumeOption) Validate() error {
 	}
 	if v.GcpFilestore != nil {
 		if err := v.GcpFilestore.Validate(); err != nil {
+			return err
+		}
+	}
+	if v.ServiceAccountToken != nil {
+		if err := v.ServiceAccountToken.Validate(); err != nil {
 			return err
 		}
 	}
@@ -371,6 +378,53 @@ func (v VolumeGcpFilestore) Validate() error {
 		if qty.Cmp(minQty) < 0 {
 			return fmt.Errorf("gcpFilestore.capacity must be at least 1Ti (Filestore instance minimum)")
 		}
+	}
+
+	return nil
+}
+
+type VolumeServiceAccountToken struct {
+	Id                string `yaml:"id"`
+	Audience          string `yaml:"audience"`
+	ExpirationSeconds int    `yaml:"expirationSeconds,omitempty"`
+	MountPath         string `yaml:"mountPath"`
+}
+
+func (v VolumeServiceAccountToken) Validate() error {
+	if v.Id == "" {
+		return fmt.Errorf("serviceAccountToken.id is required")
+	}
+	if !NameValidator.MatchString(v.Id) || strings.HasSuffix(v.Id, "-") {
+		return fmt.Errorf("serviceAccountToken.id must match %s and not end with a dash", NameValidator.String())
+	}
+	if len(v.Id) > 59 {
+		return fmt.Errorf("serviceAccountToken.id must be 59 characters or fewer")
+	}
+	if v.Audience == "" {
+		return fmt.Errorf("serviceAccountToken.audience is required")
+	}
+	if strings.ContainsFunc(v.Audience, unicode.IsSpace) {
+		return fmt.Errorf("serviceAccountToken.audience must not contain whitespace")
+	}
+	if v.ExpirationSeconds != 0 && v.ExpirationSeconds < 600 {
+		return fmt.Errorf("serviceAccountToken.expirationSeconds must be 600 or more")
+	}
+
+	return v.validateMountPath()
+}
+
+func (v VolumeServiceAccountToken) validateMountPath() error {
+	if v.MountPath == "" {
+		return fmt.Errorf("serviceAccountToken.mountPath is required")
+	}
+	if !path.IsAbs(v.MountPath) || path.Clean(v.MountPath) != strings.TrimSuffix(v.MountPath, "/") {
+		return fmt.Errorf("serviceAccountToken.mountPath must be an absolute path with no . or .. segments")
+	}
+
+	// Most images link /var/run to /run, so a read-only volume at /run or /run/secrets blocks the mount of the default token.
+	p := path.Clean(v.MountPath)
+	if p == "/run" || p == "/run/secrets" || strings.HasPrefix(strings.TrimPrefix(p, "/var")+"/", "/run/secrets/kubernetes.io/") {
+		return fmt.Errorf("serviceAccountToken.mountPath can not be /run, /run/secrets or inside /var/run/secrets/kubernetes.io, use a directory such as /var/run/secrets/tokens")
 	}
 
 	return nil
