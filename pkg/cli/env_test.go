@@ -10,6 +10,7 @@ import (
 	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/structs"
 	"github.com/convox/stdcli"
+	"github.com/stretchr/testify/mock"
 	"github.com/stretchr/testify/require"
 )
 
@@ -308,7 +309,7 @@ func TestEnvMaskSetOldRack(t *testing.T) {
 
 func TestEnvMaskSetMissingApp(t *testing.T) {
 	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
-		i.On("AppConfigGet", "missing-app", "cli-env-mask").Return(nil, fmt.Errorf("app missing-app not found")).Once()
+		i.On("AppConfigGet", "missing-app", "cli-env-mask").Return(nil, fmt.Errorf("app config not found")).Once()
 		i.On("AppConfigSet", "missing-app", "cli-env-mask", "QVBJX1RPS0VO").Return(fmt.Errorf("failed to set config: namespaces \"convox-missing-app\" not found"))
 
 		res, err := testExecute(e, "env mask set API_TOKEN -a missing-app", nil)
@@ -317,6 +318,36 @@ func TestEnvMaskSetMissingApp(t *testing.T) {
 		require.Contains(t, res.Stderr, "namespaces")
 		require.NotContains(t, res.Stdout, "rack version may not support")
 	})
+}
+
+func TestEnvMaskSetEmptyListOnOlderV3Rack(t *testing.T) {
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		i.On("AppConfigGet", "app1", "cli-env-mask").Return(nil, fmt.Errorf(`secrets "cfg-cli-env-mask" not found`)).Once()
+		i.On("AppConfigSet", "app1", "cli-env-mask", "QVBJX1RPS0VO").Return(nil)
+		i.On("AppConfigGet", "app1", "cli-env-mask").Return(&structs.AppConfig{
+			Name:  "cli-env-mask",
+			Value: "API_TOKEN",
+		}, nil).Once()
+
+		res, err := testExecute(e, "env mask set API_TOKEN -a app1", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code)
+		require.Contains(t, res.Stdout, "OK")
+	})
+}
+
+func TestEnvMaskKeepsListItCannotRead(t *testing.T) {
+	for _, cmd := range []string{"env mask -a app1", "env mask set DB_URL -a app1", "env mask unset DB_URL -a app1"} {
+		testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+			i.On("AppConfigGet", "app1", "cli-env-mask").Return(nil, fmt.Errorf("response status 502")).Once()
+
+			res, err := testExecute(e, cmd, nil)
+			require.NoError(t, err)
+			require.Equal(t, 1, res.Code, cmd)
+			require.Contains(t, res.Stderr, "could not read the masked env keys: response status 502", cmd)
+			i.AssertNotCalled(t, "AppConfigSet", mock.Anything, mock.Anything, mock.Anything)
+		})
+	}
 }
 
 func TestEnvMaskSetInvalidFormat(t *testing.T) {
