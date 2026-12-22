@@ -156,7 +156,7 @@ func TestClusterHelmIDsCoversEveryChart(t *testing.T) {
 			require.Equalf(t, "1", f.text(cond.TrueResult.Range()), "count of helm_release.%s", name)
 			require.Equalf(t, "0", f.text(cond.FalseResult.Range()), "count of helm_release.%s", name)
 
-			want = append(want, fmt.Sprintf(`%s ? helm_release.%s[0].id : ""`, f.text(cond.Condition.Range()), name))
+			want = append(want, fmt.Sprintf(`%s ? helm_release.%s[0].id`, f.text(cond.Condition.Range()), name))
 		}
 	}
 
@@ -170,13 +170,22 @@ func TestClusterHelmIDsCoversEveryChart(t *testing.T) {
 	require.Equal(t, "join", call.Name)
 	require.Len(t, call.Args, 2)
 
-	list, ok := call.Args[1].(*hclsyntax.TupleConsExpr)
+	concat, ok := call.Args[1].(*hclsyntax.FunctionCallExpr)
+	require.True(t, ok, "cluster_helm_ids does not join a concat")
+	require.Equal(t, "concat", concat.Name)
+
+	list, ok := concat.Args[0].(*hclsyntax.TupleConsExpr)
 	require.True(t, ok, "cluster_helm_ids does not join a list")
 
 	var got []string
 
 	for _, e := range list.Exprs {
-		got = append(got, outputs.text(e.Range()))
+		got = append(got, strings.TrimSuffix(outputs.text(e.Range()), ` : ""`))
+	}
+
+	// charts added after 3.26.2 are appended, so the value does not change on a rack without them
+	for _, e := range concat.Args[1:] {
+		got = append(got, strings.TrimSuffix(strings.NewReplacer("[helm_release", "helm_release", ".id]", ".id").Replace(outputs.text(e.Range())), " : []"))
 	}
 
 	assert.ElementsMatch(t, want, got)

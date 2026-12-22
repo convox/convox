@@ -8,10 +8,10 @@ import (
 	"strings"
 	"time"
 
+	"github.com/convox/convox/pkg/common"
 	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/structs"
-	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	"github.com/pkg/errors"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
@@ -310,6 +310,22 @@ func (p *Provider) applyTriggersKEDA(app, ns, service string, opts structs.Servi
 		}
 	}
 
+	// The router keeps sending requests through the add-on while an override is active.
+	if p.IsKedaHttpEnabled {
+		ms, err := p.serviceManifestService(app, service)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+		if p.httpAutoscaled(ms) {
+			ht := httpTrigger(ms, "")
+			t, err := runtime.DefaultUnstructuredConverter.ToUnstructured(&ht)
+			if err != nil {
+				return errors.WithStack(err)
+			}
+			triggers = append(triggers, t)
+		}
+	}
+
 	existing, getErr := p.getScaledObjectForWrite(ns, service)
 	if getErr != nil && !kerr.IsNotFound(getErr) && !meta.IsNoMatchError(getErr) {
 		return errors.WithStack(getErr)
@@ -508,11 +524,7 @@ func (p *Provider) serviceManifestService(app, service string) (*manifest.Servic
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
-	r, err := p.ReleaseGet(app, a.Release)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
-	m, err := manifest.Load([]byte(r.Manifest), map[string]string{})
+	m, _, err := common.ReleaseManifest(p, app, a.Release)
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
@@ -530,7 +542,7 @@ func (p *Provider) reinstateManifestAutoscaler(ns, app, service string, ms *mani
 		return
 	}
 
-	if ms.Scale.Autoscale != nil && len(ms.Scale.Autoscale.Custom) > 0 {
+	if ms.Scale.Autoscale != nil && (len(ms.Scale.Autoscale.Custom) > 0 || p.httpAutoscaled(ms)) {
 		p.reinstateKedaScaledObject(ns, app, service, ms)
 		return
 	}
@@ -559,21 +571,12 @@ func (p *Provider) reinstateKedaScaledObject(ns, app, service string, ms *manife
 	min := int32(ms.Scale.Count.Min) //nolint:gosec
 	max := int32(ms.Scale.Count.Max) //nolint:gosec
 
-	var triggers []kedav1alpha1.ScaleTriggers
-	if ms.Scale.Autoscale != nil && ms.Scale.Autoscale.IsEnabled() {
-		promURL := strings.TrimSpace(os.Getenv("PROMETHEUS_URL"))
-		triggers = append(triggers, ms.Scale.Autoscale.BuildTriggers(app, service, promURL)...)
-	}
-	if ms.Scale.Keda != nil {
-		triggers = append(triggers, ms.Scale.Keda.Triggers...)
-	}
-
 	so := ms.KedaScaledObject(manifest.KedaScaledObjectParameters{
 		ServiceName: service,
 		Namespace:   ns,
 		MinCount:    min,
 		MaxCount:    max,
-		Triggers:    triggers,
+		Triggers:    p.autoscaleTriggers(app, ms, strings.TrimSpace(os.Getenv("PROMETHEUS_URL")), ""),
 	})
 	if so == nil {
 		return
@@ -585,6 +588,16 @@ func (p *Provider) reinstateKedaScaledObject(ns, app, service string, ms *manife
 		return
 	}
 	u := &unstructured.Unstructured{Object: obj}
+
+	// Marked as a deploy marks it, so a deploy that drops the http trigger also deletes this ScaledObject.
+	if p.httpAutoscaled(ms) {
+		if d, err := p.Cluster.AppsV1().Deployments(ns).Get(context.TODO(), service, am.GetOptions{}); err == nil && d.Labels["atom"] != "" {
+			u.SetLabels(map[string]string{"atom": d.Labels["atom"]})
+			if data, err := u.MarshalJSON(); err == nil {
+				u.SetAnnotations(map[string]string{corev1.LastAppliedConfigAnnotation: string(data)})
+			}
+		}
+	}
 
 	existing, getErr := p.getScaledObjectForWrite(ns, service)
 	if kerr.IsNotFound(getErr) {

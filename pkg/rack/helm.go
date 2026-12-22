@@ -57,6 +57,7 @@ func convoxHelmReleases(rack string) map[string]string {
 		"karpenter":            "kube-system",
 		"karpenter-crd":        "kube-system",
 		"keda":                 "keda",
+		"keda-add-ons-http":    "keda",
 		"vpa":                  "vpa",
 		"dcgm-exporter":        "kube-system",
 		"nvidia-device-plugin": "kube-system",

@@ -48,6 +48,9 @@ type ServiceAutoscaleState struct {
 	QueueThreshold *int   `json:"queue-threshold,omitempty"`
 	MetricName     string `json:"metric-name,omitempty"`
 	CustomTriggers int    `json:"custom-triggers,omitempty"`
+
+	HttpConcurrency int `json:"http-concurrency,omitempty"`
+	HttpRequestRate int `json:"http-request-rate,omitempty"`
 }
 
 type Services []Service

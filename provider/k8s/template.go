@@ -75,6 +75,7 @@ var renderedKinds = map[string][]string{
 	"app/certificate":      {"Certificate"},
 	"app/efs":              {"PersistentVolume", "PersistentVolumeClaim"},
 	"app/filestore":        {"PersistentVolumeClaim"},
+	"app/http-route":       {"InterceptorRoute", "Service"},
 	"app/httpproxy":        {"HTTPProxy"},
 	"app/ingress":          {"Ingress"},
 	"app/ingress-internal": {"Ingress"},

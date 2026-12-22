@@ -115,3 +115,63 @@ resource "helm_release" "keda" {
     })
   ]
 }
+
+locals {
+  keda_http_placement = {
+    nodeSelector = var.karpenter_enabled ? { "convox.io/system-node" = "true" } : {}
+    tolerations  = var.karpenter_enabled ? [{ key = "convox.io/system-node", operator = "Equal", value = "true", effect = "NoSchedule" }] : []
+  }
+}
+
+resource "helm_release" "keda_add_ons_http" {
+  depends_on = [
+    helm_release.keda,
+    aws_eks_node_group.cluster,
+  ]
+
+  count      = var.keda_enable && var.keda_http_enable ? 1 : 0
+  name       = "keda-add-ons-http"
+  repository = "https://kedacore.github.io/charts"
+  chart      = "keda-add-ons-http"
+  version    = "0.16.0"
+  namespace  = local.keda_namespace
+  timeout    = 600
+
+  # A null limit removes the chart's CPU limit; leaving the key out keeps it.
+  values = [
+    yamlencode({
+      images = {
+        tag = "0.16.1"
+      }
+
+      interceptor = merge(local.keda_http_placement, {
+        pullPolicy                    = "IfNotPresent"
+        replicas                      = { min = var.high_availability ? 2 : 1 }
+        drainTimeout                  = "540s"
+        terminationGracePeriodSeconds = 600
+        coldStart                     = { maxPendingRequests = 1000 }
+        resources = {
+          requests = { cpu = "100m", memory = "64Mi" }
+          limits   = { cpu = null, memory = "512Mi" }
+        }
+      })
+
+      scaler = merge(local.keda_http_placement, {
+        pullPolicy = "IfNotPresent"
+        replicas   = var.high_availability ? 2 : 1
+        resources = {
+          requests = { cpu = "50m" }
+          limits   = { cpu = null }
+        }
+      })
+
+      operator = merge(local.keda_http_placement, {
+        pullPolicy = "IfNotPresent"
+        resources = {
+          requests = { cpu = "50m" }
+          limits   = { cpu = null }
+        }
+      })
+    })
+  ]
+}
