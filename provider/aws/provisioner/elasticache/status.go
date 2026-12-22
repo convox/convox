@@ -73,21 +73,23 @@ func (p *Provisioner) waitUntilTargetReplicationGroupStatus(id string, conf *Sta
 	defer ticker.Stop()
 
 	for {
+		status, err := statusFn(id)
+		if err != nil {
+			return err
+		}
+
+		if provisioner.TargetExistsInStringArray(conf.Target, status) {
+			return nil
+		}
+
+		if provisioner.TargetExistsInStringArray(conf.Pending, status) {
+			p.logger.Logf("elastic cache still in %s state", status)
+		}
+
 		select {
 		case <-ctx.Done():
 			return fmt.Errorf("timeout reached: %s", ctx.Err())
 		case <-ticker.C:
-			status, err := statusFn(id)
-			if err != nil {
-				return err
-			}
-
-			if provisioner.TargetExistsInStringArray(conf.Target, status) {
-				return nil
-			}
-			if provisioner.TargetExistsInStringArray(conf.Pending, status) {
-				p.logger.Logf("elastic cache still in %s state", status)
-			}
 		}
 	}
 }
