@@ -130,8 +130,8 @@ func (p *Provider) runReleasePromoteWatcher(
 			currentRelease := ns.Annotations["convox.com/app-release"]
 			atomStatus := ns.Annotations["convox.com/app-status"]
 
-			// updateNamespace patches all three annotations together, so once
-			// app-release names this promote the whole triple is ours.
+			// app-status and app-release are always patched together, so once
+			// app-release names this promote both are ours.
 			if !observedInFlight {
 				stale := currentRelease == "" || currentRelease == state.PriorRelease
 				if currentRelease == state.AtomVersion || (stale && time.Now().UTC().After(mirrorDeadline)) {
