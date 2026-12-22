@@ -49,9 +49,9 @@ spec:
         paths:
         - backend:
             service:
-              name: {{.Service.Name}}
+              name: {{.Service.Name}}{{ if .HttpAutoscale }}-http{{ end }}
               port:
-                number: {{.Service.Port.Port}}
+                number: {{ if .HttpAutoscale }}8080{{ else }}{{.Service.Port.Port}}{{ end }}
           pathType: ImplementationSpecific
     {{ range .Service.Domains }}
     - host: {{ safe . }}
@@ -59,8 +59,8 @@ spec:
         paths:
         - backend:
             service:
-              name: {{$.Service.Name}}
+              name: {{$.Service.Name}}{{ if $.HttpAutoscale }}-http{{ end }}
               port:
-                number: {{$.Service.Port.Port}}
+                number: {{ if $.HttpAutoscale }}8080{{ else }}{{$.Service.Port.Port}}{{ end }}
           pathType: ImplementationSpecific
     {{ end }}

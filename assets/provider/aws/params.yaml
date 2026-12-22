@@ -430,6 +430,11 @@ Groups:
         type: boolean
         description: Installs KEDA (Kubernetes Event-Driven Autoscaling) for scaling
           based on event sources like SQS queue depth, Kafka lag, or custom metrics.
+      - name: keda_http_enable
+        default: "false"
+        type: boolean
+        description: Installs the KEDA HTTP add-on (beta), which lets a service scale to
+          zero and start again on the next HTTP request. Requires keda_enable.
       - name: vpa_enable
         default: "false"
         type: boolean

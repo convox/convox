@@ -271,6 +271,16 @@ func (m *Manifest) validateServices() []error {
 			claimIds[claim.Id] = true
 		}
 
+		if s.Scale.Autoscale != nil && s.Scale.Autoscale.Http != nil && !s.Agent.Enabled {
+			httpName := HttpServiceName(s.Name)
+			if len(httpName) > 63 {
+				errs = append(errs, fmt.Errorf("service %s: the name of a service with scale.autoscale.http must be 58 characters or fewer", s.Name))
+			}
+			if _, exists := serviceNames[httpName]; exists {
+				errs = append(errs, fmt.Errorf("service %s: generated service name %s conflicts with another service", s.Name, httpName))
+			}
+		}
+
 		if s.Stateful {
 			headlessName := s.Name + "-headless"
 			if len(headlessName) > 63 {
@@ -436,6 +446,8 @@ func validateServiceScale(s *Service) []error {
 		}
 	}
 
+	errs = append(errs, validateAutoscaleHttp(s)...)
+
 	errs = append(errs, validateAutoscaleMode(s.Name, "cpu", a.Cpu)...)
 	errs = append(errs, validateAutoscaleMode(s.Name, "memory", a.Memory)...)
 	errs = append(errs, validateAutoscaleMode(s.Name, "gpuUtilization", a.GpuUtilization)...)
@@ -456,7 +468,7 @@ func validateServiceScale(s *Service) []error {
 	if effMin == 0 && !autoscaleCanScaleToZero(a, s.Scale.Keda) {
 		errs = append(errs, fmt.Errorf(
 			"service %s: scale.min: 0 combined with only always-active autoscale triggers (cpu/memory) will never scale to zero; "+
-				"add scale.autoscale.queueDepth, scale.autoscale.gpuUtilization, or a scale.autoscale.custom[] trigger such as prometheus or cron, "+
+				"add scale.autoscale.http, scale.autoscale.queueDepth, scale.autoscale.gpuUtilization, or a scale.autoscale.custom[] trigger such as prometheus or cron, "+
 				"or raise scale.min to 1",
 			s.Name,
 		))
@@ -474,7 +486,7 @@ func autoscaleCanScaleToZero(a *ServiceAutoscale, k *ServiceScaleKeda) bool {
 	if a == nil {
 		return false
 	}
-	if a.GpuUtilization != nil || a.QueueDepth != nil {
+	if a.GpuUtilization != nil || a.QueueDepth != nil || a.Http != nil {
 		return true
 	}
 	triggers := a.Custom
@@ -488,6 +500,41 @@ func autoscaleCanScaleToZero(a *ServiceAutoscale, k *ServiceScaleKeda) bool {
 		}
 	}
 	return false
+}
+
+func validateAutoscaleHttp(s *Service) []error {
+	h := s.Scale.Autoscale.Http
+	if h == nil {
+		return nil
+	}
+
+	var errs []error
+
+	switch {
+	case min(h.Concurrency, h.RequestRate) < 0 || max(h.Concurrency, h.RequestRate) > math.MaxInt32:
+		errs = append(errs, fmt.Errorf("service %s: scale.autoscale.http.concurrency and requestRate must be between 1 and %d", s.Name, math.MaxInt32))
+	case h.Concurrency == 0 && h.RequestRate == 0:
+		errs = append(errs, fmt.Errorf("service %s: scale.autoscale.http requires concurrency or requestRate", s.Name))
+	}
+
+	if s.Port.Port == 0 {
+		errs = append(errs, fmt.Errorf("service %s: scale.autoscale.http requires port", s.Name))
+	} else if !strings.EqualFold(s.Port.Scheme, "http") {
+		errs = append(errs, fmt.Errorf("service %s: scale.autoscale.http requires an http port, got %s", s.Name, strings.ToLower(s.Port.Scheme)))
+	}
+
+	if s.Sticky {
+		errs = append(errs, fmt.Errorf("service %s: scale.autoscale.http can not be used with sticky", s.Name))
+	}
+
+	ans := s.IngressAnnotationsMap()
+	for _, k := range []string{"nginx.ingress.kubernetes.io/server-alias", "nginx.ingress.kubernetes.io/upstream-vhost"} {
+		if _, ok := ans[k]; ok {
+			errs = append(errs, fmt.Errorf("service %s: scale.autoscale.http can not be used with ingressAnnotations %s", s.Name, k))
+		}
+	}
+
+	return errs
 }
 
 func validateAutoscaleMode(service, field string, t *AutoscaleMode) []error {

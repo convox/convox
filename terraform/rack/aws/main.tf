@@ -61,6 +61,7 @@ module "api" {
   karpenter_enabled                         = var.karpenter_enabled
   system_readonly_rootfs_enabled            = var.system_readonly_rootfs_enabled
   keda_enable                               = var.keda_enable
+  keda_http_enable                          = var.keda_http_enable
   name                                      = var.name
   rack_name                                 = var.rack_name
   namespace                                 = module.k8s.namespace

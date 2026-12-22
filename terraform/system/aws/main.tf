@@ -202,6 +202,7 @@ module "cluster" {
   additional_karpenter_nodepools          = local.additional_karpenter_nodepools
   karpenter_node_overlays                 = local.karpenter_node_overlays
   keda_enable                             = var.keda_enable
+  keda_http_enable                        = var.keda_http_enable
   key_pair_name                           = var.key_pair_name
   kube_proxy_version                      = var.kube_proxy_version
   k8s_version                             = var.k8s_version
@@ -331,6 +332,7 @@ module "rack" {
   contour_internal_tls                      = var.contour_internal_tls
   image                                     = local.image
   keda_enable                               = var.keda_enable
+  keda_http_enable                          = var.keda_http_enable
   lbc_helm_id                               = module.cluster.lbc_helm_id
   cluster_helm_ids                          = module.cluster.cluster_helm_ids
   name                                      = local.name

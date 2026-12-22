@@ -33,6 +33,8 @@ import (
 
 var (
 	templates = templater.New(atomTmpl.TemplatesFS)
+
+	httpRouteDocument = regexp.MustCompile(`(?m)^apiVersion: http\.keda\.sh/`)
 )
 
 type Client struct {
@@ -568,6 +570,14 @@ func (c *Client) applyTemplate(namespace string, data []byte, filter string) ([]
 		// skip previous atom version's deprecated resources
 		if re.Match(parts[i]) {
 			continue
+		}
+
+		// a rollback can hold a route from before the KEDA HTTP add-on and its CRDs were removed
+		if httpRouteDocument.Match(parts[i]) {
+			if _, err := c.k8s.Discovery().ServerResourcesForGroupVersion("http.keda.sh/v1beta1"); ae.IsNotFound(err) {
+				parts[i] = nil
+				continue
+			}
 		}
 
 		dp, err := applyLabels(parts[i], labels)

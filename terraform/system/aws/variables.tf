@@ -512,6 +512,11 @@ variable "keda_enable" {
   default = false
 }
 
+variable "keda_http_enable" {
+  type    = bool
+  default = false
+}
+
 variable "key_pair_name" {
   type    = string
   default = ""

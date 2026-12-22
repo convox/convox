@@ -89,6 +89,7 @@ type Provider struct {
 	JwtMngr                             *jwt.JwtManager
 	IsKarpenterEnabled                  bool
 	IsKedaEnabled                       bool
+	IsKedaHttpEnabled                   bool
 	IsVpaEnabled                        bool
 	Name                                string
 	ReleasesToRetainAfterActive         int
@@ -284,6 +285,7 @@ func FromEnv() (*Provider, error) {
 		EcrDockerHubCachePrefix:          os.Getenv("ECR_DOCKER_HUB_CACHE_PREFIX"),
 		IsKarpenterEnabled:               os.Getenv("KARPENTER_ENABLED") == "true",
 		IsKedaEnabled:                    os.Getenv("KEDA_ENABLED") == "true",
+		IsKedaHttpEnabled:                os.Getenv("KEDA_HTTP_ENABLED") == "true",
 		IsVpaEnabled:                     os.Getenv("VPA_ENABLED") == "true",
 		networkPolicyKick:                make(chan string, 32),
 	}

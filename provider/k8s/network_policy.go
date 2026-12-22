@@ -229,6 +229,10 @@ func networkPolicyPortKey(np networkingv1.NetworkPolicyPort) string {
 }
 
 func (p *Provider) reconcileNetworkPolicy(ctx context.Context, namespace string) error {
+	if err := p.reconcileInterceptorPolicy(ctx); err != nil {
+		fmt.Printf("ns=network_policy at=warn kind=reconcile rack=%s namespace=%s err=%q\n", p.Name, kedaNamespace, err)
+	}
+
 	selector := fmt.Sprintf("system=convox,rack=%s,type=app", p.Name)
 	if namespace != "" {
 		selector += ",kubernetes.io/metadata.name=" + namespace
@@ -353,6 +357,9 @@ func (p *Provider) reconcileBalancerPolicies(ctx context.Context, isolation *net
 
 func (p *Provider) networkIsolationPolicyFor(namespace, tid string, sandbox bool) *networkingv1.NetworkPolicy {
 	np := networkIsolationPolicy(namespace, p.Namespace, p.Name, tid)
+	if p.IsKedaHttpEnabled {
+		np.Spec.Ingress[0].From = append(np.Spec.Ingress[0].From, interceptorPeer())
+	}
 	if sandbox {
 		np.Spec.PodSelector = nonSandboxPodSelector()
 	}

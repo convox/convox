@@ -473,9 +473,21 @@ type ServiceAutoscale struct {
 	Memory          *AutoscaleMode               `yaml:"memory,omitempty"          json:"memory,omitempty"`
 	GpuUtilization  *AutoscaleMode               `yaml:"gpuUtilization,omitempty"  json:"gpuUtilization,omitempty"`
 	QueueDepth      *AutoscaleMode               `yaml:"queueDepth,omitempty"      json:"queueDepth,omitempty"`
+	Http            *ServiceAutoscaleHttp        `yaml:"http,omitempty"            json:"http,omitempty"`
 	Custom          []kedav1alpha1.ScaleTriggers `yaml:"custom,omitempty"          json:"custom,omitempty"`
 	CooldownPeriod  *int32                       `yaml:"cooldownPeriod,omitempty"  json:"cooldownPeriod,omitempty"`
 	PollingInterval *int32                       `yaml:"pollingInterval,omitempty" json:"pollingInterval,omitempty"`
+}
+
+// ServiceAutoscaleHttp scales on requests per process. Zero leaves a target unset.
+type ServiceAutoscaleHttp struct {
+	Concurrency int `yaml:"concurrency,omitempty" json:"concurrency,omitempty"`
+	RequestRate int `yaml:"requestRate,omitempty" json:"requestRate,omitempty"`
+}
+
+// HttpServiceName returns the name of the Service that routes to a service through the HTTP autoscaler.
+func HttpServiceName(service string) string {
+	return service + "-http"
 }
 
 // AutoscaleMode is the unified shape for an autoscale trigger configuration.
@@ -535,7 +547,7 @@ func (a *ServiceAutoscale) IsEnabled() bool {
 		return false
 	}
 	return a.Cpu != nil || a.Memory != nil || a.GpuUtilization != nil ||
-		a.QueueDepth != nil || len(a.Custom) > 0
+		a.QueueDepth != nil || a.Http != nil || len(a.Custom) > 0
 }
 
 func (a *ServiceAutoscale) NeedsPrometheus() bool {
@@ -689,6 +701,12 @@ func (ss Service) KedaScaledObject(params KedaScaledObjectParameters) *kedav1alp
 	if ss.Scale.Autoscale != nil {
 		so.Spec.CooldownPeriod = cmp.Or(so.Spec.CooldownPeriod, ss.Scale.Autoscale.CooldownPeriod)
 		so.Spec.PollingInterval = cmp.Or(so.Spec.PollingInterval, ss.Scale.Autoscale.PollingInterval)
+
+		// KEDA stops a running service as soon as its ScaledObject is created unless this is set.
+		if ss.Scale.Autoscale.Http != nil {
+			cooldown := int32(300)
+			so.Spec.InitialCooldownPeriod = cmp.Or(so.Spec.InitialCooldownPeriod, so.Spec.CooldownPeriod, &cooldown)
+		}
 	}
 
 	if name := KedaHPAName(params.ServiceName); name != "" {

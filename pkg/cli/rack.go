@@ -96,7 +96,7 @@ var awsKnownParams = map[string]bool{
 	"karpenter_node_os": true, "karpenter_node_overlays_config": true,
 	"karpenter_node_taints": true, "karpenter_node_volume_type": true,
 	"karpenter_node_volume_iops": true, "karpenter_node_volume_throughput": true,
-	"keda_enable": true, "key_pair_name": true,
+	"keda_enable": true, "keda_http_enable": true, "key_pair_name": true,
 	"kube_proxy_version": true, "kubelet_registry_burst": true,
 	"kubelet_registry_pull_qps": true, "max_on_demand_count": true,
 	"min_on_demand_count":     true,
@@ -239,6 +239,7 @@ var boolParams = map[string]bool{
 	"contour_internal_tls":              true,
 	"karpenter_consolidation_enabled":   true,
 	"keda_enable":                       true,
+	"keda_http_enable":                  true,
 	"pod_identity_agent_enable":         true,
 	"router_user_snippets_disable":      true,
 	"seccomp_default_enabled":           true,
@@ -327,6 +328,7 @@ var paramGroups = map[string]map[string]bool{
 		"karpenter_node_volume_type":              true,
 		"karpenter_system_node_min_count_per_az":  true,
 		"keda_enable":                             true,
+		"keda_http_enable":                        true,
 	},
 	"gpu": {
 		"additional_karpenter_nodepools_config": true, // dual-listed in karpenter
@@ -463,6 +465,7 @@ var paramGroups = map[string]map[string]bool{
 		"karpenter_enabled":                       true,
 		"karpenter_system_node_min_count_per_az":  true,
 		"keda_enable":                             true,
+		"keda_http_enable":                        true,
 		"max_on_demand_count":                     true,
 		"min_on_demand_count":                     true,
 		"node_max_unavailable_percentage":         true,
@@ -2861,6 +2864,10 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		params[k] = strconv.FormatBool(b)
 	}
 
+	if err := validateKedaHttpParams(params, currentParams); err != nil {
+		return err
+	}
+
 	if params["app_rack_url_disable"] == "true" {
 		fmt.Fprintf(os.Stderr, "WARNING: running app processes keep RACK_URL until each app's next deploy. Apps that call the rack API through RACK_URL lose access and need their own, set with 'convox env set'.\n")
 	}
@@ -3953,6 +3960,12 @@ func RackParamsSet(_ sdk.Interface, c *stdcli.Context) error {
 	force, _ := c.Value("force").(bool)
 	if err := validateAndMutateParams(params, r.Provider(), currentParams, force); err != nil {
 		return err
+	}
+
+	if !force {
+		if err := checkKedaHttpInUse(r, params, currentParams); err != nil {
+			return err
+		}
 	}
 
 	if err := r.UpdateParams(params); err != nil {

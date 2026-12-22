@@ -24,7 +24,6 @@ import (
 	"github.com/convox/convox/provider/aws/provisioner/elasticache"
 	"github.com/convox/convox/provider/aws/provisioner/rds"
 	ca "github.com/convox/convox/provider/k8s/pkg/apis/convox/v1"
-	kedav1alpha1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	"github.com/pkg/errors"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
@@ -188,8 +187,10 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 
 		progressDeadlines, crashRestartLimits, maxProgressDeadline = p.fastFailStateForPromote(m.Services)
 
+		var current *manifest.Manifest
+
 		if a.Release != "" && a.Release != id {
-			current, _, err := common.ReleaseManifest(p, app, a.Release)
+			current, _, err = common.ReleaseManifest(p, app, a.Release)
 			if err != nil {
 				return errors.WithStack(err)
 			}
@@ -238,6 +239,14 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 				return errors.WithStack(err)
 			}
 
+			if err := p.validateHttpAutoscale(app, m); err != nil {
+				return errors.WithStack(err)
+			}
+
+			if err := p.validateHttpOverride(app, m, current); err != nil {
+				return errors.WithStack(err)
+			}
+
 			if err := m.ValidateLabels(); err != nil {
 				return structs.ErrBadRequest("%s", err)
 			}
@@ -268,6 +277,14 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 
 			items = append(items, data)
 		}
+
+		// http autoscale routes
+		routes, err := p.releaseTemplateHttpRoutes(a, m, current)
+		if err != nil {
+			return errors.WithStack(err)
+		}
+
+		items = append(items, routes...)
 
 		// ingress
 		if rss := m.Services.Routable().External(); len(rss) > 0 {
@@ -371,6 +388,10 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 
 		if err := p.releaseAppConfigs(a, m); err != nil {
 			return err
+		}
+
+		if err := p.restartHttpCooldown(app, m, current); err != nil {
+			return errors.WithStack(err)
 		}
 	}
 
@@ -904,6 +925,7 @@ func (p *Provider) releaseTemplateIngress(a *structs.App, ss manifest.Services, 
 			"Class":                      p.Engine.IngressClass(),
 			"ConvoxDomainTLSCertDisable": !p.ConvoxDomainTLSCertDisable,
 			"Host":                       p.ServiceHost(a.Name, s),
+			"HttpAutoscale":              p.httpAutoscaled(&s),
 			"Idles":                      common.DefaultBool(opts.Idle, idles),
 			"Namespace":                  p.AppNamespace(a.Name),
 			"Rack":                       p.Name,
@@ -974,6 +996,7 @@ func (p *Provider) releaseTemplateIngressInternal(a *structs.App, ss manifest.Se
 			"Class":                      p.Engine.IngressInternalClass(),
 			"ConvoxDomainTLSCertDisable": !p.ConvoxDomainTLSCertDisable,
 			"Host":                       p.ServiceHost(a.Name, s),
+			"HttpAutoscale":              p.httpAutoscaled(&s),
 			"Idles":                      common.DefaultBool(opts.Idle, idles),
 			"Namespace":                  p.AppNamespace(a.Name),
 			"Rack":                       p.Name,
@@ -1433,6 +1456,17 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 			})
 			wantsAutoscale = false
 		}
+		if !p.IsKedaHttpEnabled && wantsAutoscale && wantsHttpAutoscale(&s) {
+			_ = p.EventSend("release:autoscale-disabled", structs.EventSendOptions{
+				Data: map[string]string{
+					"actor":   "system",
+					"app":     a.Name,
+					"service": s.Name,
+					"reason":  "rack has keda_http_enable=false; autoscale ignored, using Count.Min static replicas",
+				},
+			})
+			wantsAutoscale = false
+		}
 
 		if (s.Agent.Enabled || s.Stateful) && s.Deployment.ProgressDeadline > 0 {
 			kind := "agent services run as DaemonSets"
@@ -1516,13 +1550,15 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 
 		if wantsAutoscale && p.IsKedaEnabled && s.Scale.Count.Max > s.Scale.Count.Min {
 			promURL := os.Getenv("PROMETHEUS_URL")
-			if promURL == "" && s.Scale.Autoscale.NeedsPrometheus() {
+			prometheusSkipped := promURL == "" && s.Scale.Autoscale.NeedsPrometheus()
+			if prometheusSkipped {
 				// Service requires Prometheus (gpu-utilization or queue-depth
 				// autoscale without an explicit per-trigger prometheusUrl) but
 				// PROMETHEUS_URL is empty. Skip the ScaledObject build for this
 				// service and emit an audit-trail event. Non-Prometheus triggers
-				// (cpu, memory, manual scale.keda.triggers) take the else branch
-				// below and render normally. VPA rendering further down also
+				// (cpu, memory, manual scale.keda.triggers) take the branch
+				// below and render normally, and so does an http trigger next to
+				// the skipped Prometheus ones. VPA rendering further down also
 				// continues unconditionally for this service — the skip is scoped
 				// to the ScaledObject only, not the entire iteration.
 				skippedStatus := "skipped"
@@ -1535,14 +1571,9 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 					},
 					Status: &skippedStatus,
 				})
-			} else {
-				var triggers []kedav1alpha1.ScaleTriggers
-				if s.Scale.Autoscale.IsEnabled() {
-					triggers = append(triggers, s.Scale.Autoscale.BuildTriggers(a.Name, s.Name, promURL)...)
-				}
-				if s.Scale.IsKedaEnabled() {
-					triggers = append(triggers, s.Scale.Keda.Triggers...)
-				}
+			}
+			if !prometheusSkipped || p.httpAutoscaled(&s) {
+				triggers := p.autoscaleTriggers(a.Name, &s, promURL, r.Id)
 
 				// MinCount / MaxCount are int in the manifest type but int32 in
 				// KEDA's ScaledObject spec (mirrors upstream `*int32`). Clamp

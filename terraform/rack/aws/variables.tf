@@ -191,6 +191,11 @@ variable "keda_enable" {
   default = false
 }
 
+variable "keda_http_enable" {
+  type    = bool
+  default = false
+}
+
 variable "lbc_helm_id" {
   default = ""
   type    = string

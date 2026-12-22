@@ -83,6 +83,7 @@ module "k8s" {
     GPU_METRICS_MAX_CONCURRENT                = var.gpu_metrics_max_concurrent
     KARPENTER_ENABLED                         = var.karpenter_enabled
     KEDA_ENABLED                              = var.keda_enable
+    KEDA_HTTP_ENABLED                         = var.keda_enable && var.keda_http_enable
     VPA_ENABLED                               = var.vpa_enable
     FEATURE_GATES                             = var.api_feature_gates
     ROUTER_TYPE                               = var.router_type

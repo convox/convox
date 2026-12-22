@@ -1,0 +1,55 @@
+apiVersion: http.keda.sh/v1beta1
+kind: InterceptorRoute
+metadata:
+  namespace: {{.Namespace}}
+  name: {{.Service.Name}}
+  labels:
+    app: {{.App}}
+    rack: {{.Rack}}
+    service: {{.Service.Name}}
+    system: convox
+    {{ range keyValue .Service.Labels }}
+    {{ yamlScalar .Key }}: {{ yamlQuote .Value }}
+    {{ end }}
+spec:
+  target:
+    service: {{.Service.Name}}
+    port: {{.Service.Port.Port}}
+  rules:
+    {{ range .Hosts }}
+    - hosts:
+      {{ range . }}
+      - {{ yamlQuote . }}
+      {{ end }}
+    {{ end }}
+  scalingMetric:
+    concurrency:
+      targetValue: {{.Concurrency}}
+    {{ with .RequestRate }}
+    requestRate:
+      targetValue: {{.}}
+    {{ end }}
+  timeouts:
+    readiness: {{.ReadinessTimeout}}s
+    responseHeader: 0s
+---
+apiVersion: v1
+kind: Service
+metadata:
+  namespace: {{.Namespace}}
+  name: {{.Name}}
+  labels:
+    app: {{.App}}
+    rack: {{.Rack}}
+    service: {{.Service.Name}}
+    system: convox
+    {{ range keyValue .Service.Labels }}
+    {{ yamlScalar .Key }}: {{ yamlQuote .Value }}
+    {{ end }}
+spec:
+  type: ExternalName
+  externalName: keda-add-ons-http-interceptor-proxy.keda.svc.cluster.local
+  ports:
+    - name: main
+      port: 8080
+      protocol: TCP
