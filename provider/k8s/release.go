@@ -121,6 +121,9 @@ func (p *Provider) ReleaseList(app string, opts structs.ReleaseListOptions) (str
 }
 
 func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOptions) error {
+	timer := newPromoteTimer(app, id)
+	defer timer.finish()
+
 	a, err := p.appGetLive(app)
 	if err != nil {
 		return errors.WithStack(err)
@@ -268,6 +271,8 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 			}
 		}
 
+		timer.step("templates")
+
 		e, err := structs.NewEnvironment([]byte(r.Env))
 		if err != nil {
 			return errors.WithStack(err)
@@ -367,6 +372,8 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 
 		items = append(items, data)
 
+		timer.step("pod_identity")
+
 		// a re-promote on a tid rack skips the refusal above and must not recreate roles either
 		if pe, ok := p.Engine.(PodIdentityEngine); ok && !p.FeatureGates[options.FeatureGateTid] {
 			created, err := pe.SyncPodIdentity(app, m)
@@ -380,6 +387,8 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 			}
 		}
 
+		timer.step("rds")
+
 		// rds resources
 		rdsItems, rdsDeps, err := p.releaseRdsResources(a, e, m)
 		if err != nil {
@@ -390,6 +399,8 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 		if len(rdsDeps) > 0 {
 			dependencies = append(dependencies, rdsDeps...)
 		}
+
+		timer.step("elasticache")
 
 		// elasticache resources
 		elasticacheItems, elastiDeps, err := p.releaseElasticacheResources(a, e, m)
@@ -402,6 +413,8 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 			dependencies = append(dependencies, elastiDeps...)
 		}
 
+		timer.step("configs")
+
 		if err := p.releaseAppConfigs(a, m); err != nil {
 			return err
 		}
@@ -412,6 +425,8 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 	}
 
 	tdata := bytes.Join(items, []byte("---\n"))
+
+	timer.step("apply")
 
 	// Cover the longest per-service deadline so the Atom does not fail a rollout
 	// the Deployment was rendered to allow. An explicit caller timeout wins:
