@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/http"
 	"time"
 
 	"github.com/convox/convox/pkg/options"
@@ -14,6 +15,19 @@ import (
 func renderStatusCode(w io.Writer, code int) error {
 	_, err := fmt.Fprintf(w, "F1E49A85-0AD7-4AEF-A618-C249C6E6568D:%d\n", code)
 	return err
+}
+
+// abortStarted drops the connection once the response has begun, because an
+// error written after a 200 reads as success. The flush keeps a router from
+// retrying a request whose response it never saw.
+func abortStarted(c *stdapi.Context, err error) error {
+	if c.Response().Code() == 0 {
+		return err
+	}
+
+	_ = c.Logger().Error(err)
+	c.Response().Flush()
+	panic(http.ErrAbortHandler)
 }
 
 // requestTID reads the tenant ID stamped on the request. X-Convox-TID is the
