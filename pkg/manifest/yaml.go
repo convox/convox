@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"reflect"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -139,7 +140,45 @@ func (v Resources) MarshalYAML() (interface{}, error) {
 }
 
 func (v *Resources) UnmarshalYAML(unmarshal func(interface{}) error) error {
-	return unmarshalMapSlice(unmarshal, v)
+	if err := unmarshalMapSlice(unmarshal, v); err != nil {
+		return err
+	}
+
+	var written map[string]struct {
+		Options struct {
+			Version string `yaml:"version"`
+		} `yaml:"options"`
+	}
+
+	// a typed read keeps the text of a decimal that the read above took as a float
+	if err := unmarshal(&written); err == nil {
+		for i := range *v {
+			r := &(*v)[i]
+			w := written[r.Name].Options.Version
+
+			if f := r.Options["version"]; r.IsContainerizedResource() && f != w && f == floatVersion(w) {
+				r.Options["version"] = w
+				r.VersionAsFloat = f
+			}
+		}
+	}
+
+	return nil
+}
+
+var decimalVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+$`)
+
+func floatVersion(version string) string {
+	if !decimalVersion.MatchString(version) {
+		return version
+	}
+
+	f, err := strconv.ParseFloat(version, 64)
+	if err != nil {
+		return version
+	}
+
+	return strconv.FormatFloat(f, 'g', -1, 64)
 }
 
 func (v *Resource) SetName(name string) error {

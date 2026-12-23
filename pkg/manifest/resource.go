@@ -32,6 +32,9 @@ type Resource struct {
 	Provider string            `yaml:"provider,omitempty"`
 	Image    string            `yaml:"image,omitempty"`
 	Options  map[string]string `yaml:"options"`
+
+	// VersionAsFloat is the version older racks read from an unquoted decimal, set when it differs from the written one.
+	VersionAsFloat string `yaml:"-"`
 }
 
 type Resources []Resource

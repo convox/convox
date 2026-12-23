@@ -135,6 +135,8 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 
 	priorRelease := a.Release
 
+	defer p.FlushStateLog(p.ContextTID(), app)
+
 	items := [][]byte{}
 	dependencies := []string{}
 
@@ -456,8 +458,6 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 		Data:   map[string]string{"app": app, "id": id, "actor": capturedActor},
 		Status: options.String("start"),
 	})
-
-	p.FlushStateLog(p.ContextTID(), app)
 
 	if watchable {
 		p.launchReleasePromoteWatcher(app, &state)
@@ -2231,22 +2231,56 @@ func (p *Provider) resourceVersion(app string, r manifest.Resource) (string, err
 		return "", nil
 	}
 
-	if v := r.Options["version"]; v != "" {
-		return v, nil
+	version := r.Options["version"]
+
+	if version != "" && r.VersionAsFloat == "" {
+		return version, nil
 	}
 
 	ns := p.AppNamespace(app)
 	name := fmt.Sprintf("resource-%s", nameFilter(r.Name))
+	running := ""
 
 	d, err := p.Cluster.AppsV1().Deployments(ns).Get(context.TODO(), name, am.GetOptions{})
 	switch {
 	case kerr.IsNotFound(err):
+		if version != "" {
+			if !info.hasData {
+				return version, nil
+			}
+
+			if _, err := p.Cluster.CoreV1().PersistentVolumeClaims(ns).Get(context.TODO(), name, am.GetOptions{}); kerr.IsNotFound(err) {
+				return version, nil
+			} else if err != nil {
+				return "", errors.WithStack(err)
+			}
+		}
 	case err != nil:
 		return "", errors.WithStack(err)
 	case len(d.Spec.Template.Spec.Containers) > 0:
-		if v := resourceVersionFromImage(r.Type, d.Spec.Template.Spec.Containers[0].Image); v != "" {
-			return v, nil
+		running = resourceVersionFromImage(r.Type, d.Spec.Template.Spec.Containers[0].Image)
+	}
+
+	if version != "" {
+		if running == version {
+			return version, nil
 		}
+
+		line := fmt.Sprintf(
+			"resource %s: version %s without quotes is read as %s for an existing resource, as on earlier rack versions, and runs %s. Write %s to keep that, or %q in quotes to run %s",
+			r.Name, version, r.VersionAsFloat, resourceImage("", r.Type, r.VersionAsFloat), r.VersionAsFloat, version, resourceImage("", r.Type, version),
+		)
+		if info.hasData {
+			line += ", which must be able to read the existing data"
+		}
+
+		tempRdsEventLogStore.Add(p.ContextTID(), app, line)
+
+		return r.VersionAsFloat, nil
+	}
+
+	if running != "" {
+		return running, nil
 	}
 
 	if !info.hasData {
