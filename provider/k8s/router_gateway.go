@@ -545,7 +545,8 @@ func (c *routerGatewayCluster) contourReady(gateway string) bool {
 	selector := routerSelector(routerTypeContour, gateway)
 
 	for i := range c.daemonSets {
-		if routerSelectorMatches(selector, c.daemonSets[i].Spec.Template.Labels) && c.daemonSets[i].Status.NumberReady > 0 {
+		ds := &c.daemonSets[i]
+		if routerSelectorMatches(selector, ds.Spec.Template.Labels) && ds.Status.NumberReady > 0 && ds.Status.NumberReady >= ds.Status.DesiredNumberScheduled-1 {
 			return true
 		}
 	}
