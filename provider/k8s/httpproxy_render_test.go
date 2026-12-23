@@ -105,6 +105,7 @@ func TestRenderTemplateCertificateIssuer(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, string(dflt), "name: letsencrypt")
 	require.Equal(t, 1, strings.Count(string(dflt), "rotationPolicy: Never"), "cert-manager defaults this to Always from v1.18")
+	require.Equal(t, 1, strings.Count(string(dflt), "\n  ownerReferences: []\n"), "a Certificate still owned by the nginx Ingress is deleted with it")
 
 	withDomains := map[string]interface{}{}
 	for k, v := range base {
@@ -116,6 +117,7 @@ func TestRenderTemplateCertificateIssuer(t *testing.T) {
 	dom, err := p.RenderTemplate("app/certificate", withDomains)
 	require.NoError(t, err)
 	require.Equal(t, 2, strings.Count(string(dom), "rotationPolicy: Never"), "cert-manager defaults this to Always from v1.18")
+	require.Equal(t, 2, strings.Count(string(dom), "\n  ownerReferences: []\n"), "a Certificate still owned by the nginx Ingress is deleted with it")
 
 	base["CertIssuer"] = "self-signed"
 	ss, err := p.RenderTemplate("app/certificate", base)
