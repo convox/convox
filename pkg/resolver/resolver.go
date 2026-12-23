@@ -111,7 +111,7 @@ func (r *Resolver) resolve(typ, host, router string) (string, bool) {
 				fmt.Printf("err: %+v\n", err)
 				return "", true
 			}
-			if len(ips) < 0 {
+			if len(ips) == 0 {
 				fmt.Printf("no ip found for: %s\n", router)
 				return "", true
 			}

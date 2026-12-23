@@ -155,7 +155,7 @@ const accumulationNote = `Cost accumulates per (instance-type, capacity-type) co
 
 const costRangeUnsupportedNotice = "Date ranges need rack version 3.25.10 or later; showing the month-to-date snapshot"
 
-const trackingDisabledNotice = `Cost tracking is disabled on this rack. Values shown are the most-recent persisted snapshot and may be empty or stale. To enable: convox rack params set cost_tracking_enable=true`
+const trackingDisabledNotice = `Cost tracking is disabled on this rack. Values shown are the most-recent persisted snapshot and may be empty or stale. To enable on an AWS, Azure or GCP rack: convox rack params set cost_tracking_enable=true`
 
 func printCostBreakdown(c *stdcli.Context, cost *structs.AppCost) error {
 	if len(cost.VariantBreakdown) > 0 {
