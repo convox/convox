@@ -1,20 +1,10 @@
 package elasticache
 
-import (
-	"fmt"
-	"strings"
-)
-
 func (p *Provisioner) ApplyReplicationGroupInstallDefaults(options map[string]string) error {
 	if _, has := options[ParamPort]; !has {
 		options[ParamPort] = DefaultCachePort(options[ParamEngine])
 	}
 
-	if strings.EqualFold(options[ParamTransitEncryptionEnabled], "true") {
-		if _, has := options[ParamAuthToken]; !has {
-			return fmt.Errorf("when transit encryption is enabled, authToken/password param is required")
-		}
-	}
 	return nil
 }
 
