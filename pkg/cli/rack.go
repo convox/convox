@@ -153,7 +153,7 @@ var azureKnownParams = map[string]bool{
 	"azure_files_enable": true, "cert_duration": true, "cost_tracking_enable": true, "cost_tracking_history_days": true,
 	"docker_hub_password": true, "docker_hub_username": true, "elasticsearch_disk": true,
 	"fluentd_memory": true, "high_availability": true, "idle_timeout": true,
-	"image": true, "k8s_version": true, "max_on_demand_count": true,
+	"image": true, "k8s_version": true, "k8s_version_pin": true, "max_on_demand_count": true,
 	"min_on_demand_count": true, "name": true, "nginx_additional_config": true,
 	"nginx_image": true, "node_disk": true, "node_type": true,
 	"nvidia_device_plugin_enable": true, "nvidia_device_time_slicing_replicas": true,
@@ -677,6 +677,7 @@ var paramGroups = map[string]map[string]bool{
 		"efs_csi_driver_version":               true,
 		"gpu_observability_chart_version":      true,
 		"k8s_version":                          true,
+		"k8s_version_pin":                      true,
 		"kube_proxy_version":                   true,
 		"nginx_image":                          true,
 		"pod_identity_agent_version":           true,
@@ -784,6 +785,7 @@ var clearableParams = map[string]bool{
 	"nginx_additional_config":     true,
 	"karpenter_build_imds_tokens": true,
 	"nginx_image":                 true,
+	"k8s_version_pin":             true,
 	// Credentials — clear means "remove auth"
 	"docker_hub_username": true,
 	"docker_hub_password": true,
@@ -2527,6 +2529,10 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		}
 	}
 
+	if v, has := params["k8s_version_pin"]; has && v != "" && !k8sVersionPinRe.MatchString(v) {
+		return errors.New("param 'k8s_version_pin' must be a full Kubernetes version, such as 1.36.6")
+	}
+
 	k8sResourceParams := map[string]bool{
 		"contour_cpu_request": true, "contour_memory_request": true, "envoy_cpu_request": true,
 		"envoy_memory_request": true,
@@ -3953,6 +3959,12 @@ func RackParamsSet(_ sdk.Interface, c *stdcli.Context) error {
 	force, _ := c.Value("force").(bool)
 	if err := validateAndMutateParams(params, r.Provider(), currentParams, force); err != nil {
 		return err
+	}
+
+	if pin := params["k8s_version_pin"]; pin != "" && !force {
+		if err := checkK8sVersionPin(c, r, pin); err != nil {
+			return err
+		}
 	}
 
 	if err := r.UpdateParams(params); err != nil {

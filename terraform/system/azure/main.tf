@@ -48,6 +48,7 @@ module "cluster" {
   additional_build_groups             = local.additional_build_groups
   azure_files_enable                  = var.azure_files_enable
   k8s_version                         = var.k8s_version
+  k8s_version_pin                     = var.k8s_version_pin
   max_on_demand_count                 = var.max_on_demand_count
   min_on_demand_count                 = var.min_on_demand_count
   name                                = local.name
@@ -56,7 +57,6 @@ module "cluster" {
   nvidia_device_plugin_enable         = var.nvidia_device_plugin_enable
   nvidia_device_time_slicing_replicas = var.nvidia_device_time_slicing_replicas
   terraform_update_timeout            = var.terraform_update_timeout
-  region                              = var.region
   resource_group                      = azurerm_resource_group.rack.id
   resource_group_name                 = azurerm_resource_group.rack.name
   resource_group_location             = azurerm_resource_group.rack.location

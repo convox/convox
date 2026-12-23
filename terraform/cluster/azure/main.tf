@@ -14,9 +14,8 @@ provider "helm" {
   }
 }
 
-data "azurerm_kubernetes_service_versions" "available" {
-  location       = var.region
-  version_prefix = "${var.k8s_version}."
+locals {
+  k8s_version = substr(var.k8s_version_pin, 0, length(var.k8s_version) + 1) == "${var.k8s_version}." ? var.k8s_version_pin : var.k8s_version
 }
 
 resource "random_string" "suffix" {
@@ -44,7 +43,7 @@ resource "azurerm_kubernetes_cluster" "rack" {
   location            = var.resource_group_location
   resource_group_name = var.resource_group_name
   dns_prefix          = var.name
-  kubernetes_version  = data.azurerm_kubernetes_service_versions.available.latest_version
+  kubernetes_version  = local.k8s_version
   oidc_issuer_enabled = true
 
   default_node_pool {
@@ -56,7 +55,7 @@ resource "azurerm_kubernetes_cluster" "rack" {
     node_count                  = var.min_on_demand_count
     vm_size                     = var.node_type
     os_disk_size_gb             = var.node_disk
-    orchestrator_version        = data.azurerm_kubernetes_service_versions.available.latest_version
+    orchestrator_version        = local.k8s_version
   }
 
   service_principal {

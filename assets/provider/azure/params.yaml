@@ -103,6 +103,16 @@ Groups:
         type: integer
         description: Node disk size in GB
         allowedMinValue: 30
+      - name: k8s_version_pin
+        default: "null"
+        sideNote: Keeps the current Kubernetes patch unless set
+        optional: true
+        type: string
+        regex: ^1\.[1-9][0-9]*\.(0|[1-9][0-9]*)$
+        description: Kubernetes patch version for the control plane and every node
+          pool &l &i e.g. &i 1.36.6 &l Must be a version of the Kubernetes minor
+          that the Rack runs, and not older than the running version. Moving to a
+          newer patch replaces the nodes.
       - name: min_on_demand_count
         default: "3"
         type: integer

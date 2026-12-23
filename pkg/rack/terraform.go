@@ -82,6 +82,7 @@ var preserveEmpty = map[string]bool{
 	"router_log_redact_params":            true,
 	"eks_log_types":                       true,
 	"eks_api_server_private_access_cidrs": true,
+	"k8s_version_pin":                     true,
 	"convox_rack_domain":                  true,
 	"user_data":                           true,
 	"user_data_url":                       true,

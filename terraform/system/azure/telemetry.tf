@@ -18,6 +18,7 @@ locals {
     idle_timeout                         = var.idle_timeout
     image                                = var.image
     k8s_version                          = var.k8s_version
+    k8s_version_pin                      = var.k8s_version_pin
     max_on_demand_count                  = var.max_on_demand_count
     min_on_demand_count                  = var.min_on_demand_count
     name                                 = var.name
@@ -61,6 +62,7 @@ locals {
     idle_timeout                         = "4"
     image                                = "convox/convox"
     k8s_version                          = "1.36"
+    k8s_version_pin                      = ""
     max_on_demand_count                  = "100"
     min_on_demand_count                  = "3"
     name                                 = ""
