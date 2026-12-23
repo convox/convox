@@ -552,6 +552,10 @@ func (m *Manifest) validateBudget() []error {
 		fmt.Fprintln(os.Stderr, "WARNING: budget.pricingAdjustment in convox.yml is not read; set it with convox budget set --pricing-adjustment")
 	}
 
+	if b.ShutdownGracePeriod != "" {
+		fmt.Fprintln(os.Stderr, "WARNING: budget.shutdownGracePeriod in convox.yml has no effect; auto-shutdown uses each service's termination.grace")
+	}
+
 	// Skip the entire pass when no budget block is configured. This
 	// preserves backward compatibility -- manifests that never declare
 	// budget see zero behavior change.

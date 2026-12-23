@@ -217,7 +217,7 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 		// noise webhook events on every redeploy. Set the budget via
 		// `convox budget set` or the Console budget tab; manifest
 		// runtime fields (NeverAutoShutdown, ShutdownOrder, RecoveryMode,
-		// ShutdownGracePeriod, NotifyBeforeMinutes) are read fresh from
+		// NotifyBeforeMinutes) are read fresh from
 		// the manifest at simulate/tick time per
 		// provider/k8s/budget_shutdown.go, so they take effect without
 		// persistence.
