@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"fmt"
 	"io"
+	"os"
+	"sync"
 	"time"
 
 	"github.com/convox/convox/pkg/structs"
@@ -202,6 +204,13 @@ func (p *Provider) InstanceShell(id string, rw io.ReadWriter, opts structs.Insta
 }
 
 const (
+	// AnnotationInstanceTerminate names the api pod that is terminating the node.
+	AnnotationInstanceTerminate = "convox.com/terminate"
+
+	// Console stops waiting at 55s, counted from the first request when the router repeats one
+	instanceTerminateAnswer       = 45 * time.Second
+	instanceTerminateRepeatAnswer = 5 * time.Second
+
 	drainTimeout          = 5 * time.Minute
 	evictionRetryInterval = 5 * time.Second
 
@@ -218,6 +227,13 @@ const (
 	orphanedPodReaperTickInterval = 60 * time.Second
 )
 
+type instanceTerminate struct {
+	done chan struct{}
+	err  error
+}
+
+var instanceTerminates sync.Map
+
 func (p *Provider) InstanceTerminate(id string) error {
 	ctx := context.TODO()
 
@@ -229,27 +245,128 @@ func (p *Provider) InstanceTerminate(id string) error {
 		return errors.WithStack(err)
 	}
 
+	host, err := os.Hostname()
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	wait := instanceTerminateAnswer
+	if node.Annotations[AnnotationInstanceTerminate] != "" {
+		wait = instanceTerminateRepeatAnswer
+	}
+
+	v, running := instanceTerminates.LoadOrStore(id, &instanceTerminate{done: make(chan struct{})})
+	run, _ := v.(*instanceTerminate)
+
+	if !running {
+		go func() {
+			own, err := p.terminateNode(ctx, node, host)
+			run.err = err
+			instanceTerminates.Delete(id)
+			close(run.done)
+
+			// this ends the process, so the answer goes out first
+			if own != nil {
+				_ = p.removePod(ctx, own, time.Now().Add(drainTimeout), isNodeReady(node))
+			}
+		}()
+	}
+
+	select {
+	case <-run.done:
+		return run.err
+	case <-time.After(wait):
+		fmt.Printf("ns=instance at=terminate id=%s state=draining\n", id)
+		return nil
+	}
+}
+
+func (p *Provider) terminateNode(ctx context.Context, node *ac.Node, host string) (own *ac.Pod, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			own, err = nil, errors.WithStack(fmt.Errorf("panic: %v", r))
+		}
+
+		if err == nil {
+			fmt.Printf("ns=instance at=terminate id=%s state=done\n", node.Name)
+			return
+		}
+
+		fmt.Printf("ns=instance at=terminate id=%s state=failed error=%q\n", node.Name, err)
+		p.unmarkInstanceTerminate(ctx, node.Name, host)
+	}()
+
 	// cordon the node (mark unschedulable)
+	patch := fmt.Appendf(nil, `{"metadata":{"annotations":{%q:%q}},"spec":{"unschedulable":true}}`, AnnotationInstanceTerminate, host)
+	if _, err := p.Cluster.CoreV1().Nodes().Patch(ctx, node.Name, types.StrategicMergePatchType, patch, am.PatchOptions{}); err != nil {
+		return nil, errors.WithStack(fmt.Errorf("failed to cordon node %s: %s", node.Name, err))
+	}
+
+	own, err = p.drainNode(ctx, node.Name, host, isNodeReady(node))
+	if err != nil {
+		return nil, errors.WithStack(fmt.Errorf("failed to drain node %s: %s", node.Name, err))
+	}
+
+	// the node is deleted last, it carries the annotation another api pod resumes from
+	if e, ok := p.Engine.(InstanceEngine); ok {
+		if err := e.TerminateNodeInstance(node); err != nil {
+			return nil, err
+		}
+	}
+
+	if err := p.Cluster.CoreV1().Nodes().Delete(ctx, node.Name, am.DeleteOptions{}); err != nil && !ae.IsNotFound(err) {
+		return nil, errors.WithStack(fmt.Errorf("failed to delete node %s: %s", node.Name, err))
+	}
+
+	return own, nil
+}
+
+func (p *Provider) unmarkInstanceTerminate(ctx context.Context, id, owner string) {
+	patch := fmt.Appendf(nil, `[{"op":"test","path":"/metadata/annotations/convox.com~1terminate","value":%q},{"op":"remove","path":"/metadata/annotations/convox.com~1terminate"}]`, owner)
+	_, _ = p.Cluster.CoreV1().Nodes().Patch(ctx, id, types.JSONPatchType, patch, am.PatchOptions{})
+}
+
+// resumeInstanceTerminate finishes a terminate whose api pod went away.
+func (p *Provider) resumeInstanceTerminate(node *ac.Node) {
+	ctx := context.TODO()
+
+	if node.Annotations[AnnotationInstanceTerminate] == "" {
+		return
+	}
+
+	if _, ok := instanceTerminates.Load(node.Name); ok {
+		return
+	}
+
+	// the event can be older than the end of a terminate
+	node, err := p.Cluster.CoreV1().Nodes().Get(ctx, node.Name, am.GetOptions{})
+	if err != nil {
+		return
+	}
+
+	owner := node.Annotations[AnnotationInstanceTerminate]
+	if owner == "" || node.DeletionTimestamp != nil {
+		return
+	}
+
 	if !node.Spec.Unschedulable {
-		patch := []byte(`{"spec":{"unschedulable":true}}`)
-		if _, err := p.Cluster.CoreV1().Nodes().Patch(ctx, id, types.StrategicMergePatchType, patch, am.PatchOptions{}); err != nil {
-			return errors.WithStack(fmt.Errorf("failed to cordon node %s: %s", id, err))
+		p.unmarkInstanceTerminate(ctx, node.Name, owner)
+		return
+	}
+
+	if host, err := os.Hostname(); err != nil || owner != host {
+		pod, err := p.Cluster.CoreV1().Pods(p.Namespace).Get(ctx, owner, am.GetOptions{})
+		if err != nil && !ae.IsNotFound(err) {
+			return
+		}
+		if err == nil && pod.DeletionTimestamp == nil && pod.Status.Phase == ac.PodRunning {
+			return
 		}
 	}
 
-	nodeReady := isNodeReady(node)
+	fmt.Printf("ns=instance at=terminate id=%s state=resumed from=%s\n", node.Name, owner)
 
-	if err := p.drainNode(ctx, id, nodeReady); err != nil {
-		return errors.WithStack(fmt.Errorf("failed to drain node %s: %s", id, err))
-	}
-
-	if err := p.Cluster.CoreV1().Nodes().Delete(ctx, id, am.DeleteOptions{}); err != nil {
-		if !ae.IsNotFound(err) {
-			return errors.WithStack(fmt.Errorf("failed to delete node %s: %s", id, err))
-		}
-	}
-
-	return nil
+	_ = p.InstanceTerminate(node.Name)
 }
 
 func isNodeReady(node *ac.Node) bool {
@@ -261,13 +378,15 @@ func isNodeReady(node *ac.Node) bool {
 	return false
 }
 
-func (p *Provider) drainNode(ctx context.Context, nodeName string, nodeReady bool) error {
+func (p *Provider) drainNode(ctx context.Context, nodeName, host string, nodeReady bool) (*ac.Pod, error) {
 	pods, err := p.Cluster.CoreV1().Pods("").List(ctx, am.ListOptions{
 		FieldSelector: fmt.Sprintf("spec.nodeName=%s", nodeName),
 	})
 	if err != nil {
-		return errors.WithStack(err)
+		return nil, errors.WithStack(err)
 	}
+
+	var own *ac.Pod
 
 	deadline := time.Now().Add(drainTimeout)
 
@@ -284,19 +403,33 @@ func (p *Provider) drainNode(ctx context.Context, nodeName string, nodeReady boo
 			continue
 		}
 
-		if nodeReady {
-			if err := p.evictPod(ctx, pod, deadline); err != nil {
-				return err
-			}
-		} else {
-			// on NotReady nodes the kubelet can't process evictions
-			if err := p.forceDeletePod(ctx, pod); err != nil {
-				return err
-			}
+		if pod.Namespace == p.Namespace && pod.Name == host {
+			own = pod
+			continue
+		}
+
+		if err := p.removePod(ctx, pod, deadline, nodeReady); err != nil {
+			return nil, err
 		}
 	}
 
-	return nil
+	// wait for the budget of the pod this runs in, without evicting it yet
+	if own != nil {
+		if err := p.removePod(ctx, own, deadline, nodeReady, am.DryRunAll); err != nil {
+			return nil, err
+		}
+	}
+
+	return own, nil
+}
+
+func (p *Provider) removePod(ctx context.Context, pod *ac.Pod, deadline time.Time, nodeReady bool, dryRun ...string) error {
+	if nodeReady {
+		return p.evictPod(ctx, pod, deadline, dryRun...)
+	}
+
+	// on NotReady nodes the kubelet can't process evictions
+	return p.forceDeletePod(ctx, pod, dryRun...)
 }
 
 func isDaemonSetPod(pod *ac.Pod) bool {
@@ -308,11 +441,15 @@ func isDaemonSetPod(pod *ac.Pod) bool {
 	return false
 }
 
-func (p *Provider) evictPod(ctx context.Context, pod *ac.Pod, deadline time.Time) error {
+func (p *Provider) evictPod(ctx context.Context, pod *ac.Pod, deadline time.Time, dryRun ...string) error {
 	eviction := &policyv1.Eviction{
 		ObjectMeta: am.ObjectMeta{
 			Name:      pod.Name,
 			Namespace: pod.Namespace,
+		},
+		DeleteOptions: &am.DeleteOptions{
+			DryRun:        dryRun,
+			Preconditions: am.NewUIDPreconditions(string(pod.UID)),
 		},
 	}
 
@@ -329,23 +466,26 @@ func (p *Provider) evictPod(ctx context.Context, pod *ac.Pod, deadline time.Time
 		// PDB is blocking eviction — retry until deadline
 		if ae.IsTooManyRequests(err) {
 			if time.Now().After(deadline) {
-				return p.forceDeletePod(ctx, pod)
+				return p.forceDeletePod(ctx, pod, dryRun...)
 			}
 			time.Sleep(evictionRetryInterval)
 			continue
 		}
 
 		// other errors — force delete
-		return p.forceDeletePod(ctx, pod)
+		return p.forceDeletePod(ctx, pod, dryRun...)
 	}
 }
 
-func (p *Provider) forceDeletePod(ctx context.Context, pod *ac.Pod) error {
+func (p *Provider) forceDeletePod(ctx context.Context, pod *ac.Pod, dryRun ...string) error {
 	grace := int64(0)
 	err := p.Cluster.CoreV1().Pods(pod.Namespace).Delete(ctx, pod.Name, am.DeleteOptions{
+		DryRun:             dryRun,
 		GracePeriodSeconds: &grace,
+		Preconditions:      am.NewUIDPreconditions(string(pod.UID)),
 	})
-	if err != nil && !ae.IsNotFound(err) {
+	// a conflict is a new pod with the same name
+	if err != nil && !ae.IsNotFound(err) && !ae.IsConflict(err) {
 		return errors.WithStack(fmt.Errorf("failed to force-delete pod %s/%s: %s", pod.Namespace, pod.Name, err))
 	}
 	return nil

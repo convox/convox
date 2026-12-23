@@ -2,11 +2,7 @@ package aws
 
 import (
 	"fmt"
-	"strings"
 
-	"github.com/aws/aws-sdk-go/aws"
-	"github.com/aws/aws-sdk-go/aws/awserr"
-	"github.com/aws/aws-sdk-go/service/ec2"
 	k8s "github.com/convox/convox/provider/k8s"
 	"github.com/pkg/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -26,25 +22,12 @@ func (p *Provider) KarpenterCleanup() error {
 		return nil
 	}
 
-	var instanceIDs []*string
-	for _, node := range nodes.Items {
-		if id := parseInstanceID(node.Spec.ProviderID); id != "" {
-			instanceIDs = append(instanceIDs, aws.String(id))
-		}
-	}
-
 	// Terminate EC2 instances individually — batch TerminateInstances fails
 	// atomically if any instance is already gone (InvalidInstanceID.NotFound).
 	// Per-instance calls let us skip terminated instances and still clean up the rest.
-	for _, id := range instanceIDs {
-		_, err := p.Ec2.TerminateInstances(&ec2.TerminateInstancesInput{
-			InstanceIds: []*string{id},
-		})
-		if err != nil {
-			if aerr, ok := err.(awserr.Error); ok && strings.Contains(aerr.Code(), "InvalidInstanceID") {
-				continue
-			}
-			return errors.WithStack(fmt.Errorf("failed to terminate EC2 instance %s: %s", *id, err))
+	for i := range nodes.Items {
+		if err := p.TerminateNodeInstance(&nodes.Items[i]); err != nil {
+			return err
 		}
 	}
 
@@ -57,4 +40,3 @@ func (p *Provider) KarpenterCleanup() error {
 
 	return nil
 }
-
