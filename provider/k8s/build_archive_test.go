@@ -60,10 +60,10 @@ func TestBuildExportArchive(t *testing.T) {
 		require.NoError(t, p.BuildExport("app1", "build1", &buf))
 
 		require.Len(t, calls(), 2)
-		tmp := filepath.Dir(strings.TrimPrefix(calls()[0][5], "oci-archive:"))
+		tmp := filepath.Dir(strings.TrimPrefix(calls()[0][7], "oci-archive:"))
 		for i, svc := range []string{"web", "worker"} {
 			require.Equal(t, []string{
-				"copy", "--all", "--src-creds", "un1:pw1",
+				"--tmpdir", tmp, "copy", "--all", "--src-creds", "un1:pw1",
 				"docker://repo1:" + svc + ".BUILD1",
 				"oci-archive:" + filepath.Join(tmp, svc+".BUILD1.tar"),
 			}, calls()[i])
@@ -111,7 +111,7 @@ func TestBuildExportCopyFailure(t *testing.T) {
 		require.Zero(t, buf.Len())
 
 		require.Len(t, calls(), 2)
-		tmp := filepath.Dir(strings.TrimPrefix(calls()[0][5], "oci-archive:"))
+		tmp := filepath.Dir(strings.TrimPrefix(calls()[0][7], "oci-archive:"))
 		_, err = os.Stat(tmp)
 		require.True(t, os.IsNotExist(err), "temp dir %s left behind", tmp)
 	})

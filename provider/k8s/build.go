@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -419,32 +420,70 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 		return errors.WithStack(err)
 	}
 
-	for _, service := range services {
-
-		from := fmt.Sprintf("docker://%s:%s.%s", repo, service, build.Id)
-		to := fmt.Sprintf("oci-archive:%s/%s.%s.tar", tmp, service, build.Id)
-
-		if out, err := skopeoExec(context.Background(), "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to); err != nil {
-			return errors.Errorf("failed to export image for service %s - %s\n%s", service, err, out)
-		}
-	}
-
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
+	started := false
 
-	dataHeader := &tar.Header{
-		Typeflag: tar.TypeReg,
-		Name:     "build.json",
-		Mode:     0600,
-		Size:     int64(len(bjson)),
-	}
+	start := func() error {
+		started = true
 
-	if err := tw.WriteHeader(dataHeader); err != nil {
+		if rw, ok := w.(http.ResponseWriter); ok {
+			rw.WriteHeader(http.StatusOK)
+		}
+
+		dataHeader := &tar.Header{
+			Typeflag: tar.TypeReg,
+			Name:     "build.json",
+			Mode:     0600,
+			Size:     int64(len(bjson)),
+		}
+
+		if err := tw.WriteHeader(dataHeader); err != nil {
+			return errors.WithStack(err)
+		}
+
+		_, err := tw.Write(bjson)
 		return errors.WithStack(err)
 	}
 
-	if _, err := tw.Write(bjson); err != nil {
+	beat := func() error {
+		if !started {
+			if err := start(); err != nil {
+				return err
+			}
+		}
+
+		if err := gz.Flush(); err != nil {
+			return errors.WithStack(err)
+		}
+
+		if f, ok := w.(http.Flusher); ok {
+			f.Flush()
+		}
+
+		return nil
+	}
+
+	err = withKeepalive(p.Context(), beat, func(ctx context.Context) error {
+		for _, service := range services {
+			from := fmt.Sprintf("docker://%s:%s.%s", repo, service, build.Id)
+			to := fmt.Sprintf("oci-archive:%s/%s.%s.tar", tmp, service, build.Id)
+
+			if out, err := skopeoExec(ctx, "--tmpdir", tmp, "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to); err != nil {
+				return errors.Errorf("failed to export image for service %s - %s\n%s", service, err, out)
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
 		return errors.WithStack(err)
+	}
+
+	if !started {
+		if err := start(); err != nil {
+			return err
+		}
 	}
 
 	err = filepath.Walk(tmp, func(file string, fi os.FileInfo, err error) error {
@@ -509,6 +548,49 @@ func (p *Provider) BuildGet(app, id string) (*structs.Build, error) {
 // skopeoExec wraps the skopeo binary; overridden in tests.
 var skopeoExec = func(ctx context.Context, args ...string) ([]byte, error) {
 	return exec.CommandContext(ctx, "skopeo", args...).CombinedOutput()
+}
+
+// buildKeepalive stays under the 55s Console waits for a response to start.
+var buildKeepalive = 15 * time.Second
+
+// withKeepalive runs fn, calling beat every buildKeepalive until it returns. A failed beat cancels fn.
+func withKeepalive(ctx context.Context, beat func() error, fn func(context.Context) error) error {
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+
+	quit := make(chan struct{})
+	done := make(chan struct{})
+
+	defer func() {
+		close(quit)
+		<-done
+	}()
+
+	go func() {
+		defer close(done)
+
+		tick := time.NewTicker(buildKeepalive)
+		defer tick.Stop()
+
+		for {
+			select {
+			case <-quit:
+				return
+			case <-tick.C:
+				if err := beat(); err != nil {
+					cancel(err)
+					return
+				}
+			}
+		}
+	}()
+
+	err := fn(ctx)
+	if ctx.Err() != nil {
+		return context.Cause(ctx)
+	}
+
+	return err
 }
 
 // skopeoCopyTimeout caps a single skopeo copy (multi-GB images need time).
@@ -890,6 +972,11 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 		}
 	}
 
+	// a disconnect cancels the request only once its body has been read to the end
+	if _, err := io.Copy(io.Discard, r); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
 	repo, _, err := p.Engine.RepositoryHost(app)
 	if err != nil {
 		return nil, errors.WithStack(err)
@@ -900,13 +987,46 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 		return nil, errors.WithStack(err)
 	}
 
-	for svc, img := range imgBySvc {
-		dst := fmt.Sprintf("%s:%s.%s", repo, svc, target.Id)
+	started := false
 
-		b, err := exec.Command("skopeo", "copy", "--all", "--dest-creds", fmt.Sprintf("%s:%s", user, pass), fmt.Sprintf("oci-archive:%s", img), fmt.Sprintf("docker://%s", dst)).CombinedOutput() //nolint:gosec // fixed argv; refs derive from rack build records
-		if err != nil {
-			return nil, errors.Errorf("failed to push image - %s\n%s", err.Error(), string(b))
+	// leading spaces keep the response valid JSON
+	beat := func() error {
+		w, ok := r.(http.ResponseWriter)
+		if !ok {
+			return nil
 		}
+
+		if !started {
+			started = true
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusOK)
+		}
+
+		if _, err := w.Write([]byte(" ")); err != nil {
+			return errors.WithStack(err)
+		}
+
+		if f, ok := r.(http.Flusher); ok {
+			f.Flush()
+		}
+
+		return nil
+	}
+
+	err = withKeepalive(p.Context(), beat, func(ctx context.Context) error {
+		for svc, img := range imgBySvc {
+			dst := fmt.Sprintf("%s:%s.%s", repo, svc, target.Id)
+
+			out, err := skopeoExec(ctx, "--tmpdir", tmp, "copy", "--all", "--dest-creds", fmt.Sprintf("%s:%s", user, pass), fmt.Sprintf("oci-archive:%s", img), fmt.Sprintf("docker://%s", dst))
+			if err != nil {
+				return errors.Errorf("failed to push image - %s\n%s", err, out)
+			}
+		}
+
+		return nil
+	})
+	if err != nil {
+		return nil, errors.WithStack(err)
 	}
 
 	target.Description = source.Description

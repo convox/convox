@@ -23,6 +23,10 @@ import (
 // command-runner; production code paths must NOT touch this hook.
 var SkopeoExecForTest = &skopeoExec
 
+var BuildKeepaliveForTest = &buildKeepalive
+
+var WithKeepaliveForTest = withKeepalive
+
 // MaxConcurrentImportsForTest exposes the import-limiter cap for tests that
 // verify the 409 backpressure path. Tests must call ResetImportSlotsForTest
 // after mutating this value to rebuild the slot channel at the new capacity;

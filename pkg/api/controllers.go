@@ -719,11 +719,11 @@ func (s *Server) BuildExport(c *stdapi.Context) error {
 
 	app := c.Var("app")
 	id := c.Var("id")
-	w := c
+	w := c.Response()
 
 	err := s.provider(c).WithContext(contextFrom(c)).BuildExport(app, id, w)
 	if err != nil {
-		return err
+		return abortStarted(c, err)
 	}
 
 	return nil
@@ -755,11 +755,14 @@ func (s *Server) BuildImport(c *stdapi.Context) error {
 	}
 
 	app := c.Var("app")
-	r := c
+	r := struct {
+		io.Reader
+		*stdapi.Response
+	}{c, c.Response()}
 
 	v, err := s.provider(c).WithContext(contextFrom(c)).BuildImport(app, r)
 	if err != nil {
-		return err
+		return abortStarted(c, err)
 	}
 
 	if vs, ok := interface{}(v).(Sortable); ok {
