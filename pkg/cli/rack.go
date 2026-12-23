@@ -3955,6 +3955,12 @@ func RackParamsSet(_ sdk.Interface, c *stdcli.Context) error {
 		return err
 	}
 
+	if !force {
+		if err := checkEfsInUse(r, params, currentParams); err != nil {
+			return err
+		}
+	}
+
 	if err := r.UpdateParams(params); err != nil {
 		return err
 	}
