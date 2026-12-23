@@ -165,11 +165,18 @@ func (p *Provider) webhookCreate(name, url string) error {
 }
 
 func (p *Provider) webhookURLAllowed(raw string) error {
-	var allow func([]net.IP) bool
-	if u, err := neturl.Parse(raw); err == nil && u.Scheme == "https" && !p.ProxyProtocol {
-		allow = p.routerOnly
+	scheme := ""
+	if u, err := neturl.Parse(raw); err == nil {
+		scheme = u.Scheme
 	}
-	return validator.ValidateExternalURLAllowing(raw, webhookLookupIP, allow)
+	return validator.ValidateExternalURLAllowing(raw, webhookLookupIP, func(ips []net.IP) bool {
+		return p.routerHairpin(scheme, ips)
+	})
+}
+
+// routerHairpin reports whether a request with this scheme may connect to a host the rack resolver answers with the router Service ClusterIP.
+func (p *Provider) routerHairpin(scheme string, ips []net.IP) bool {
+	return scheme == "https" && !p.ProxyProtocol && p.routerOnly(ips)
 }
 
 // routerOnly reports whether every address is the router Service ClusterIP the rack resolver answers rack hosts with.

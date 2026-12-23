@@ -10,6 +10,7 @@ import (
 	"github.com/convox/convox/pkg/billing"
 	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/structs"
+	"github.com/convox/convox/pkg/validator"
 	appsv1 "k8s.io/api/apps/v1"
 	v1 "k8s.io/api/core/v1"
 	ae "k8s.io/apimachinery/pkg/api/errors"
@@ -142,24 +143,29 @@ var ScaledObjectDeleteWaitForTest = &scaledObjectDeleteWait
 // production code must not reference this hook.
 var RedactedParamsForTest = &redactedParams
 
-// SetWebhookClientTimeoutForTest overrides the package-scoped webhook HTTP
-// client so unit tests can install a sub-second deadline without waiting
-// 30s real time. Returns a restore function that the test must defer to
-// reinstate the production 30s timeout. Test-only; production code paths
-// must NOT touch this hook.
+// SetWebhookClientTimeoutForTest overrides the default webhook timeout so
+// unit tests can install a sub-second deadline without waiting 30s real
+// time. Returns a restore function that the test must defer to reinstate
+// the production 30s timeout. Test-only; production code paths must NOT
+// touch this hook.
 func SetWebhookClientTimeoutForTest(d time.Duration) func() {
-	prev := webhookClient
-	prevTimeout := webhookClientTimeout
+	prev := webhookClientTimeout
 	webhookClientTimeout = d
-	webhookClient = newWebhookClientForTest(d)
-	return func() {
-		webhookClient = prev
-		webhookClientTimeout = prevTimeout
-	}
+	return func() { webhookClientTimeout = prev }
 }
 
-func newWebhookClientForTest(d time.Duration) *http.Client {
-	return &http.Client{Timeout: d}
+var checkedWebhookTransport, checkedPrometheusTransport = webhookClient.Transport, prometheusTransport
+
+// SetDialCheckForTest turns the dial-time address check of the webhook and Prometheus clients on or off. Returns a restore function.
+func SetDialCheckForTest(on bool) func() {
+	prevClient, prevProm := webhookClient, prometheusTransport
+	c := *webhookClient
+	c.Transport, prometheusTransport = nil, nil
+	if on {
+		c.Transport, prometheusTransport = checkedWebhookTransport, checkedPrometheusTransport
+	}
+	webhookClient = &c
+	return func() { webhookClient, prometheusTransport = prevClient, prevProm }
 }
 
 // SetWebhooksForTest installs a webhook URL slice on the provider so unit
@@ -178,8 +184,8 @@ func SetWebhooksForTest(p *Provider, urls []string) {
 // SetWebhookReceiversForTest pre-populates the receivers cache directly
 // with parsed (url + per-URL timeout) entries. EventSend prefers
 // receivers when populated; this lets per-URL timeout tests bypass the
-// urls-string-to-entry parse path and assert dispatch behavior at the
-// transient-client boundary. Test-only.
+// urls-string-to-entry parse path and assert dispatch behavior with a
+// per-URL timeout. Test-only.
 func SetWebhookReceiversForTest(p *Provider, entries []WebhookEntryForTest) {
 	if p.webhookState == nil {
 		p.webhookState = &webhookState{}
@@ -280,7 +286,9 @@ func SetDispatchWebhookFnForTest(fn func(url string, body []byte) error) func() 
 // restore function. Test-only; production callers MUST NOT touch this hook.
 func SetDispatchWebhookSignedFnForTest(fn func(url string, body []byte, signingKeys [][]byte, timeout time.Duration) error) func() {
 	prev := dispatchWebhookSignedFn
-	dispatchWebhookSignedFn = fn
+	dispatchWebhookSignedFn = func(url string, body []byte, keys [][]byte, timeout time.Duration, _ validator.AllowFunc) error {
+		return fn(url, body, keys, timeout)
+	}
 	return func() { dispatchWebhookSignedFn = prev }
 }
 
@@ -340,14 +348,14 @@ func ResetWebhookSSRFLoggedForTest() {
 // goroutine fan-out. Uses the package-default webhookClientTimeout to
 // preserve existing unsigned test-stub semantics. Test-only.
 func DispatchWebhookSignedForTest(url string, body []byte, signingKeys [][]byte) error {
-	return dispatchWebhookSigned(url, body, signingKeys, webhookClientTimeout)
+	return dispatchWebhookSigned(url, body, signingKeys, webhookClientTimeout, nil)
 }
 
 // DispatchWebhookSignedWithTimeoutForTest is the per-URL timeout entry
 // point for the signed dispatcher. Tests that assert the per-URL
-// timeout value reaches the http.Client use this form. Test-only.
+// timeout value reaches the request use this form. Test-only.
 func DispatchWebhookSignedWithTimeoutForTest(url string, body []byte, signingKeys [][]byte, timeout time.Duration) error {
-	return dispatchWebhookSigned(url, body, signingKeys, timeout)
+	return dispatchWebhookSigned(url, body, signingKeys, timeout, nil)
 }
 
 // SetWebhookSigningKeyForTest installs a webhook signing key on a test
@@ -363,7 +371,9 @@ func SetWebhookSigningKeyForTest(p *Provider, key string) {
 // function the test must defer. Test-only.
 func SetWebhookClientTransportForTest(rt http.RoundTripper) func() {
 	prev := webhookClient
-	webhookClient = &http.Client{Timeout: webhookClientTimeout, Transport: rt}
+	c := *webhookClient
+	c.Transport = rt
+	webhookClient = &c
 	return func() { webhookClient = prev }
 }
 

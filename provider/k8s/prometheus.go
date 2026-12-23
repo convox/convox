@@ -3,6 +3,7 @@ package k8s
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -54,11 +55,13 @@ type PrometheusClient struct {
 	api  promv1.API
 }
 
+var prometheusTransport http.RoundTripper = validator.NewTransport(nil)
+
 func NewPrometheusClient(host string) (*PrometheusClient, error) {
 	if host == "" {
 		return nil, nil
 	}
-	c, err := promapi.NewClient(promapi.Config{Address: host})
+	c, err := promapi.NewClient(promapi.Config{Address: host, RoundTripper: prometheusTransport})
 	if err != nil {
 		return nil, err
 	}

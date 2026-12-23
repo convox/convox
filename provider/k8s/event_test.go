@@ -741,7 +741,7 @@ func TestWebhookConfigmapJsonParseCache(t *testing.T) {
 // TestWebhookPerUrlTimeout — a 5s per-URL timeout fires before the
 // 30s package default would; a 30s entry honors the package default.
 // Asserts the dispatch chain threads the per-URL timeout to the
-// transient http.Client built inside dispatchWebhookSigned.
+// request built inside dispatchWebhookSigned.
 func TestWebhookPerUrlTimeout(t *testing.T) {
 	// Server blocks until the test releases or the client gives up.
 	released := make(chan struct{})
