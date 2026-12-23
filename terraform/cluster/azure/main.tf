@@ -59,6 +59,18 @@ resource "azurerm_kubernetes_cluster" "rack" {
     orchestrator_version        = data.azurerm_kubernetes_service_versions.available.latest_version
   }
 
+  dynamic "maintenance_window_node_os" {
+    for_each = var.node_os_maintenance_window == "" ? [] : [regex("^([A-Za-z]+) ((?:[01][0-9]|2[0-3]):[0-5][0-9]) ([0-9]+)h$", var.node_os_maintenance_window)]
+    content {
+      frequency   = "Weekly"
+      interval    = 1
+      day_of_week = maintenance_window_node_os.value[0]
+      start_time  = maintenance_window_node_os.value[1]
+      utc_offset  = "+00:00"
+      duration    = tonumber(maintenance_window_node_os.value[2])
+    }
+  }
+
   service_principal {
     client_id     = azuread_service_principal.cluster.client_id
     client_secret = azuread_service_principal_password.cluster.value

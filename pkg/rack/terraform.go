@@ -64,6 +64,7 @@ var preserveEmpty = map[string]bool{
 	"schedule_rack_scale_up":              true,
 	"karpenter_disruption_block_schedule": true,
 	"karpenter_disruption_block_duration": true,
+	"node_os_maintenance_window":          true,
 	"ssl_ciphers":                         true,
 	"ssl_protocols":                       true,
 	"nlb_security_group":                  true,

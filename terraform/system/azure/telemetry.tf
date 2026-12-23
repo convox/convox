@@ -24,6 +24,7 @@ locals {
     nginx_additional_config              = var.nginx_additional_config
     nginx_image                          = var.nginx_image
     node_disk                            = var.node_disk
+    node_os_maintenance_window           = var.node_os_maintenance_window
     node_type                            = var.node_type
     nvidia_device_plugin_enable          = var.nvidia_device_plugin_enable
     nvidia_device_time_slicing_replicas  = var.nvidia_device_time_slicing_replicas
@@ -67,6 +68,7 @@ locals {
     nginx_additional_config              = ""
     nginx_image                          = ""
     node_disk                            = "30"
+    node_os_maintenance_window           = ""
     node_type                            = "Standard_D2_v3"
     nvidia_device_plugin_enable          = "false"
     nvidia_device_time_slicing_replicas  = "0"

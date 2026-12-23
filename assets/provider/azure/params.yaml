@@ -113,6 +113,16 @@ Groups:
         type: integer
         description: Maximum number of on-demand nodes in the cluster
         allowedMinValue: 1
+      - name: node_os_maintenance_window
+        default: "null"
+        sideNote: Azure picks the time if not set
+        optional: true
+        type: string
+        regex: ^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday) ([01][0-9]|2[0-3]):[0-5][0-9] ([4-9]|1[0-9]|2[0-4])h$
+        description: Weekly window in which AKS starts its automatic node OS image
+          upgrades, which replace the nodes. Enter a day, a start time in UTC and a
+          length from 4h to 24h &l &i e.g. &i Sunday 06:00 4h &l An upgrade that is
+          still running when the window ends can finish after it.
       - name: idle_timeout
         default: "4"
         type: integer

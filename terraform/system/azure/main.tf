@@ -52,6 +52,7 @@ module "cluster" {
   min_on_demand_count                 = var.min_on_demand_count
   name                                = local.name
   node_disk                           = var.node_disk
+  node_os_maintenance_window          = var.node_os_maintenance_window
   node_type                           = var.node_type
   nvidia_device_plugin_enable         = var.nvidia_device_plugin_enable
   nvidia_device_time_slicing_replicas = var.nvidia_device_time_slicing_replicas

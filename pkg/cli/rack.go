@@ -155,7 +155,7 @@ var azureKnownParams = map[string]bool{
 	"fluentd_memory": true, "high_availability": true, "idle_timeout": true,
 	"image": true, "k8s_version": true, "max_on_demand_count": true,
 	"min_on_demand_count": true, "name": true, "nginx_additional_config": true,
-	"nginx_image": true, "node_disk": true, "node_type": true,
+	"nginx_image": true, "node_disk": true, "node_os_maintenance_window": true, "node_type": true,
 	"nvidia_device_plugin_enable": true, "nvidia_device_time_slicing_replicas": true,
 	"pdb_default_min_available_percentage": true, "rack_name": true, "region": true,
 	"release": true, "rotate_api_password": true, "router_log_redact_params": true, "router_user_snippets_disable": true, "settings": true,
@@ -511,6 +511,7 @@ var paramGroups = map[string]map[string]bool{
 		"node_capacity_type":                   true,
 		"node_disk":                            true,
 		"node_max_unavailable_percentage":      true,
+		"node_os_maintenance_window":           true,
 		"node_type":                            true,
 		"node_volume_iops":                     true,
 		"node_volume_throughput":               true,
@@ -747,6 +748,8 @@ var fluentdMemoryRe = regexp.MustCompile(`^[1-9][0-9]*(Mi|Gi)$`)
 
 var elasticsearchDiskRe = regexp.MustCompile(`^([5-9]|[1-9][0-9]+)Gi$`)
 
+var nodeOSMaintenanceWindowRe = regexp.MustCompile(`^(Sunday|Monday|Tuesday|Wednesday|Thursday|Friday|Saturday) ([01][0-9]|2[0-3]):[0-5][0-9] ([4-9]|1[0-9]|2[0-4])h$`)
+
 var syslogURLRe = regexp.MustCompile(`^(tcp|udp|tcp\+tls)://[a-zA-Z\d._-]+(:\d+)?$`)
 
 var clearableParams = map[string]bool{
@@ -765,6 +768,8 @@ var clearableParams = map[string]bool{
 	// Karpenter disruption window, clear means "no window" (must be paired)
 	"karpenter_disruption_block_schedule": true,
 	"karpenter_disruption_block_duration": true,
+	// AKS node OS upgrades, clear means "no window"
+	"node_os_maintenance_window": true,
 	// Tags — clear means "remove all custom tags"
 	"tags": true,
 	// SSL — clear means "use defaults"
@@ -2629,6 +2634,10 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		if !cloudwatchRetentionValues[v] {
 			return fmt.Errorf("param 'cloudwatch_retention_in_days' must be Never or one of the periods AWS allows: %s", strings.Join(cloudwatchRetentionDays, ", "))
 		}
+	}
+
+	if v, has := params["node_os_maintenance_window"]; has && v != "" && !nodeOSMaintenanceWindowRe.MatchString(v) {
+		return errors.New("param 'node_os_maintenance_window' must be a day, a start time in UTC and a length from 4h to 24h, such as 'Sunday 06:00 4h'")
 	}
 
 	if v, has := params["elasticsearch_disk"]; has {
