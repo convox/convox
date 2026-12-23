@@ -2,8 +2,11 @@ package k8s
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	neturl "net/url"
 	"strings"
@@ -12,6 +15,7 @@ import (
 	"github.com/convox/convox/pkg/common"
 	cxhmac "github.com/convox/convox/pkg/hmac"
 	"github.com/convox/convox/pkg/structs"
+	"github.com/convox/convox/pkg/validator"
 )
 
 type event struct {
@@ -22,7 +26,12 @@ type event struct {
 }
 
 var webhookClientTimeout = 30 * time.Second
-var webhookClient = &http.Client{Timeout: webhookClientTimeout}
+var webhookClient = &http.Client{
+	Transport: validator.NewTransport(func(host string) ([]net.IP, error) {
+		return webhookLookupIP(host)
+	}),
+	CheckRedirect: webhookRedirect,
+}
 
 // Test seams — tests override via Set*ForTest in export_test.go.
 var dispatchWebhookFn = dispatchWebhook
@@ -175,7 +184,7 @@ func (p *Provider) dispatchWebhookSafely(url string, body []byte, signingKeys []
 		return
 	}
 
-	if err := dispatchWebhookSignedFn(url, body, signingKeys, timeout); err != nil {
+	if err := dispatchWebhookSignedFn(url, body, signingKeys, timeout, p.routerHairpin); err != nil {
 		fmt.Printf("ns=event_dispatch at=error url_host=%s error=%q\n", redactURLHost(url), redactErrorURL(err, url))
 	}
 }
@@ -192,11 +201,30 @@ func redactErrorURL(err error, raw string) string {
 }
 
 func dispatchWebhook(url string, body []byte) error {
-	return dispatchWebhookSigned(url, body, nil, webhookClientTimeout)
+	return dispatchWebhookSigned(url, body, nil, webhookClientTimeout, nil)
 }
 
-func dispatchWebhookSigned(url string, body []byte, signingKeys [][]byte, timeout time.Duration) error {
-	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
+func webhookRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return errors.New("stopped after 10 redirects")
+	}
+	if code := req.Response.StatusCode; code != http.StatusTemporaryRedirect && code != http.StatusPermanentRedirect {
+		return http.ErrUseLastResponse
+	}
+	if via[len(via)-1].URL.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("redirect from https to http refused: %s", req.URL.Host)
+	}
+	return nil
+}
+
+func dispatchWebhookSigned(url string, body []byte, signingKeys [][]byte, timeout time.Duration, allow validator.AllowFunc) error {
+	if timeout <= 0 {
+		timeout = webhookClientTimeout
+	}
+	ctx, cancel := context.WithTimeout(validator.WithAllow(context.Background(), allow), timeout)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, "POST", url, bytes.NewReader(body))
 	if err != nil {
 		return err
 	}
@@ -209,24 +237,29 @@ func dispatchWebhookSigned(url string, body []byte, signingKeys [][]byte, timeou
 		}
 	}
 
-	// Per-URL timeout override; inherits Transport for test observability.
-	client := webhookClient
-	if timeout > 0 && timeout != webhookClientTimeout {
-		client = &http.Client{Timeout: timeout, Transport: webhookClient.Transport}
-	}
-
-	res, err := client.Do(req)
+	res, err := webhookClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer res.Body.Close()
 
-	if res.StatusCode >= 400 {
-		fmt.Printf("ns=event_dispatch at=non2xx url_host=%s status=%d\n", redactURLHost(url), res.StatusCode)
+	if res.StatusCode >= 300 {
+		fmt.Printf("ns=event_dispatch at=non2xx url_host=%s status=%d%s\n", redactURLHost(url), res.StatusCode, locationHost(res))
 		return fmt.Errorf("webhook %s returned %d", redactURLHost(url), res.StatusCode)
 	}
 
 	return nil
+}
+
+func locationHost(res *http.Response) string {
+	if res.StatusCode >= 400 {
+		return ""
+	}
+	loc, err := res.Location()
+	if err != nil || loc.Host == "" {
+		return ""
+	}
+	return fmt.Sprintf(" location_host=%q", loc.Host)
 }
 
 func redactURLHost(raw string) string {

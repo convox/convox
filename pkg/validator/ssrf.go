@@ -73,37 +73,58 @@ func ValidateExternalURLAllowing(raw string, resolveHost ResolveFunc, allow func
 
 	host := parsed.Hostname()
 
-	if strings.EqualFold(host, "localhost") {
-		return errNonRoutable
+	// dot-prefixed suffix prevents attacker-registered domains matching (DNS rebinding)
+	if inClusterName(host) {
+		return nil
 	}
 
-	// dot-prefixed suffix prevents attacker-registered domains matching (DNS rebinding)
-	if strings.HasSuffix(strings.ToLower(host), InClusterSuffix) {
-		return nil
+	_, _, err := hostAddrs(host, func(h string) ([]net.IP, error) {
+		ips, err := resolveHost(h)
+		if err != nil {
+			return nil, fmt.Errorf("hostname did not resolve (%v); set a publicly resolvable hostname or use a *%s hostname for in-cluster targets", err, InClusterSuffix)
+		}
+		if len(ips) == 0 {
+			return nil, fmt.Errorf("hostname did not resolve to any addresses; configure DNS or use a *%s hostname for in-cluster targets", InClusterSuffix)
+		}
+		return ips, nil
+	}, allow)
+	return err
+}
+
+// inClusterName reports whether host is a name under InClusterSuffix. An IP literal is not, whatever its zone ends in.
+func inClusterName(host string) bool {
+	if _, err := netip.ParseAddr(host); err == nil {
+		return false
+	}
+	return strings.HasSuffix(strings.ToLower(host), InClusterSuffix)
+}
+
+// hostAddrs returns the addresses a connection to host may use. A refusal is errNonRoutable, with the address that caused it when there is one.
+func hostAddrs(host string, resolve ResolveFunc, allow func([]net.IP) bool) ([]net.IP, net.IP, error) {
+	if strings.EqualFold(host, "localhost") {
+		return nil, nil, errNonRoutable
 	}
 
 	if addr, err := netip.ParseAddr(host); err == nil {
-		if IsBlockedIP(net.IP(addr.AsSlice())) {
-			return errNonRoutable
+		ip := net.IP(addr.AsSlice())
+		if IsBlockedIP(ip) {
+			return nil, ip, errNonRoutable
 		}
-		return nil
+		return []net.IP{ip}, nil, nil
 	}
 
 	// DNS: check every resolved A/AAAA record against deny-set
-	ips, err := resolveHost(host)
+	ips, err := resolve(host)
 	if err != nil {
-		return fmt.Errorf("hostname did not resolve (%v); set a publicly resolvable hostname or use a *%s hostname for in-cluster targets", err, InClusterSuffix)
-	}
-	if len(ips) == 0 {
-		return fmt.Errorf("hostname did not resolve to any addresses; configure DNS or use a *%s hostname for in-cluster targets", InClusterSuffix)
+		return nil, nil, err
 	}
 	for _, ip := range ips {
 		if IsBlockedIP(ip) {
 			if allow != nil && allow(ips) {
-				return nil
+				return ips, nil, nil
 			}
-			return errNonRoutable
+			return nil, ip, errNonRoutable
 		}
 	}
-	return nil
+	return ips, nil, nil
 }
