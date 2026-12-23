@@ -265,7 +265,9 @@ resource "null_resource" "cni_eni_cleanup" {
         aws ec2 describe-network-interfaces --region "$R" --filters "Name=vpc-id,Values=$V" "Name=status,Values=available" "Name=description,Values=aws-K8S-*" "Name=tag:cluster.k8s.amazonaws.com/name,Values=$N" --query 'NetworkInterfaces[].NetworkInterfaceId' --output text
       }
       sgs() {
-        aws ec2 describe-security-groups --region "$R" --filters "Name=vpc-id,Values=$V" "Name=tag:aws:eks:cluster-name,Values=$N" --query 'SecurityGroups[].GroupId' --output text
+        for T in aws:eks:cluster-name elbv2.k8s.aws/cluster; do
+          aws ec2 describe-security-groups --region "$R" --filters "Name=vpc-id,Values=$V" "Name=tag:$T,Values=$N" --query 'SecurityGroups[].GroupId' --output text
+        done
       }
       for ENI in $(enis); do
         echo "deleting leaked network interface $ENI"
@@ -275,7 +277,7 @@ resource "null_resource" "cni_eni_cleanup" {
         SGS=$(sgs)
         [ -z "$SGS" ] && break
         for SG in $SGS; do
-          echo "deleting leftover EKS security group $SG"
+          echo "deleting leftover security group $SG"
           aws ec2 delete-security-group --region "$R" --group-id "$SG" || true
         done
         sleep 60
