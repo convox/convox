@@ -55,6 +55,11 @@ variable "k8s_version" {
   default = "1.36"
 }
 
+variable "k8s_version_pin" {
+  type    = string
+  default = ""
+}
+
 variable "name" {
   type = string
 }
