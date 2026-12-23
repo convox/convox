@@ -572,9 +572,9 @@ func (p *Provider) ServiceUpdate(app, name string, opts structs.ServiceUpdateOpt
 					prefix = fmt.Sprintf("service %s was at 0 replicas and is now scaled to %d; ", name, *d.Spec.Replicas)
 				}
 				if !p.IsKedaEnabled {
-					return fmt.Errorf("%srange scaling (min/max) requires KEDA on this rack; run `convox rack params set keda_enable=true` and re-deploy, click Enable triggers in the Console to configure one through the UI (CPU/Memory work without KEDA), or use --count for a fixed replica count", prefix)
+					return fmt.Errorf("%srange scaling (min/max) requires KEDA on this rack; run `convox rack params set keda_enable=true` (AWS racks only) and re-deploy, click Enable autoscale or Override autoscale in the Console to configure one through the UI (CPU/Memory work without KEDA), or use --count for a fixed replica count", prefix)
 				}
-				return fmt.Errorf("%srange scaling (min/max) requires an autoscale block in convox.yml; set scale.autoscale and re-deploy, click Enable triggers in the Console to configure one through the UI, or use --count for a fixed replica count", prefix)
+				return fmt.Errorf("%srange scaling (min/max) requires an autoscale block in convox.yml; set scale.autoscale and re-deploy, click Enable autoscale or Override autoscale in the Console to configure one through the UI, or use --count for a fixed replica count", prefix)
 			}
 			// --min-only: patch replicas directly (backward compat with `convox scale --min N`).
 			if opts.Min != nil {

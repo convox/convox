@@ -3911,12 +3911,17 @@ func RackMv(_ sdk.Interface, c *stdcli.Context) error {
 		return err
 	}
 
+	// the Console sends {} to a member without write access, and nothing for a V2 rack
+	if state := string(md.State); state == "" || state == "{}" {
+		return fmt.Errorf("rack %s has no terraform state to move; a rack in the Console must be a V3 rack you have write access to", from)
+	}
+
 	if _, err := rack.Create(c, to, md); err != nil {
 		return err
 	}
 
 	if err := fr.Delete(); err != nil {
-		return err
+		return fmt.Errorf("rack %s was created but %s could not be removed: %w", to, from, err)
 	}
 
 	if movedToConsole {

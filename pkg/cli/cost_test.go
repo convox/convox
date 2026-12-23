@@ -504,7 +504,7 @@ func TestCost_TrackingDisabled_PrintsHintBanner(t *testing.T) {
 
 		require.Contains(t, res.Stdout, "Cost tracking is disabled on this rack",
 			"disabled-rack banner must precede the breakdown table")
-		require.Contains(t, res.Stdout, "convox rack params set cost_tracking_enable=true",
+		require.Contains(t, res.Stdout, "To enable on an AWS, Azure or GCP rack: convox rack params set cost_tracking_enable=true",
 			"banner must include the actionable remediation command")
 		// Table still renders so existing scripts that grep for SERVICE / SPEND-USD
 		// keep working — the hint is additive, not a replacement.

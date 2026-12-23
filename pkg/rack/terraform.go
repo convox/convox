@@ -154,6 +154,16 @@ func CreateTerraform(c *stdcli.Context, name string, md *Metadata) (*Terraform, 
 
 	t := &Terraform{ctx: c, name: name, provider: md.Provider}
 
+	dir, err := t.settingsDirectory()
+	if err != nil {
+		return nil, err
+	}
+
+	// a link to an unmounted directory is still an existing rack
+	if _, err := os.Lstat(dir); !os.IsNotExist(err) {
+		return nil, fmt.Errorf("rack name in use: %s", name)
+	}
+
 	if err := t.create(md.Vars["release"], md.Vars, md.State); err != nil {
 		t.Delete()
 		return nil, err
