@@ -4028,6 +4028,9 @@ func RackParamsSet(_ sdk.Interface, c *stdcli.Context) error {
 		if err := checkKedaHttpInUse(r, params, currentParams); err != nil {
 			return err
 		}
+		if err := checkEfsInUse(r, params, currentParams); err != nil {
+			return err
+		}
 	}
 
 	if err := r.UpdateParams(params); err != nil {
