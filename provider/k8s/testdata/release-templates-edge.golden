@@ -363,6 +363,7 @@ metadata:
     type: service
   name: cert-web
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - web.myapp.example.org
@@ -392,6 +393,7 @@ metadata:
     type: service
   name: cert-web-domains
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - a.example.com
@@ -1089,6 +1091,7 @@ metadata:
     type: service
   name: cert-db
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - db.myapp.example.org
@@ -1435,6 +1438,7 @@ metadata:
     type: service
   name: cert-agent
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - agent.myapp.example.org
@@ -1735,6 +1739,7 @@ metadata:
     type: service
   name: cert-single
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - single.myapp.internal.example.org
@@ -3532,6 +3537,7 @@ metadata:
     type: service
   name: cert-web
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - web.myapp.example.org
@@ -3564,6 +3570,7 @@ metadata:
     type: service
   name: cert-web-domains
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - a.example.com
@@ -4298,6 +4305,7 @@ metadata:
     type: service
   name: cert-db
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - db.myapp.example.org
@@ -4674,6 +4682,7 @@ metadata:
     type: service
   name: cert-agent
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - agent.myapp.example.org
@@ -5002,6 +5011,7 @@ metadata:
     type: service
   name: cert-single
   namespace: rack-myapp
+  ownerReferences: []
 spec:
   dnsNames:
   - single.myapp.internal.example.org
