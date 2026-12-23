@@ -71,7 +71,8 @@ func setupAgentAutoscaleTest(t *testing.T) func(*k8s.Provider) (*structs.App, *s
 // fan-out path against an httptest server would fail at the SSRF guard.
 // Tests that explicitly verify the strict-mode behavior install a
 // strict validator via SetWebhookSSRFValidatorForTest within the test
-// body, then defer the restore.
+// body, then defer the restore. The dial-time address check is off for
+// the same reason; tests that need it call SetDialCheckForTest(true).
 func TestMain(m *testing.M) {
 	if os.Getenv("TEST") == "" {
 		os.Setenv("TEST", "true")
@@ -83,6 +84,7 @@ func TestMain(m *testing.M) {
 	// return is intentional to satisfy the lint that exported test
 	// helpers always return a restore func.)
 	_ = k8s.SetWebhookSSRFValidatorForTest(func(string) error { return nil })
+	_ = k8s.SetDialCheckForTest(false)
 	os.Exit(m.Run())
 }
 
