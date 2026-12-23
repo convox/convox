@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -435,15 +436,32 @@ func (p *Provider) MapToRdsParameter(rdsType, app string, params map[string]stri
 	return filtered
 }
 
-func (p *Provider) MapToElasticacheParameter(cacheType, app string, params map[string]string) map[string]string {
+// elasticacheConnection returns what the app connects to now, nil when it has no ElastiCache connection.
+func (p *Provider) elasticacheConnection(app, name string) *provisioner.ConnectionInfo {
+	cm, err := p.Cluster.CoreV1().ConfigMaps(p.AppNamespace(app)).Get(p.ctx, fmt.Sprintf("resource-%s", nameFilter(name)), metav1.GetOptions{})
+	if err != nil || cm.Labels["provisioner"] != "elasticache" || cm.Labels["resource"] != name || cm.Data["HOST"] == "" {
+		return nil
+	}
+
+	return &provisioner.ConnectionInfo{
+		Host:       cm.Data["HOST"],
+		RequireTLS: strings.HasPrefix(cm.Data["URL"], "rediss://"),
+	}
+}
+
+// MapToElasticacheParameter also returns the names of the options it has no parameter for.
+func (p *Provider) MapToElasticacheParameter(cacheType, app string, params map[string]string) (map[string]string, []string) {
 	out := map[string]string{
 		elasticache.ParamEngine:    strings.TrimPrefix(cacheType, "elasticache-"),
 		elasticache.ParamVPC:       common.CoalesceString(params["vpc"], p.VpcID),
 		elasticache.ParamSubnetIds: common.CoalesceString(params["subnets"], p.SubnetIDs),
 	}
 
+	ignored := []string{}
+
 	for k, v := range params {
 		switch k {
+		case "subnets":
 		case "deletionProtection":
 			out[elasticache.ParamDeletionProtection] = v
 		case "durable":
@@ -463,10 +481,15 @@ func (p *Provider) MapToElasticacheParameter(cacheType, app string, params map[s
 		case "password":
 			out[elasticache.ParamAuthToken] = v
 		default:
+			known := false
 			for _, pKey := range elasticache.ParametersNameList() {
 				if strings.EqualFold(k, pKey) {
 					out[pKey] = v
+					known = true
 				}
+			}
+			if !known {
+				ignored = append(ignored, k)
 			}
 		}
 	}
@@ -482,7 +505,9 @@ func (p *Provider) MapToElasticacheParameter(cacheType, app string, params map[s
 			filtered[k] = v
 		}
 	}
-	return filtered
+
+	slices.Sort(ignored)
+	return filtered, ignored
 }
 
 func (p *Provider) uninstallDone(stateSecret *corev1.Secret, err error) (bool, error) {

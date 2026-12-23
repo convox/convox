@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -44,6 +45,9 @@ func NewProvisioner(s provisioner.Storage) *Provisioner {
 type ProvisionExtraOpts struct {
 	Tags map[string]string
 	Meta map[string]string
+
+	// Current is the connection the running app has, nil before the first deploy.
+	Current *provisioner.ConnectionInfo
 }
 
 func (p *Provisioner) Provision(id string, options map[string]string, extraOpts ProvisionExtraOpts) error {
@@ -287,6 +291,12 @@ func (p *Provisioner) UpdateReplicationGroup(id string, options map[string]strin
 		stateData.SetMeta(extraOpts.Meta)
 	}
 
+	// A rollout that was rolled back leaves the state ahead of the app.
+	if cur := extraOpts.Current; cur != nil && stateData.Host != "" && (cur.Host != stateData.Host || cur.RequireTLS != stateData.RequireTLS) {
+		stateData.Host, stateData.RequireTLS = cur.Host, cur.RequireTLS
+		_ = p.SaveState(id, stateData)
+	}
+
 	updateMetadata := GetParametersMetaDataForReplicationGroupUpdate()
 
 	changedParams := []string{}
@@ -306,7 +316,25 @@ func (p *Provisioner) UpdateReplicationGroup(id string, options map[string]strin
 		return nil
 	}
 
-	noModificationExceptReplicaCount := false
+	var tlsEnabled *bool
+	var tlsMode elasticachetypes.TransitEncryptionMode
+
+	isTLSParam := func(k string) bool {
+		return k == ParamTransitEncryptionEnabled || k == ParamTransitEncryptionMode
+	}
+
+	modifyParams := changedParams
+	if slices.ContainsFunc(changedParams, isTLSParam) {
+		tlsEnabled, tlsMode, err = p.transitEncryptionChange(stateData, options)
+		if err != nil {
+			return err
+		}
+		if tlsEnabled == nil && tlsMode == "" {
+			modifyParams = slices.DeleteFunc(slices.Clone(changedParams), isTLSParam)
+		}
+	}
+
+	noModificationExceptReplicaCount := len(modifyParams) == 0
 	if provisioner.TargetExistsInStringArray(changedParams, ParamNumCacheClusters) {
 		repGrpId, err := stateData.GetParameterValue(ParamReplicationGroupId)
 		if err != nil {
@@ -354,16 +382,17 @@ func (p *Provisioner) UpdateReplicationGroup(id string, options map[string]strin
 			}
 		}
 
-		noModificationExceptReplicaCount = len(changedParams) == 1
+		noModificationExceptReplicaCount = len(modifyParams) == 1
 	}
 
 	p.logger.Logf("found changes in these following parameters: %s", strings.Join(changedParams, ", "))
 
 	if !noModificationExceptReplicaCount {
-		modifyReqInput, err := stateData.GenerateModifyReplicationGroupInput(changedParams)
+		modifyReqInput, err := stateData.GenerateModifyReplicationGroupInput(modifyParams)
 		if err != nil {
 			return fmt.Errorf("failed to generate modification config: %s", err)
 		}
+		modifyReqInput.TransitEncryptionEnabled, modifyReqInput.TransitEncryptionMode = tlsEnabled, tlsMode
 
 		// TODO: Add option to manage this from user side
 		modifyReqInput.ApplyImmediately = aws.Bool(true)
@@ -374,6 +403,13 @@ func (p *Provisioner) UpdateReplicationGroup(id string, options map[string]strin
 		if err != nil {
 			return fmt.Errorf("modification request failed with an error: %s", err)
 		}
+	}
+
+	if tlsEnabled != nil && !*tlsEnabled {
+		stateData.RequireTLS = false
+		_ = p.storage.SendStateLog(id, "in-transit encryption is being turned off: deploy again once the cache is available")
+	} else if tlsEnabled != nil && !stateData.RequireTLS {
+		_ = p.storage.SendStateLog(id, "in-transit encryption is being turned on: deploy again once the cache is available to move the app to TLS")
 	}
 
 	if err := p.SaveState(id, stateData); err != nil {
@@ -782,6 +818,59 @@ func (p *Provisioner) GetConnectionInfo(id string) (*provisioner.ConnectionInfo,
 	}
 }
 
+// RefreshConnectionInfo saves the primary endpoint AWS reports. It changes when TLS is turned on or off.
+func (p *Provisioner) RefreshConnectionInfo(id string, options map[string]string) error {
+	stateBytes, err := p.storage.GetState(id)
+	if err != nil {
+		return err
+	}
+
+	state := NewEmptyState()
+	if err := state.LoadState(stateBytes); err != nil {
+		return err
+	}
+
+	engine, err := state.GetParameterValue(ParamEngine)
+	if err != nil {
+		return err
+	}
+	if engine != "redis" || state.Host == "" {
+		return nil
+	}
+
+	repGrpId, err := state.GetParameterValue(ParamReplicationGroupId)
+	if err != nil {
+		return err
+	}
+
+	rg, err := p.GetReplicationGroup(repGrpId)
+	if err != nil {
+		return err
+	}
+	if aws.ToString(rg.Status) != ReplicationGroupStatusAvailable || len(rg.NodeGroups) == 0 || rg.NodeGroups[0].PrimaryEndpoint == nil {
+		return nil
+	}
+
+	asked, _ := strconv.ParseBool(options[ParamTransitEncryptionEnabled])
+	asked = asked || options[ParamTransitEncryptionMode] == string(elasticachetypes.TransitEncryptionModeRequired)
+
+	prev, host, requireTLS := state.Host, aws.ToString(rg.NodeGroups[0].PrimaryEndpoint.Address), requiresTLS(rg, asked)
+	if host == "" || (host == prev && requireTLS == state.RequireTLS) {
+		return nil
+	}
+
+	state.Host, state.RequireTLS = host, requireTLS
+	if err := p.SaveState(id, state); err != nil {
+		return err
+	}
+
+	if host != prev {
+		p.logger.Logf("primary endpoint changed from %s to %s", prev, host)
+		_ = p.storage.SendStateLog(id, fmt.Sprintf("primary endpoint changed from %s to %s", prev, host))
+	}
+	return nil
+}
+
 func (p *Provisioner) GetReplicationGroupConnectionInfo(id string) (*provisioner.ConnectionInfo, error) {
 	p.logger.Logf("Fetching the state data for id: %s", id)
 	stateBytes, err := p.storage.GetState(id)
@@ -836,6 +925,8 @@ func (p *Provisioner) GetReplicationGroupConnectionInfo(id string) (*provisioner
 		}
 
 		state.Host = *pEndpoint.Address
+		asked, _ := state.GetParameterValueBoolPtr(ParamTransitEncryptionEnabled)
+		state.RequireTLS = requiresTLS(rResp, !state.Imported && aws.ToBool(asked))
 
 		port = strconv.FormatInt(int64(*pEndpoint.Port), 10)
 
@@ -847,9 +938,10 @@ func (p *Provisioner) GetReplicationGroupConnectionInfo(id string) (*provisioner
 	}
 
 	return &provisioner.ConnectionInfo{
-		Host:     state.Host,
-		Port:     port,
-		Password: authToken,
+		Host:       state.Host,
+		Port:       port,
+		Password:   authToken,
+		RequireTLS: state.RequireTLS,
 	}, nil
 }
 

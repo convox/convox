@@ -31,7 +31,8 @@ type StateData struct {
 	Locked       *bool  `json:"locked"`
 	LockedReason string `json:"lockedReason"`
 
-	Host string `json:"host"`
+	Host       string `json:"host"`
+	RequireTLS bool   `json:"requireTls,omitempty"`
 
 	Meta map[string]string `json:"meta,omitempty"`
 
@@ -461,27 +462,6 @@ func (s *StateData) GenerateModifyReplicationGroupInput(changedParams []string) 
 	input.SecurityGroupIds, err = modifiedState.GetParameterValueStringArray(ParamSecurityGroupIds)
 	if err != nil && !provisioner.IsNotFoundError(err) {
 		return nil, err
-	}
-
-	input.TransitEncryptionEnabled, err = modifiedState.GetParameterValueBoolPtr(ParamTransitEncryptionEnabled)
-	if err != nil && !provisioner.IsNotFoundError(err) {
-		return nil, err
-	}
-
-	transitMode, err := s.GetParameterValuePtr(ParamTransitEncryptionMode)
-	if err != nil {
-		return nil, err
-	}
-
-	if transitMode != nil {
-		if !provisioner.TargetExistsInStringArray([]string{
-			string(elasticachetypes.TransitEncryptionModePreferred),
-			string(elasticachetypes.TransitEncryptionModeRequired),
-		}, *transitMode) {
-			return nil, fmt.Errorf("invalid value in the parameter '%s'", ParamTransitEncryptionMode)
-		}
-
-		input.TransitEncryptionMode = elasticachetypes.TransitEncryptionMode(*transitMode)
 	}
 
 	return input, nil
