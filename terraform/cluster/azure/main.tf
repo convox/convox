@@ -69,7 +69,7 @@ resource "azurerm_kubernetes_cluster" "rack" {
   }
 
   lifecycle {
-    ignore_changes = [default_node_pool[0].node_count]
+    ignore_changes = [default_node_pool[0].node_count, default_node_pool[0].upgrade_settings]
   }
 }
 

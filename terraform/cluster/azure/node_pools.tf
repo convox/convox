@@ -80,12 +80,19 @@ resource "azurerm_kubernetes_cluster_node_pool" "additional" {
 
   tags = length(each.value.tags) > 0 ? each.value.tags : null
 
+  dynamic "upgrade_settings" {
+    for_each = each.value.priority == "Spot" ? [] : [1]
+    content {
+      max_surge = "10%"
+    }
+  }
+
   timeouts {
     update = var.terraform_update_timeout
   }
 
   lifecycle {
-    ignore_changes = [node_count]
+    ignore_changes = [node_count, upgrade_settings[0].drain_timeout_in_minutes]
   }
 }
 
@@ -121,11 +128,18 @@ resource "azurerm_kubernetes_cluster_node_pool" "build_additional" {
 
   tags = length(each.value.tags) > 0 ? each.value.tags : null
 
+  dynamic "upgrade_settings" {
+    for_each = each.value.priority == "Spot" ? [] : [1]
+    content {
+      max_surge = "10%"
+    }
+  }
+
   timeouts {
     update = var.terraform_update_timeout
   }
 
   lifecycle {
-    ignore_changes = [node_count]
+    ignore_changes = [node_count, upgrade_settings[0].drain_timeout_in_minutes]
   }
 }

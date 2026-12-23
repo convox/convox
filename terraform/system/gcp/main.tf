@@ -9,6 +9,10 @@ provider "kubernetes" {
   cluster_ca_certificate = module.cluster.ca
   host                   = module.cluster.endpoint
 
+  ignore_annotations = [
+    "^cloud\\.google\\.com/neg$",
+    "^networking\\.gke\\.io/(backend-service|target-pool)$",
+  ]
 }
 
 module "project" {
