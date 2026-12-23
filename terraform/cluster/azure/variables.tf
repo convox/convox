@@ -13,6 +13,11 @@ variable "k8s_version" {
   default = "1.36"
 }
 
+variable "k8s_version_pin" {
+  type    = string
+  default = ""
+}
+
 variable "max_on_demand_count" {
   type    = number
   default = 100
@@ -38,10 +43,6 @@ variable "node_os_maintenance_window" {
 }
 
 variable "node_type" {
-  type = string
-}
-
-variable "region" {
   type = string
 }
 
