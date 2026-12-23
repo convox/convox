@@ -40,7 +40,6 @@ const (
 	BudgetShutdownStateSchemaVersion = 1
 
 	BudgetDefaultNotifyBeforeMinutes = 30
-	BudgetDefaultShutdownGracePeriod = "5m"
 	BudgetDefaultShutdownOrder       = "largest-cost"
 	BudgetDefaultRecoveryMode        = "auto-on-reset"
 
