@@ -760,15 +760,6 @@ func (p *Provider) computeShutdownPlanForApp(ctx context.Context, app string, m 
 	if res.notifyBeforeMinutes <= 0 {
 		res.notifyBeforeMinutes = structs.BudgetDefaultNotifyBeforeMinutes
 	}
-	gracePeriod := m.Budget.ShutdownGracePeriod
-	if gracePeriod == "" {
-		gracePeriod = structs.BudgetDefaultShutdownGracePeriod
-	}
-	d, err := time.ParseDuration(gracePeriod)
-	if err != nil {
-		return nil, errors.Wrapf(err, "parse shutdownGracePeriod %q", gracePeriod)
-	}
-	res.shutdownGracePeriod = d
 	if res.shutdownOrder == "" {
 		res.shutdownOrder = structs.BudgetDefaultShutdownOrder
 	}
@@ -840,6 +831,7 @@ func (p *Provider) computeShutdownPlanForApp(ctx context.Context, app string, m 
 		if dep.Spec.Template.Spec.TerminationGracePeriodSeconds != nil {
 			grace = *dep.Spec.Template.Spec.TerminationGracePeriodSeconds
 		}
+		res.shutdownGracePeriod = max(res.shutdownGracePeriod, time.Duration(grace)*time.Second)
 		var lastUpdated time.Time
 		if dep.Annotations != nil {
 			if v, ok := dep.Annotations["atom.lastUpdated"]; ok {
