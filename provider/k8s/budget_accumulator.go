@@ -1181,7 +1181,7 @@ func (p *Provider) requireCostTrackingForBudget(opts structs.AppBudgetOptions) e
 	}
 	if !p.costTrackingEnabled() {
 		return errors.WithStack(structs.ErrUnprocessable(
-			"rack parameter cost_tracking_enable is false. Budget enforcement (caps, alerts, auto-shutdown) requires cost_tracking_enable=true.\n" +
+			"rack parameter cost_tracking_enable is false. Budget enforcement (caps, alerts, auto-shutdown) requires cost_tracking_enable=true, available on AWS, Azure and GCP racks.\n" +
 				"  Set on the rack first:\n" +
 				"    convox rack params set cost_tracking_enable=true\n" +
 				"  Wait ~3 min for the apply to complete, then retry.",

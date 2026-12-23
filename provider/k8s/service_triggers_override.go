@@ -66,7 +66,7 @@ func (p *Provider) ServiceTriggersEnable(app, service string, opts structs.Servi
 	crdChoice := triggersCRDChoice(opts.Triggers)
 
 	if crdChoice == TriggersCRDKeda && !p.IsKedaEnabled {
-		return fmt.Errorf("GPU and inference queue triggers require KEDA. Run: convox rack params set keda_enable=true")
+		return fmt.Errorf("GPU and inference queue triggers require KEDA, available on AWS racks. Run: convox rack params set keda_enable=true")
 	}
 
 	if crdChoice == TriggersCRDKeda {
@@ -743,7 +743,7 @@ func (p *Provider) ServiceTriggersThresholdSet(app, service, triggerType string,
 		return errors.WithStack(err)
 	}
 	if d.Annotations[ServiceTriggersOverrideAnnotation] != ServiceTriggersOverrideValueOn {
-		return fmt.Errorf("threshold edits require an active triggers override. Click Enable triggers or Override triggers first")
+		return fmt.Errorf("threshold edits require an active triggers override. Click Enable autoscale or Override autoscale in the Console first")
 	}
 
 	crd := d.Annotations[ServiceTriggersOverrideCRDAnnotation]

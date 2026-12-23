@@ -1055,6 +1055,7 @@ func TestServiceTriggersThresholdSet_NoOverride_Rejects(t *testing.T) {
 		err := p.ServiceTriggersThresholdSet("app1", "web", "cpu", 85, "alice")
 		require.Error(t, err)
 		require.Contains(t, err.Error(), "active triggers override")
+		require.Contains(t, err.Error(), "Click Enable autoscale or Override autoscale in the Console")
 	})
 }
 

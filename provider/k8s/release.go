@@ -283,7 +283,7 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 		rssInternal := m.Services.Routable().InternalRouter()
 		if len(rssInternal) > 0 {
 			if p.DomainInternal == "" {
-				return structs.ErrBadRequest("please enable the rack's internal router first: convox rack params set internal_router=true")
+				return structs.ErrBadRequest("please enable the rack's internal router first (AWS racks only): convox rack params set internal_router=true")
 			}
 			data, err := p.releaseTemplateIngressInternal(a, rssInternal, opts)
 			if err != nil {
@@ -2281,7 +2281,7 @@ func (p *Provider) requireCostTrackingForManifestBudget(m *manifest.Manifest) er
 	}
 	if !p.costTrackingEnabled() {
 		return structs.ErrUnprocessable(
-			"convox.yml budget: block requires cost_tracking_enable=true on the rack.\n" +
+			"convox.yml budget: block requires cost_tracking_enable=true on the rack, available on AWS, Azure and GCP.\n" +
 				"  Set on the rack first:\n" +
 				"    convox rack params set cost_tracking_enable=true\n" +
 				"  Wait ~3 min for the apply to complete, then redeploy.",
