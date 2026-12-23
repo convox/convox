@@ -79,6 +79,11 @@ variable "node_disk" {
   default = 30
 }
 
+variable "node_os_maintenance_window" {
+  type    = string
+  default = ""
+}
+
 variable "node_type" {
   default = "Standard_D2_v3"
 }
