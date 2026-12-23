@@ -72,6 +72,16 @@ resource "helm_release" "contour" {
   }
 
   set {
+    name  = "contour.priorityClassName"
+    value = "system-cluster-critical"
+  }
+
+  set {
+    name  = "envoy.priorityClassName"
+    value = "system-cluster-critical"
+  }
+
+  set {
     name  = "contour.resources.requests.cpu"
     value = coalesce(var.contour_cpu_request, "100m")
   }
@@ -256,6 +266,16 @@ resource "helm_release" "contour_internal" {
   set {
     name  = "envoy.image.tag"
     value = local.contour_envoy_image_tag
+  }
+
+  set {
+    name  = "contour.priorityClassName"
+    value = "system-cluster-critical"
+  }
+
+  set {
+    name  = "envoy.priorityClassName"
+    value = "system-cluster-critical"
   }
 
   set {
