@@ -18,6 +18,11 @@ func init() {
 		Usage:    "[hostname]",
 		Validate: stdcli.ArgsMax(1),
 	})
+
+	registerWithoutProvider("logout", "remove a saved console login from this machine", Logout, stdcli.CommandOptions{
+		Usage:    "[hostname]",
+		Validate: stdcli.ArgsMax(1),
+	})
 }
 
 func Login(rack sdk.Interface, c *stdcli.Context) error {
@@ -77,6 +82,53 @@ func Login(rack sdk.Interface, c *stdcli.Context) error {
 
 	if err := c.SettingDelete("rack"); err != nil {
 		return err
+	}
+
+	return c.OK()
+}
+
+func Logout(_ sdk.Interface, c *stdcli.Context) error {
+	current, err := c.SettingRead("console")
+	if err != nil {
+		return err
+	}
+
+	hostname := coalesce(c.Arg(0), os.Getenv("CONVOX_HOST"), current)
+	if hostname == "" {
+		return c.Writef("no current host, use `convox logout <hostname>` to log out of a saved one\n")
+	}
+
+	c.Startf("Logging out of <info>%s</info>", hostname)
+
+	loggedIn := false
+
+	for _, name := range []string{"auth", "session"} {
+		value, err := c.SettingReadKey(name, hostname)
+		if err != nil {
+			return err
+		}
+		if value == "" {
+			continue
+		}
+
+		if err := c.SettingDeleteKey(name, hostname); err != nil {
+			return err
+		}
+
+		loggedIn = true
+	}
+
+	if hostname == current {
+		// console goes last so that a rerun after an error still finds the host
+		for _, name := range []string{"id", "machines", "console"} {
+			if err := c.SettingDelete(name); err != nil {
+				return err
+			}
+		}
+	}
+
+	if !loggedIn {
+		return c.Writef("not logged in\n")
 	}
 
 	return c.OK()
