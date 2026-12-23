@@ -3,6 +3,8 @@ kind: Certificate
 metadata:
   name: cert-{{.Service.Name}}
   namespace: {{.Namespace}}
+  # an existing Certificate from nginx is owned by the Ingress this release prunes
+  ownerReferences: []
   labels:
     app: {{.App}}
     service: {{.Service.Name}}
@@ -35,6 +37,7 @@ kind: Certificate
 metadata:
   name: cert-{{.Service.Name}}-domains
   namespace: {{.Namespace}}
+  ownerReferences: []
   labels:
     app: {{.App}}
     service: {{.Service.Name}}
