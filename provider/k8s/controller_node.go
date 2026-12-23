@@ -20,7 +20,6 @@ import (
 	corev1 "k8s.io/client-go/applyconfigurations/core/v1"
 	amv1 "k8s.io/client-go/applyconfigurations/meta/v1"
 	"k8s.io/client-go/informers"
-	informerv1 "k8s.io/client-go/informers/core/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
 )
@@ -44,18 +43,15 @@ type NodeController struct {
 
 	logger *logger.Logger
 	start  time.Time
-
-	nodeInformer informerv1.NodeInformer
 }
 
 func NewNodeController(p *Provider) (*NodeController, error) {
 	nc := &NodeController{
-		provider:     p,
-		nodeCh:       make(chan string, 50),
-		nodeMap:      &sync.Map{},
-		logger:       logger.New("ns=node-controller"),
-		start:        time.Now().UTC(),
-		nodeInformer: informers.NewSharedInformerFactory(p.Cluster, 3*time.Minute).Core().V1().Nodes(),
+		provider: p,
+		nodeCh:   make(chan string, 50),
+		nodeMap:  &sync.Map{},
+		logger:   logger.New("ns=node-controller"),
+		start:    time.Now().UTC(),
 	}
 
 	c, err := kctl.NewController(p.Namespace, "convox-node-controller", nc)
@@ -73,7 +69,7 @@ func (c *NodeController) Client() kubernetes.Interface {
 }
 
 func (c *NodeController) Informer() cache.SharedInformer {
-	return c.nodeInformer.Informer()
+	return informers.NewSharedInformerFactory(c.provider.Cluster, 3*time.Minute).Core().V1().Nodes().Informer()
 }
 
 func (c *NodeController) Run() {
@@ -121,6 +117,7 @@ func (c *NodeController) Add(obj interface{}) error {
 	}
 
 	go c.AddGpuLabel(nd)
+	go c.provider.resumeInstanceTerminate(nd)
 
 	fmt.Printf("node add: %s/%s\n", nd.ObjectMeta.Namespace, nd.ObjectMeta.Name)
 
@@ -150,6 +147,7 @@ func (c *NodeController) Update(prev, cur interface{}) error {
 	}
 
 	go c.AddGpuLabel(nd)
+	go c.provider.resumeInstanceTerminate(nd)
 
 	fmt.Printf("node update: %s/%s\n", nd.ObjectMeta.Namespace, nd.ObjectMeta.Name)
 	if nd.Spec.Unschedulable &&

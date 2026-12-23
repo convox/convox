@@ -6,13 +6,16 @@ import (
 	"time"
 
 	"github.com/aws/aws-sdk-go/aws"
+	"github.com/aws/aws-sdk-go/aws/awserr"
 	"github.com/aws/aws-sdk-go/service/ec2"
 	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/structs"
+	"github.com/convox/convox/provider/k8s"
 	"github.com/pkg/errors"
-	ae "k8s.io/apimachinery/pkg/api/errors"
-	am "k8s.io/apimachinery/pkg/apis/meta/v1"
+	ac "k8s.io/api/core/v1"
 )
+
+var _ k8s.InstanceEngine = (*Provider)(nil)
 
 func (p *Provider) InstanceKeyroll() (*structs.KeyPair, error) {
 	key := fmt.Sprintf("%s-keypair-%d", p.Name, time.Now().Unix())
@@ -30,30 +33,23 @@ func (p *Provider) InstanceKeyroll() (*structs.KeyPair, error) {
 	}, nil
 }
 
-func (p *Provider) InstanceTerminate(id string) error {
-	ctx := p.Provider.Context()
+func (p *Provider) TerminateNodeInstance(node *ac.Node) error {
+	if id := parseInstanceID(node.Spec.ProviderID); id != "" {
+		return p.terminateInstance(id)
+	}
+	return nil
+}
 
-	node, err := p.Cluster.CoreV1().Nodes().Get(ctx, id, am.GetOptions{})
+// terminateInstance ignores an instance that is already gone.
+func (p *Provider) terminateInstance(id string) error {
+	_, err := p.Ec2.TerminateInstances(&ec2.TerminateInstancesInput{
+		InstanceIds: []*string{aws.String(id)},
+	})
 	if err != nil {
-		if ae.IsNotFound(err) {
-			return errors.WithStack(structs.ErrNotFound("instance not found: %s", id))
+		if aerr, ok := err.(awserr.Error); ok && strings.Contains(aerr.Code(), "InvalidInstanceID") {
+			return nil
 		}
-		return errors.WithStack(err)
-	}
-
-	instanceID := parseInstanceID(node.Spec.ProviderID)
-
-	if err := p.Provider.InstanceTerminate(id); err != nil {
-		return err
-	}
-
-	if instanceID != "" {
-		_, err := p.Ec2.TerminateInstances(&ec2.TerminateInstancesInput{
-			InstanceIds: []*string{aws.String(instanceID)},
-		})
-		if err != nil {
-			return errors.WithStack(fmt.Errorf("failed to terminate EC2 instance %s: %s", instanceID, err))
-		}
+		return errors.WithStack(fmt.Errorf("failed to terminate EC2 instance %s: %s", id, err))
 	}
 
 	return nil
