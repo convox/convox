@@ -2,6 +2,7 @@ package k8s
 
 import (
 	"crypto/subtle"
+	"encoding/json"
 	"fmt"
 	"net"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/convox/convox/pkg/audit"
 	"github.com/convox/convox/pkg/structs"
+	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 	utilnet "k8s.io/apimachinery/pkg/util/net"
 	"k8s.io/apimachinery/pkg/util/proxy"
 	"k8s.io/client-go/rest"
@@ -157,4 +159,20 @@ type apiResponder struct{}
 
 func (r *apiResponder) Error(w http.ResponseWriter, req *http.Request, err error) {
 	fmt.Printf("error: api proxy failure: %v\n", err)
+
+	code, reason := int32(http.StatusBadGateway), am.StatusReasonInternalError
+	if utilnet.IsTimeout(err) {
+		code, reason = http.StatusGatewayTimeout, am.StatusReasonTimeout
+	}
+
+	// no Retry-After: client-go would replay a write the API server may have received
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(int(code))
+	_ = json.NewEncoder(w).Encode(am.Status{
+		TypeMeta: am.TypeMeta{Kind: "Status", APIVersion: "v1"},
+		Status:   am.StatusFailure,
+		Message:  fmt.Sprintf("the rack's request to the Kubernetes API server failed: %v", err),
+		Reason:   reason,
+		Code:     code,
+	})
 }
