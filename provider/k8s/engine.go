@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/convox/convox/pkg/manifest"
+	ac "k8s.io/api/core/v1"
 )
 
 type Engine interface {
@@ -34,4 +35,9 @@ type RegistryPullEngine interface {
 // PodIdentityEngine syncs a release's cloud roles and returns the creation time of the newest association.
 type PodIdentityEngine interface {
 	SyncPodIdentity(app string, m *manifest.Manifest) (time.Time, error)
+}
+
+// InstanceEngine terminates the cloud instance behind a node.
+type InstanceEngine interface {
+	TerminateNodeInstance(node *ac.Node) error
 }
