@@ -11,7 +11,7 @@ metadata:
     resource: {{.Name}}
     provisioner: elasticache
 data:
-  URL: {{ if .Password }}{{ yamlQuote (printf "rediss://%s@%s:%s/0" .Password .Host .Port) }}{{ else }}{{ yamlQuote (printf "redis://%s:%s/0" .Host .Port) }}{{ end }}
+  URL: {{ if .Password }}{{ yamlQuote (printf "rediss://%s@%s:%s/0" .Password .Host .Port) }}{{ else if .RequireTLS }}{{ yamlQuote (printf "rediss://%s:%s/0" .Host .Port) }}{{ else }}{{ yamlQuote (printf "redis://%s:%s/0" .Host .Port) }}{{ end }}
   USER: ""
   PASS: {{ yamlQuote .Password }}
   HOST: {{ yamlQuote .Host }}

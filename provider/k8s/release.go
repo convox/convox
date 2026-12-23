@@ -359,7 +359,7 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 		}
 
 		// elasticache resources
-		elasticacheItems, elastiDeps, err := p.releaseElasticacheResources(a, e, m)
+		elasticacheItems, elastiDeps, err := p.releaseElasticacheResources(a, e, m, id != a.Release)
 		if err != nil {
 			return err
 		}
@@ -1230,6 +1230,7 @@ func (p *Provider) releaseTemplateCustomResource(tid string, a *structs.App, e s
 		"User":       conn.UserName,
 		"Password":   conn.Password,
 		"Database":   conn.Database,
+		"RequireTLS": conn.RequireTLS,
 		"SSLMode":    sslmode,
 	}
 
@@ -1785,7 +1786,7 @@ func (p *Provider) releaseUnmarshal(kr *ca.Release) (*structs.Release, error) {
 	return r, nil
 }
 
-func (p *Provider) releaseElasticacheResources(app *structs.App, envs structs.Environment, m *manifest.Manifest) ([][]byte, []string, error) {
+func (p *Provider) releaseElasticacheResources(app *structs.App, envs structs.Environment, m *manifest.Manifest, newRelease bool) ([][]byte, []string, error) {
 	items := [][]byte{}
 	dependencies := []string{}
 
@@ -1813,9 +1814,15 @@ func (p *Provider) releaseElasticacheResources(app *structs.App, envs structs.En
 
 			stateMap[id] = struct{}{}
 
-			err = p.ElasticacheProvisioner.Provision(id, p.MapToElasticacheParameter(r.Type, app.Name, r.Options), elasticache.ProvisionExtraOpts{
-				Tags: p.AwsResourceTags(tid, app.Name, r.Name),
-				Meta: p.awsResourceMeta(tid, app.Name, r, nil),
+			params, ignored := p.MapToElasticacheParameter(r.Type, app.Name, r.Options)
+			if len(ignored) > 0 {
+				_ = p.SendStateLog(id, fmt.Sprintf("ignored unknown options: %s", strings.Join(ignored, ", ")))
+			}
+
+			err = p.ElasticacheProvisioner.Provision(id, params, elasticache.ProvisionExtraOpts{
+				Tags:    p.AwsResourceTags(tid, app.Name, r.Name),
+				Meta:    p.awsResourceMeta(tid, app.Name, r, nil),
+				Current: p.elasticacheConnection(app.Name, r.Name),
 			})
 			if err != nil {
 				return nil, nil, err
@@ -1829,6 +1836,13 @@ func (p *Provider) releaseElasticacheResources(app *structs.App, envs structs.En
 			r.Type = awsResourceType("elasticache-", r.Type)
 
 			if isAvailable {
+				// Promoting the current release again restarts no pod, so it keeps the URL the pods have.
+				if newRelease {
+					if err := p.ElasticacheProvisioner.RefreshConnectionInfo(id, params); err != nil {
+						_ = p.logger.Errorf("failed to refresh the endpoint of resource %s: %s", r.Name, err)
+					}
+				}
+
 				conn, err := p.ElasticacheProvisioner.GetConnectionInfo(id)
 				if err != nil {
 					return nil, nil, err
