@@ -47,6 +47,7 @@ import (
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/kubernetes"
+	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/clientcmd"
 	metricsclientset "k8s.io/metrics/pkg/client/clientset/versioned"
 )
@@ -110,6 +111,8 @@ type labRack struct {
 	rack       string
 	id         string
 	kubeconfig string
+	inCluster  bool
+	podIP      string
 	dyn        dynamic.Interface
 	nodes      []string
 	apps       map[string]string
@@ -650,10 +653,37 @@ func labHosts(a *labApp, domain string) []string {
 	return append([]string{"web." + a.Name + "." + domain}, a.Service.Domains...)
 }
 
+func labRestConfig(kubeconfig string) (*rest.Config, error) {
+	if kubeconfig == "" {
+		return rest.InClusterConfig()
+	}
+
+	return clientcmd.BuildConfigFromFlags("", kubeconfig)
+}
+
+func labRackID(t *testing.T, inCluster bool) string {
+	t.Helper()
+
+	if inCluster {
+		ns := os.Getenv("NAMESPACE")
+		id := strings.TrimSuffix(strings.TrimPrefix(ns, "rgwit-"), "-system")
+		require.Equal(t, ns, "rgwit-"+id+"-system", "NAMESPACE is not a lab rack namespace")
+		require.NotEmpty(t, id)
+
+		return id
+	}
+
+	b := make([]byte, 3)
+	_, err := crand.Read(b)
+	require.NoError(t, err)
+
+	return hex.EncodeToString(b)
+}
+
 func newLabRack(t *testing.T, kubeconfig string) *labRack {
 	t.Helper()
 
-	rc, err := clientcmd.BuildConfigFromFlags("", kubeconfig)
+	rc, err := labRestConfig(kubeconfig)
 	require.NoError(t, err)
 
 	rc.QPS = 25
@@ -668,11 +698,7 @@ func newLabRack(t *testing.T, kubeconfig string) *labRack {
 	mc, err := metricsclientset.NewForConfig(rc)
 	require.NoError(t, err)
 
-	b := make([]byte, 3)
-	_, err = crand.Read(b)
-	require.NoError(t, err)
-
-	id := hex.EncodeToString(b)
+	id := labRackID(t, kubeconfig == "")
 	rack := "rgwit-" + id
 
 	p := &Provider{
@@ -700,6 +726,7 @@ func newLabRack(t *testing.T, kubeconfig string) *labRack {
 		rack:       rack,
 		id:         id,
 		kubeconfig: kubeconfig,
+		inCluster:  kubeconfig == "",
 		dyn:        dyn,
 		apps:       map[string]string{},
 		nodePorts:  map[string][2]int32{},
@@ -712,15 +739,56 @@ func (r *labRack) ctx() context.Context {
 	return context.Background()
 }
 
+func (r *labRack) preflightKubeconfig(t *testing.T) {
+	t.Helper()
+
+	out, err := exec.Command("kubectl", "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}").CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != r.p.Config.Host {
+		t.Fatalf("kubectl resolves %q (%v), the kubeconfig names %q: run kubectl with KUBECONFIG=%s, see the lab setup.sh", strings.TrimSpace(string(out)), err, r.p.Config.Host, r.kubeconfig)
+	}
+}
+
+func (r *labRack) preflightPod(t *testing.T) {
+	t.Helper()
+
+	require.Empty(t, os.Getenv("KUBECONFIG"))
+
+	for _, path := range clientcmd.NewDefaultClientConfigLoadingRules().Precedence {
+		require.NoFileExists(t, path)
+	}
+
+	bin, err := exec.LookPath("kubectl")
+	require.NoError(t, err)
+
+	version, err := exec.Command("kubectl", "version").CombinedOutput()
+	require.NoError(t, err, string(version))
+
+	user, err := exec.Command("kubectl", "auth", "whoami", "-o", "jsonpath={.status.userInfo.username}").CombinedOutput()
+	require.NoError(t, err, string(user))
+	require.Equal(t, "system:serviceaccount:"+r.p.Namespace+":api", string(user))
+
+	name, err := os.Hostname()
+	require.NoError(t, err)
+
+	pod, err := r.p.Cluster.CoreV1().Pods(r.p.Namespace).Get(r.ctx(), name, am.GetOptions{})
+	require.NoError(t, err)
+	require.NotEmpty(t, pod.Status.PodIP)
+
+	r.podIP = pod.Status.PodIP
+
+	labStepLog(t, "pod %s address %s node %s, api server %s, %s as %s, %s", name, r.podIP, pod.Spec.NodeName, r.p.Config.Host, bin, user, strings.Join(strings.Split(strings.TrimSpace(string(version)), "\n"), ", "))
+}
+
 func (r *labRack) preflight(t *testing.T) {
 	t.Helper()
 
 	const setup = "the lab setup.sh"
 	const reset = "the lab reset.sh"
 
-	out, err := exec.Command("kubectl", "config", "view", "--minify", "-o", "jsonpath={.clusters[0].cluster.server}").CombinedOutput()
-	if err != nil || strings.TrimSpace(string(out)) != r.p.Config.Host {
-		t.Fatalf("kubectl resolves %q (%v), the kubeconfig names %q: run kubectl with KUBECONFIG=%s, see %s", strings.TrimSpace(string(out)), err, r.p.Config.Host, r.kubeconfig, setup)
+	if r.inCluster {
+		r.preflightPod(t)
+	} else {
+		r.preflightKubeconfig(t)
 	}
 
 	nodes, err := r.p.Cluster.CoreV1().Nodes().List(r.ctx(), am.ListOptions{})
@@ -849,7 +917,7 @@ func (r *labRack) cleanup(t *testing.T) {
 	if crbs, err := r.p.Cluster.RbacV1().ClusterRoleBindings().List(ctx, am.ListOptions{}); err == nil {
 		for i := range crbs.Items {
 			for _, s := range crbs.Items[i].Subjects {
-				if s.Namespace == ns {
+				if s.Namespace == ns && (!r.inCluster || crbs.Items[i].Name != r.rack+"-api") {
 					_ = r.p.Cluster.RbacV1().ClusterRoleBindings().Delete(ctx, crbs.Items[i].Name, am.DeleteOptions{})
 					break
 				}
@@ -865,7 +933,9 @@ func (r *labRack) cleanup(t *testing.T) {
 		}
 	}
 
-	for _, name := range r.namespaces {
+	namespaces := slices.DeleteFunc(slices.Clone(r.namespaces), func(name string) bool { return r.inCluster && name == ns })
+
+	for _, name := range namespaces {
 		if err := r.p.Cluster.CoreV1().Namespaces().Delete(ctx, name, am.DeleteOptions{}); err != nil && !ae.IsNotFound(err) {
 			t.Logf("lab cleanup: namespace %s: %v", name, err)
 		}
@@ -875,7 +945,7 @@ func (r *labRack) cleanup(t *testing.T) {
 
 	for {
 		left := []string{}
-		for _, name := range r.namespaces {
+		for _, name := range namespaces {
 			if _, err := r.p.Cluster.CoreV1().Namespaces().Get(ctx, name, am.GetOptions{}); err == nil {
 				left = append(left, name)
 			}
@@ -904,6 +974,7 @@ func (r *labRack) render(t *testing.T, text string, extra map[string]interface{}
 		"Domain":     r.p.Domain,
 		"NginxImage": labNginxImage,
 		"ITLabel":    labNamespaceLabel,
+		"InCluster":  r.inCluster,
 	}
 	for k, v := range extra {
 		params[k] = v
@@ -1279,10 +1350,12 @@ data:
   karpenter_enabled: "false"
   set_priority_class: "false"
   cloud_provider: aws
+{{- if not .InCluster}}
 ---
 apiVersion: v1
 kind: ServiceAccount
 metadata: {name: api, namespace: {{.Namespace}}}
+{{- end}}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: Role
@@ -1905,7 +1978,10 @@ func (r *labRack) startController(t *testing.T) {
 	t.Helper()
 
 	routerGatewayDrain = 2 * time.Minute
-	routerGatewayDial = r.labDial
+
+	if !r.inCluster {
+		routerGatewayDial = r.labDial
+	}
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})

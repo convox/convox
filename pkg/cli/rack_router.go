@@ -16,7 +16,7 @@ var routerTypeValues = map[string][]string{
 	"aws":   {"nginx", "contour", "envoy-gateway"},
 	"gcp":   {"nginx", "envoy-gateway"},
 	"azure": {"nginx", "envoy-gateway"},
-	"do":    {"nginx", "envoy-gateway"},
+	"do":    {"nginx"},
 	"metal": {"nginx", "envoy-gateway"},
 }
 
@@ -45,6 +45,9 @@ func quotedChoices(values []string) string {
 	quoted := make([]string, len(values))
 	for i, v := range values {
 		quoted[i] = "'" + v + "'"
+	}
+	if len(quoted) == 1 {
+		return quoted[0]
 	}
 	return strings.Join(quoted[:len(quoted)-1], ", ") + " or " + quoted[len(quoted)-1]
 }
@@ -206,6 +209,9 @@ func validateRouterParams(params, currentParams map[string]string, provider stri
 
 	if v, has := params["router_type"]; has {
 		v = strings.ToLower(strings.TrimSpace(v))
+		if provider == "do" && v == "envoy-gateway" {
+			return errors.New("param 'router_type' value 'envoy-gateway' is not available on DigitalOcean racks")
+		}
 		if !slices.Contains(types, v) {
 			return fmt.Errorf("param 'router_type' must be %s", quotedChoices(types))
 		}

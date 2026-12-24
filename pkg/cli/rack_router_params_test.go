@@ -31,7 +31,7 @@ func TestRouterParamsKnown(t *testing.T) {
 }
 
 func TestRouterParamValues(t *testing.T) {
-	for _, p := range []string{"aws", "gcp", "azure", "do", "metal"} {
+	for _, p := range []string{"aws", "gcp", "azure", "metal"} {
 		params := map[string]string{"router_type": " Envoy-Gateway "}
 		require.NoError(t, validateAndMutateParams(params, p, nil, false), p)
 		assert.Equal(t, "envoy-gateway", params["router_type"], p)
@@ -288,6 +288,13 @@ func TestRouterParamValuesMatchParamsYAML(t *testing.T) {
 				for _, param := range g.Params {
 					allowed[param.Name] = param.AllowedValues
 				}
+			}
+
+			if p == "do" {
+				assert.Equal(t, []string{"nginx"}, routerTypeValues[p])
+				assert.NotContains(t, allowed, "router_type")
+				assert.NotContains(t, allowed, "router_migration")
+				return
 			}
 
 			assert.ElementsMatch(t, routerTypeValues[p], allowed["router_type"])

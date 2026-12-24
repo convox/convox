@@ -93,11 +93,11 @@ func newPassTestHarness(t *testing.T, typed ...runtime.Object) *passTestHarness 
 
 	h.st = newRouterGatewayState(passTestNow.Add(-time.Hour))
 	h.st.now = func() time.Time { return passTestNow }
-	h.st.kubectlApply = func(_ []byte, args ...string) error {
+	h.st.kubectlApply = func(_ context.Context, _ []byte, args ...string) error {
 		h.applies = append(h.applies, strings.Join(args, " "))
 		return h.applyErr
 	}
-	h.st.kubectlDelete = func([]byte, ...string) error {
+	h.st.kubectlDelete = func(context.Context, []byte, ...string) error {
 		h.deletes++
 		return nil
 	}
@@ -1461,7 +1461,7 @@ func TestRouterGatewayPassTranslatePanic(t *testing.T) {
 
 func TestRouterGatewaySafePassRecovers(t *testing.T) {
 	h := newPassTestHarness(t, rsParamsConfigMap("type", "envoy-gateway", "migration", "auto"), rsServicePtr("router", routerTypeNginx), passTestNginx(routerGatewayPublic, 2))
-	h.st.kubectlApply = func([]byte, ...string) error {
+	h.st.kubectlApply = func(context.Context, []byte, ...string) error {
 		panic("kubectl exploded")
 	}
 

@@ -56,7 +56,7 @@ func TestRackParamsSetK8sVersionPin(t *testing.T) {
 				}
 
 				if !tc.noRead {
-					i.On("Get", "/kubernetes/version", stdsdk.RequestOptions{}, mock.Anything).Return(func(_ string, _ stdsdk.RequestOptions, out interface{}) error {
+					i.On("Get", "/kubernetes/version", stdsdk.RequestOptions{Headers: stdsdk.Headers{"Content-Type": "application/json"}}, mock.Anything).Return(func(_ string, _ stdsdk.RequestOptions, out interface{}) error {
 						if tc.readErr != nil {
 							return tc.readErr
 						}
