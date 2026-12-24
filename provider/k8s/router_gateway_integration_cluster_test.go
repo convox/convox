@@ -1,6 +1,7 @@
 package k8s
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"crypto/ecdsa"
@@ -14,6 +15,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"math/big"
 	"net"
 	"net/http"
@@ -29,6 +31,8 @@ import (
 	ttemplate "text/template"
 	"time"
 
+	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/mock"
 	"github.com/convox/convox/pkg/structs"
@@ -39,6 +43,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	ae "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -46,8 +51,10 @@ import (
 	"k8s.io/apimachinery/pkg/types"
 	utilyaml "k8s.io/apimachinery/pkg/util/yaml"
 	"k8s.io/client-go/dynamic"
+	pi "k8s.io/client-go/informers/policy/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/rest"
+	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/clientcmd"
 	metricsclientset "k8s.io/metrics/pkg/client/clientset/versioned"
 )
@@ -69,6 +76,7 @@ var labGVRs = map[string]schema.GroupVersionResource{
 	"Secret":         {Version: "v1", Resource: "secrets"},
 	"Service":        {Version: "v1", Resource: "services"},
 	"ServiceAccount": {Version: "v1", Resource: "serviceaccounts"},
+	"Certificate":    {Group: "cert-manager.io", Version: "v1", Resource: "certificates"},
 	"Deployment":     {Group: "apps", Version: "v1", Resource: "deployments"},
 	"Role":           {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "roles"},
 	"RoleBinding":    {Group: "rbac.authorization.k8s.io", Version: "v1", Resource: "rolebindings"},
@@ -104,6 +112,7 @@ type labApp struct {
 	NoRackCert       bool
 	CertificateHosts []string
 	Wildcard         bool
+	Issuer           string
 }
 
 type labRack struct {
@@ -131,6 +140,154 @@ type labRack struct {
 
 	messagesMu sync.Mutex
 	messages   []string
+
+	outputMu sync.Mutex
+	output   []labOutputLine
+
+	budgetsMu sync.Mutex
+	budgets   []labBudgetEvent
+}
+
+type labOutputLine struct {
+	at   time.Time
+	text string
+}
+
+func (r *labRack) recordOutput(t *testing.T) {
+	t.Helper()
+
+	pr, pw, err := os.Pipe()
+	require.NoError(t, err)
+
+	stdout := os.Stdout
+	os.Stdout = pw
+
+	done := make(chan struct{})
+
+	go func() {
+		defer close(done)
+
+		in := bufio.NewReader(pr)
+
+		for {
+			text, err := in.ReadString('\n')
+			if text != "" {
+				l := labOutputLine{at: time.Now(), text: strings.TrimSpace(text)}
+				fmt.Fprint(stdout, text)
+				labAppend("controller.log", labStamp(l.at)+" "+l.text)
+
+				r.outputMu.Lock()
+				r.output = append(r.output, l)
+				r.outputMu.Unlock()
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+
+	t.Cleanup(func() {
+		os.Stdout = stdout
+		_ = pw.Close()
+		<-done
+	})
+}
+
+func (r *labRack) outputLines(prefix string, since time.Time) []labOutputLine {
+	r.outputMu.Lock()
+	defer r.outputMu.Unlock()
+
+	out := []labOutputLine{}
+	for _, l := range r.output {
+		if strings.HasPrefix(l.text, prefix) && !l.at.Before(since) {
+			out = append(out, l)
+		}
+	}
+
+	return out
+}
+
+type labBudgetEvent struct {
+	at     time.Time
+	action string
+	name   string
+	uid    types.UID
+	labels map[string]string
+}
+
+func (e *labBudgetEvent) String() string {
+	return fmt.Sprintf("%s %s uid %s", labStamp(e.at), e.action, e.uid)
+}
+
+func (r *labRack) watchBudgets(t *testing.T) {
+	t.Helper()
+
+	record := func(action string, obj interface{}) {
+		if d, ok := obj.(cache.DeletedFinalStateUnknown); ok {
+			obj = d.Obj
+		}
+
+		pdb, ok := obj.(*policyv1.PodDisruptionBudget)
+		if !ok {
+			return
+		}
+
+		e := labBudgetEvent{at: time.Now(), action: action, name: pdb.Name, uid: pdb.UID, labels: maps.Clone(pdb.Labels)}
+		labAppend("budgets.log", fmt.Sprintf("%s %s labels %v", pdb.Name, e.String(), e.labels))
+
+		r.budgetsMu.Lock()
+		r.budgets = append(r.budgets, e)
+		r.budgetsMu.Unlock()
+	}
+
+	informer := pi.NewPodDisruptionBudgetInformer(r.p.Cluster, r.p.Namespace, 0, cache.Indexers{})
+
+	_, err := informer.AddEventHandler(cache.ResourceEventHandlerFuncs{
+		AddFunc:    func(obj interface{}) { record("created", obj) },
+		DeleteFunc: func(obj interface{}) { record("deleted", obj) },
+	})
+	require.NoError(t, err)
+
+	stop := make(chan struct{})
+	t.Cleanup(func() { close(stop) })
+
+	go informer.Run(stop)
+}
+
+func (r *labRack) budgetHistory(name string) []labBudgetEvent {
+	r.budgetsMu.Lock()
+	defer r.budgetsMu.Unlock()
+
+	out := []labBudgetEvent{}
+	for i := range r.budgets {
+		if r.budgets[i].name == name {
+			out = append(out, r.budgets[i])
+		}
+	}
+
+	return out
+}
+
+var labStart = time.Now()
+
+// labStamp adds the time since the start, which a clock step on the host does not change.
+func labStamp(at time.Time) string {
+	return fmt.Sprintf("%s +%.3fs", at.UTC().Format("2006-01-02T15:04:05.000Z"), at.Sub(labStart).Seconds())
+}
+
+func labAppend(name, line string) {
+	dir := os.Getenv("ROUTER_GATEWAY_LAB_OUT")
+	if dir == "" {
+		return
+	}
+
+	f, err := os.OpenFile(filepath.Join(dir, name), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the output directory is chosen by whoever runs the lab
+	if err != nil {
+		return
+	}
+	defer f.Close()
+
+	fmt.Fprintln(f, line)
 }
 
 func (r *labRack) watchStatus(t *testing.T) {
@@ -698,6 +855,9 @@ func newLabRack(t *testing.T, kubeconfig string) *labRack {
 	mc, err := metricsclientset.NewForConfig(rc)
 	require.NoError(t, err)
 
+	cm, err := cmclient.NewForConfig(rc)
+	require.NoError(t, err)
+
 	id := labRackID(t, kubeconfig == "")
 	rack := "rgwit-" + id
 
@@ -707,6 +867,7 @@ func newLabRack(t *testing.T, kubeconfig string) *labRack {
 		DynamicClient:                    dyn,
 		DiscoveryClient:                  cs.Discovery(),
 		MetricsClient:                    mc,
+		CertManagerClient:                cm,
 		Name:                             rack,
 		RackName:                         rack + "-console",
 		Namespace:                        rack + "-system",
@@ -859,6 +1020,10 @@ func (r *labRack) registerCleanup(t *testing.T) {
 	drain, dial := routerGatewayDrain, routerGatewayDial
 
 	t.Cleanup(func() {
+		if t.Failed() {
+			r.saveLogs(t)
+		}
+
 		if r.stopController != nil {
 			r.stopController()
 		}
@@ -872,6 +1037,76 @@ func (r *labRack) registerCleanup(t *testing.T) {
 
 		r.cleanup(t)
 	})
+}
+
+func (r *labRack) saveLogs(t *testing.T) {
+	t.Helper()
+
+	pods, err := r.p.Cluster.CoreV1().Pods(r.p.Namespace).List(r.ctx(), am.ListOptions{LabelSelector: "system=convox"})
+	if err != nil {
+		t.Logf("lab: logs: %v", err)
+		return
+	}
+
+	for i := range pods.Items {
+		pod := &pods.Items[i]
+		if !slices.Contains([]string{"ingress-nginx", "ingress-nginx-internal", "envoy-gateway-controller"}, pod.Labels["service"]) {
+			continue
+		}
+
+		raw, err := r.p.Cluster.CoreV1().Pods(pod.Namespace).GetLogs(pod.Name, &corev1.PodLogOptions{}).DoRaw(r.ctx())
+		if err != nil {
+			t.Logf("lab: logs of %s: %v", pod.Name, err)
+			continue
+		}
+		labAppend("pod-"+pod.Name+".log", string(raw))
+	}
+}
+
+func (r *labRack) waitNginxEndpoints(t *testing.T) {
+	t.Helper()
+
+	apps := labApps(r.p.Domain)
+	touched := map[string]bool{}
+	start := time.Now()
+
+	labEventually(t, time.Minute, time.Second, "nginx has endpoints for every app", func() (bool, string) {
+		stale := []string{}
+
+		for i := range apps {
+			service, name := "router", "web"
+			if apps[i].Internal {
+				service, name = "router-internal", "web-internal"
+			}
+
+			host := "web." + apps[i].Name + "." + r.p.Domain
+			addr := net.JoinHostPort(r.nodes[0], strconv.Itoa(int(r.nodePorts[service][1])))
+
+			status, _, err := labRequestVia(addr, host, "https", "/")
+			if err == nil && status != http.StatusServiceUnavailable {
+				continue
+			}
+
+			stale = append(stale, fmt.Sprintf("%s status %d error %v", host, status, err))
+
+			if time.Since(start) < 10*time.Second || touched[apps[i].Name] {
+				continue
+			}
+
+			touched[apps[i].Name] = true
+			ns := r.p.AppNamespace(apps[i].Name)
+			_, err = r.p.Cluster.NetworkingV1().Ingresses(ns).Patch(r.ctx(), name, types.MergePatchType, []byte(`{"metadata":{"annotations":{"convox.com/lab-event":"1"}}}`), am.PatchOptions{})
+			labStepLog(t, "nginx has no endpoint for %s after 10s, ingress %s/%s updated so that it syncs again: %v", host, ns, name, err)
+		}
+
+		return len(stale) == 0, strings.Join(stale, ", ")
+	})
+
+	if len(touched) > 0 {
+		r.saveLogs(t)
+	}
+
+	labStepLog(t, "nginx has endpoints for all %d apps after %s", len(apps), time.Since(start).Round(100*time.Millisecond))
 }
 
 func (r *labRack) cleanup(t *testing.T) {
@@ -1579,6 +1814,11 @@ func (r *labRack) renderIngress(t *testing.T, a *labApp) []byte {
 	ans, err := r.p.Engine.IngressAnnotations(s.Certificate.Duration)
 	require.NoError(t, err)
 
+	if a.Issuer != "" {
+		ans[cmapi.IngressClusterIssuerNameAnnotationKey] = a.Issuer
+		ans[cmapi.PrivateKeyRotationPolicyAnnotationKey] = string(cmapi.RotationPolicyNever)
+	}
+
 	reserved := r.p.reservedNginxAnnotations()
 	for k, v := range s.IngressAnnotationsMap() {
 		if !reserved[k] {
@@ -1608,6 +1848,15 @@ func (r *labRack) renderIngress(t *testing.T, a *labApp) []byte {
 }
 
 func (r *labRack) createApp(t *testing.T, a *labApp) {
+	t.Helper()
+
+	r.createWorkload(t, a)
+	r.create(t, r.renderIngress(t, a))
+
+	r.apps[a.Name] = "web." + a.Name + "." + r.p.Domain
+}
+
+func (r *labRack) createWorkload(t *testing.T, a *labApp) {
 	t.Helper()
 
 	ns := r.p.AppNamespace(a.Name)
@@ -1641,10 +1890,6 @@ func (r *labRack) createApp(t *testing.T, a *labApp) {
 	if a.Service.Certificate.Id != "" {
 		r.createAppCertificate(t, a)
 	}
-
-	r.create(t, r.renderIngress(t, a))
-
-	r.apps[a.Name] = "web." + a.Name + "." + r.p.Domain
 }
 
 func labEventually(t *testing.T, timeout, every time.Duration, what string, cond func() (bool, string)) {
@@ -1994,6 +2239,11 @@ func (r *labRack) startController(t *testing.T) {
 	}, func() {})
 	require.NoError(t, err)
 
+	dc, err := NewDeploymentController(r.p)
+	require.NoError(t, err)
+
+	go dc.Run()
+
 	r.stopController = func() {
 		cancel()
 
@@ -2223,19 +2473,7 @@ func labStepLog(t *testing.T, format string, args ...interface{}) {
 	line := fmt.Sprintf(format, args...)
 	t.Logf("lab: %s", line)
 
-	dir := os.Getenv("ROUTER_GATEWAY_LAB_OUT")
-	if dir == "" {
-		return
-	}
-
-	f, err := os.OpenFile(filepath.Join(dir, "steps.log"), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600) //nolint:gosec // the output directory is chosen by whoever runs the lab
-	if err != nil {
-		t.Logf("lab: steps.log: %v", err)
-		return
-	}
-	defer f.Close()
-
-	fmt.Fprintf(f, "%s %s %s\n", time.Now().UTC().Format(time.RFC3339), t.Name(), line)
+	labAppend("steps.log", fmt.Sprintf("%s %s %s", labStamp(time.Now()), t.Name(), line))
 }
 
 type labSteps struct {

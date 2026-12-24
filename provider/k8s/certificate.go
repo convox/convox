@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -326,6 +327,30 @@ func (p *Provider) CertificateRenew(app string) error {
 				return err
 			}
 		}
+	}
+
+	ings, err := p.Cluster.NetworkingV1().Ingresses(p.AppNamespace(app)).List(context.TODO(), am.ListOptions{})
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	missing := []string{}
+	for i := range ings.Items {
+		if ings.Items[i].Annotations[cmapi.IngressClusterIssuerNameAnnotationKey] == "" {
+			continue
+		}
+
+		for _, tls := range ings.Items[i].Spec.TLS {
+			exists := slices.ContainsFunc(certs.Items, func(c cmapi.Certificate) bool { return c.Name == tls.SecretName })
+			if strings.Contains(tls.SecretName, "-domains") && !exists {
+				missing = append(missing, tls.SecretName)
+			}
+		}
+	}
+
+	if len(missing) > 0 {
+		slices.Sort(missing)
+		return errors.WithStack(structs.ErrNotFound("certificate %s is missing, promote a new release to create it", strings.Join(slices.Compact(missing), ", ")))
 	}
 
 	return nil

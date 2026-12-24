@@ -27,9 +27,11 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	ae "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/watch"
 )
 
@@ -49,7 +51,9 @@ func TestRouterGatewayLab(t *testing.T) {
 	r := newLabRack(t, kubeconfig)
 	r.preflight(t)
 	r.registerCleanup(t)
+	r.recordOutput(t)
 	r.watchStatus(t)
+	r.watchBudgets(t)
 
 	labStepLog(t, "rack %s namespace %s domain %s nodes %v", r.rack, r.p.Namespace, r.p.Domain, r.nodes)
 
@@ -66,6 +70,7 @@ func TestRouterGatewayLab(t *testing.T) {
 	s.run("reschedule", false, r.stepReschedule)
 	s.run("switch_under_load", true, r.stepSwitchUnderLoad)
 	s.run("timeout_change_under_load", false, r.stepTimeoutChange)
+	s.run("certificates_after_contour", true, r.stepCertificatesAfterContour)
 	s.run("go_back_held_connections", true, func(t *testing.T) { observed = r.stepGoBack(t) })
 	s.run("blocked_force_proxy_protocol", false, func(t *testing.T) { observed = r.stepBlockedForce(t) })
 	s.run("uninstall", true, func(t *testing.T) { r.stepUninstall(t, observed) })
@@ -90,6 +95,7 @@ func (r *labRack) stepSetup(t *testing.T) {
 
 	r.waitAvailable(t, 5*time.Minute)
 	r.recordServices(t)
+	r.waitNginxEndpoints(t)
 
 	expect := map[string]int{}
 	targets := r.routerTargets()
@@ -3898,23 +3904,196 @@ func (r *labRack) rolledOut(t *testing.T, gateway string) (*appsv1.Deployment, b
 	return d, done, detail
 }
 
-func (r *labRack) stepReschedule(t *testing.T) {
-	d := r.proxyDeployment(t, routerGatewayPublic)
-	require.NotNil(t, d)
+func (r *labRack) logBudgetHistory(t *testing.T, name string) {
+	t.Helper()
 
-	require.Equal(t, "1", common.CoalesceString(d.Annotations[AnnotationPdbMinAvailable], d.Spec.Template.Annotations[AnnotationPdbMinAvailable]))
-	require.NoError(t, (&DeployController{Provider: r.p}).SyncPDB(d, false))
+	for _, e := range r.budgetHistory(name) {
+		labStepLog(t, "budget %s: %s labels %v", name, e.String(), e.labels)
+	}
+}
 
-	labEventually(t, 30*time.Second, time.Second, "disruption budget", func() (bool, string) {
-		pdb, err := r.p.Cluster.PolicyV1().PodDisruptionBudgets(r.p.Namespace).Get(r.ctx(), d.Name, am.GetOptions{})
+func (r *labRack) proxyBudgetAtStart(t *testing.T, d *appsv1.Deployment) (*policyv1.PodDisruptionBudget, bool) {
+	t.Helper()
+
+	budgets := r.p.Cluster.PolicyV1().PodDisruptionBudgets(d.Namespace)
+
+	pdb, err := budgets.Get(r.ctx(), d.Name, am.GetOptions{})
+	if err == nil {
+		return pdb, true
+	}
+	require.True(t, ae.IsNotFound(err), "%v", err)
+
+	labStepLog(t, "budget %s: absent at the start of the step, updating the Deployment so that the deployment controller creates it", d.Name)
+	r.logBudgetHistory(t, d.Name)
+
+	_, err = r.p.Cluster.AppsV1().Deployments(d.Namespace).Patch(r.ctx(), d.Name, types.MergePatchType, []byte(`{"metadata":{"annotations":{"convox.com/lab-event":"1"}}}`), am.PatchOptions{})
+	require.NoError(t, err)
+
+	labEventually(t, 30*time.Second, 200*time.Millisecond, "disruption budget "+d.Name, func() (bool, string) {
+		pdb, err = budgets.Get(r.ctx(), d.Name, am.GetOptions{})
+		return err == nil, fmt.Sprint(err)
+	})
+
+	return pdb, false
+}
+
+func (r *labRack) checkProxyBudget(t *testing.T, when, gateway, name string, uid types.UID) {
+	t.Helper()
+
+	defer func() {
+		if t.Failed() {
+			r.logBudgetHistory(t, name)
+		}
+	}()
+
+	var pdb *policyv1.PodDisruptionBudget
+
+	labEventually(t, 30*time.Second, time.Second, "disruption budget "+name+" "+when, func() (bool, string) {
+		var err error
+
+		pdb, err = r.p.Cluster.PolicyV1().PodDisruptionBudgets(r.p.Namespace).Get(r.ctx(), name, am.GetOptions{})
+		if ae.IsNotFound(err) {
+			history := r.budgetHistory(name)
+			last := ""
+			if len(history) > 0 {
+				last = history[len(history)-1].String()
+			}
+			return false, fmt.Sprintf("the budget is gone, last event %s, before it had uid %s", last, uid)
+		}
 		if err != nil {
 			return false, err.Error()
 		}
-		ok := pdb.Spec.MinAvailable != nil && pdb.Spec.MinAvailable.IntValue() == 1 && pdb.Status.ExpectedPods == 1 && pdb.Status.DisruptionsAllowed == 0
-		return ok, fmt.Sprintf("minAvailable=%v expected=%d allowed=%d", pdb.Spec.MinAvailable, pdb.Status.ExpectedPods, pdb.Status.DisruptionsAllowed)
+
+		ok := pdb.UID == uid && pdb.Spec.MinAvailable != nil && pdb.Spec.MinAvailable.IntValue() == 1 && pdb.Status.ObservedGeneration == pdb.Generation &&
+			pdb.Status.ExpectedPods == 1 && pdb.Status.CurrentHealthy == 1 && pdb.Status.DisruptionsAllowed == 0
+
+		return ok, fmt.Sprintf("uid %s (want %s) minAvailable %v expected pods %d healthy %d disruptions allowed %d", pdb.UID, uid, pdb.Spec.MinAvailable, pdb.Status.ExpectedPods, pdb.Status.CurrentHealthy, pdb.Status.DisruptionsAllowed)
 	})
 
-	labStepLog(t, "reschedule: PodDisruptionBudget %s minAvailable 1, expected pods 1, disruptions allowed 0", d.Name)
+	service := envoyProxyService(gateway)
+
+	require.Equal(t, map[string]string{
+		"app": "system", "name": service, "rack": r.rack, "service": service, "system": "convox", "type": "service",
+		"gateway.networking.k8s.io/gateway-name": gateway,
+	}, pdb.Labels, when)
+
+	labStepLog(t, "budget %s %s: uid %s created %s minAvailable %v expected pods %d healthy %d disruptions allowed %d labels %v", name, when, pdb.UID, pdb.CreationTimestamp.UTC().Format(time.RFC3339), pdb.Spec.MinAvailable, pdb.Status.ExpectedPods, pdb.Status.CurrentHealthy, pdb.Status.DisruptionsAllowed, pdb.Labels)
+}
+
+func (r *labRack) requireBudgetsKept(t *testing.T, when string) {
+	t.Helper()
+
+	for _, gw := range routerGatewayGateways {
+		d := r.proxyDeployment(t, gw)
+		require.NotNil(t, d, gw)
+
+		history := r.budgetHistory(d.Name)
+
+		pdb, err := r.p.Cluster.PolicyV1().PodDisruptionBudgets(d.Namespace).Get(r.ctx(), d.Name, am.GetOptions{})
+		require.NoError(t, err, "%s: history %v", when, history)
+
+		require.Len(t, history, 1, "%s: %s", when, d.Name)
+		require.Equal(t, history[0].uid, pdb.UID, "%s: %s", when, d.Name)
+
+		labStepLog(t, "budget %s %s: uid %s since %s, never deleted, minAvailable %v maxUnavailable %v expected pods %d disruptions allowed %d", d.Name, when, pdb.UID, history[0].at.UTC().Format(time.RFC3339), pdb.Spec.MinAvailable, pdb.Spec.MaxUnavailable, pdb.Status.ExpectedPods, pdb.Status.DisruptionsAllowed)
+	}
+}
+
+func (r *labRack) restartGatewayController(t *testing.T) {
+	t.Helper()
+
+	old := ""
+
+	labEventually(t, 2*time.Minute, time.Second, "one Envoy Gateway controller pod", func() (bool, string) {
+		controllers, err := r.p.Cluster.CoreV1().Pods(r.p.Namespace).List(r.ctx(), am.ListOptions{LabelSelector: "system=convox,service=envoy-gateway-controller"})
+		if err != nil {
+			return false, err.Error()
+		}
+
+		names := []string{}
+		for i := range controllers.Items {
+			if controllers.Items[i].DeletionTimestamp == nil {
+				old = controllers.Items[i].Name
+				names = append(names, old)
+			}
+		}
+
+		return len(names) == 1, strings.Join(names, ", ")
+	})
+
+	require.NoError(t, r.p.Cluster.CoreV1().Pods(r.p.Namespace).Delete(r.ctx(), old, am.DeleteOptions{}))
+	deleted := time.Now()
+
+	holder := ""
+
+	labEventually(t, 3*time.Minute, time.Second, "controller lease moves to the new pod", func() (bool, string) {
+		lease, err := r.p.Cluster.CoordinationV1().Leases(r.p.Namespace).Get(r.ctx(), routerGatewayControllerLease, am.GetOptions{})
+		if err != nil {
+			return false, err.Error()
+		}
+		holder = ""
+		if lease.Spec.HolderIdentity != nil {
+			holder = *lease.Spec.HolderIdentity
+		}
+		name, _, _ := strings.Cut(holder, "_")
+		if name == "" || name == old {
+			return false, "holder " + holder
+		}
+		_, err = r.p.Cluster.CoreV1().Pods(r.p.Namespace).Get(r.ctx(), name, am.GetOptions{})
+		return err == nil, fmt.Sprintf("holder %s: %v", holder, err)
+	})
+
+	labStepLog(t, "reschedule: controller pod %s deleted at %s, lease %s held by %s %s later", old, deleted.UTC().Format(time.RFC3339), routerGatewayControllerLease, holder, time.Since(deleted).Round(100*time.Millisecond))
+
+	time.Sleep(30 * time.Second)
+}
+
+func (r *labRack) priorityClassRollout(t *testing.T, enabled bool) *appsv1.Deployment {
+	t.Helper()
+
+	want := ""
+	if enabled {
+		want = "system-cluster-critical"
+	}
+
+	r.setParams(t, "set_priority_class", strconv.FormatBool(enabled))
+	start := time.Now()
+
+	var after *appsv1.Deployment
+
+	labEventually(t, 5*time.Minute, 2*time.Second, "priority class rollout", func() (bool, string) {
+		d, done, detail := r.rolledOut(t, routerGatewayPublic)
+		if d == nil {
+			return false, detail
+		}
+		if d.Spec.Template.Spec.PriorityClassName != want {
+			return false, "priority class " + d.Spec.Template.Spec.PriorityClassName
+		}
+		after = d
+		return done, detail
+	})
+
+	labStepLog(t, "reschedule: priority class %q rolled out in %s, generation %d", want, time.Since(start).Round(time.Second), after.Generation)
+
+	return after
+}
+
+func (r *labRack) stepReschedule(t *testing.T) {
+	d := r.proxyDeployment(t, routerGatewayPublic)
+	require.NotNil(t, d)
+	require.Equal(t, "1", common.CoalesceString(d.Annotations[AnnotationPdbMinAvailable], d.Spec.Template.Annotations[AnnotationPdbMinAvailable]))
+
+	budget, found := r.proxyBudgetAtStart(t, d)
+	labStepLog(t, "budget %s before the controller restart: uid %s created %s labels %v", d.Name, budget.UID, budget.CreationTimestamp.UTC().Format(time.RFC3339), budget.Labels)
+
+	r.restartGatewayController(t)
+	r.checkProxyBudget(t, "after the Envoy Gateway controller restart", routerGatewayPublic, d.Name, budget.UID)
+
+	d = r.priorityClassRollout(t, true)
+	r.checkProxyBudget(t, "after the proxy update", routerGatewayPublic, d.Name, budget.UID)
+
+	require.True(t, found, "the budget was absent at the start of the step")
+	r.requireBudgetsKept(t, "before the drain")
 
 	pods := r.proxyPods(t, routerGatewayPublic)
 	require.Len(t, pods, 1)
@@ -3946,36 +4125,7 @@ func (r *labRack) stepReschedule(t *testing.T) {
 
 	value, generation := after.Spec.Template.Annotations[labRescheduleAnnotation], after.Generation
 
-	controllers, err := r.p.Cluster.CoreV1().Pods(r.p.Namespace).List(r.ctx(), am.ListOptions{LabelSelector: "system=convox,service=envoy-gateway-controller"})
-	require.NoError(t, err)
-	require.Len(t, controllers.Items, 1)
-
-	old := controllers.Items[0].Name
-	require.NoError(t, r.p.Cluster.CoreV1().Pods(r.p.Namespace).Delete(r.ctx(), old, am.DeleteOptions{}))
-	deleted := time.Now()
-
-	holder := ""
-
-	labEventually(t, 3*time.Minute, time.Second, "controller lease moves to the new pod", func() (bool, string) {
-		lease, err := r.p.Cluster.CoordinationV1().Leases(r.p.Namespace).Get(r.ctx(), routerGatewayControllerLease, am.GetOptions{})
-		if err != nil {
-			return false, err.Error()
-		}
-		holder = ""
-		if lease.Spec.HolderIdentity != nil {
-			holder = *lease.Spec.HolderIdentity
-		}
-		name, _, _ := strings.Cut(holder, "_")
-		if name == "" || name == old {
-			return false, "holder " + holder
-		}
-		_, err = r.p.Cluster.CoreV1().Pods(r.p.Namespace).Get(r.ctx(), name, am.GetOptions{})
-		return err == nil, fmt.Sprintf("holder %s: %v", holder, err)
-	})
-
-	labStepLog(t, "reschedule: controller pod %s deleted, lease %s held by %s %s later", old, routerGatewayControllerLease, holder, time.Since(deleted).Round(100*time.Millisecond))
-
-	time.Sleep(30 * time.Second)
+	r.restartGatewayController(t)
 
 	d = r.proxyDeployment(t, routerGatewayPublic)
 	require.NotNil(t, d)
@@ -3984,25 +4134,36 @@ func (r *labRack) stepReschedule(t *testing.T) {
 	require.Equal(t, value, d.Spec.Template.Annotations[labRescheduleAnnotation], "the reschedule annotation was reverted by the envoy-gateway controller restart")
 	require.Equal(t, generation, d.Generation, "the proxy deployment changed after the envoy-gateway controller restart")
 
-	r.setParams(t, "set_priority_class", "true")
-	priority := time.Now()
+	after = r.priorityClassRollout(t, false)
 
-	labEventually(t, 5*time.Minute, 2*time.Second, "priority class rollout", func() (bool, string) {
-		d, done, detail := r.rolledOut(t, routerGatewayPublic)
-		if d == nil {
-			return false, detail
-		}
-		if d.Spec.Template.Spec.PriorityClassName != "system-cluster-critical" {
-			return false, "priority class " + d.Spec.Template.Spec.PriorityClassName
-		}
-		after = d
-		return done, detail
-	})
-
-	labStepLog(t, "reschedule: after the priority class rollout (%s) annotation %q generation %d", time.Since(priority).Round(time.Second), after.Spec.Template.Annotations[labRescheduleAnnotation], after.Generation)
+	labStepLog(t, "reschedule: after the priority class rollout annotation %q generation %d", after.Spec.Template.Annotations[labRescheduleAnnotation], after.Generation)
 	require.Equal(t, value, after.Spec.Template.Annotations[labRescheduleAnnotation], "the reschedule annotation was reverted by the envoy-gateway proxy update")
 
+	r.checkProxyBudget(t, "after the reschedule and the second proxy update", routerGatewayPublic, d.Name, budget.UID)
+	r.requireBudgetsKept(t, "at the end of the step")
+	r.waitNginxRolledOut(t)
+
 	labStepLog(t, "reschedule: kept")
+}
+
+func (r *labRack) waitNginxRolledOut(t *testing.T) {
+	t.Helper()
+
+	labEventually(t, 3*time.Minute, time.Second, "nginx rollouts", func() (bool, string) {
+		for _, name := range labNginxDeployments {
+			d, err := r.p.Cluster.AppsV1().Deployments(r.p.Namespace).Get(r.ctx(), name, am.GetOptions{})
+			if err != nil {
+				return false, err.Error()
+			}
+
+			want := routerDeploymentReplicas(d)
+			if d.Status.ObservedGeneration < d.Generation || d.Status.Replicas != want || d.Status.UpdatedReplicas != want || d.Status.AvailableReplicas != want {
+				return false, fmt.Sprintf("%s: replicas %d updated %d available %d, want %d", name, d.Status.Replicas, d.Status.UpdatedReplicas, d.Status.AvailableReplicas, want)
+			}
+		}
+
+		return true, ""
+	})
 }
 
 func (r *labRack) publicTargets() []labTarget {
@@ -4470,6 +4631,15 @@ func (r *labRack) uninstallLeft(t *testing.T) []string {
 		}
 	}
 
+	pdbs, err := r.p.Cluster.PolicyV1().PodDisruptionBudgets(r.p.Namespace).List(r.ctx(), am.ListOptions{})
+	require.NoError(t, err)
+
+	for i := range pdbs.Items {
+		if strings.HasPrefix(pdbs.Items[i].Labels["service"], "envoy-gateway") {
+			left = append(left, "PodDisruptionBudget "+pdbs.Items[i].Name)
+		}
+	}
+
 	for _, name := range routerGatewayControllerSecrets {
 		if _, err := r.p.Cluster.CoreV1().Secrets(r.p.Namespace).Get(r.ctx(), name, am.GetOptions{}); !ae.IsNotFound(err) {
 			left = append(left, fmt.Sprintf("Secret %s (%v)", name, err))
@@ -4487,7 +4657,7 @@ func (r *labRack) uninstallLeft(t *testing.T) []string {
 		l := &leases.Items[i]
 
 		switch l.Name {
-		case routerGatewayLeaseName, "ingress-nginx-leader", "ingress-nginx-internal-leader":
+		case routerGatewayLeaseName, "convox-k8s-deployment", "ingress-nginx-leader", "ingress-nginx-internal-leader":
 		default:
 			holder, renewed := "", ""
 			if l.Spec.HolderIdentity != nil {
@@ -4513,6 +4683,8 @@ func (r *labRack) stepUninstall(t *testing.T, observed time.Time) {
 	grants := r.referenceGrants(t)
 	labStepLog(t, "uninstall: ReferenceGrants before %v", grants)
 	require.NotEmpty(t, grants)
+
+	r.requireBudgetsKept(t, "before the uninstall")
 
 	_, stop := startLabLoad(t, r.targets, 200)
 

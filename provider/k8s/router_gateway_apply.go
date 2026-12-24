@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -587,6 +588,25 @@ func routerIngressLoadBalancer(svc *corev1.Service) []networkingv1.IngressLoadBa
 	return out
 }
 
+var routerGatewayIngressStatusHold = 5 * time.Minute
+
+// cert-manager skips a Certificate without an owner and looks again only when the Ingress changes,
+// so the address has to be written after that Certificate is gone.
+func (p *Provider) routerGatewayUnownedCertificate(ctx context.Context, ing *networkingv1.Ingress) string {
+	if p.CertManagerClient == nil || ing.Annotations[cmapi.IngressClusterIssuerNameAnnotationKey] == "" || time.Since(ing.CreationTimestamp.Time) >= routerGatewayIngressStatusHold {
+		return ""
+	}
+
+	for _, tls := range ing.Spec.TLS {
+		crt, err := p.CertManagerClient.CertmanagerV1().Certificates(ing.Namespace).Get(ctx, tls.SecretName, am.GetOptions{})
+		if err == nil && am.GetControllerOf(crt) == nil {
+			return tls.SecretName
+		}
+	}
+
+	return ""
+}
+
 func (p *Provider) routerGatewayIngressStatus(ctx context.Context, ings []*networkingv1.Ingress, nginx map[string]bool, lb map[string][]networkingv1.IngressLoadBalancerIngress) error {
 	var first error
 
@@ -602,6 +622,11 @@ func (p *Provider) routerGatewayIngressStatus(ctx context.Context, ings []*netwo
 
 		if err := ctx.Err(); err != nil {
 			return err
+		}
+
+		if name := p.routerGatewayUnownedCertificate(ctx, ing); name != "" {
+			fmt.Printf("ns=router_gateway at=ingress_status_wait ingress=%s/%s certificate=%s\n", ing.Namespace, ing.Name, name)
+			continue
 		}
 
 		c := ing.DeepCopy()
