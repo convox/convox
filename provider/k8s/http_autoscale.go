@@ -33,6 +33,19 @@ func (p *Provider) httpAutoscaled(s *manifest.Service) bool {
 	return p.IsKedaHttpEnabled && wantsHttpAutoscale(s) && s.Port.Port > 0 && s.Scale.Count.Max > s.Scale.Count.Min
 }
 
+// httpBypassed reports a service that Contour sends requests to directly, so none could start it again once it stops.
+func (p *Provider) httpBypassed(s *manifest.Service) bool {
+	return p.RouterType == "contour" && !s.Internal && p.httpAutoscaled(s)
+}
+
+func (p *Provider) minCount(s *manifest.Service) int {
+	if p.httpBypassed(s) {
+		return max(s.Scale.Count.Min, 1)
+	}
+
+	return s.Scale.Count.Min
+}
+
 func wantsHttpAutoscale(s *manifest.Service) bool {
 	return s.Scale.Autoscale != nil && s.Scale.Autoscale.Http != nil && !s.Agent.Enabled
 }

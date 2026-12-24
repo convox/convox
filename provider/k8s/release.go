@@ -192,6 +192,13 @@ func (p *Provider) ReleasePromote(app, id string, opts structs.ReleasePromoteOpt
 
 		progressDeadlines, crashRestartLimits, maxProgressDeadline = p.fastFailStateForPromote(m.Services)
 
+		// A service that was asleep before the switch to Contour starts here, and can need longer than AppUpdate allows.
+		for i := range m.Services {
+			if p.httpBypassed(&m.Services[i]) {
+				opts.Timeout = nil
+			}
+		}
+
 		var current *manifest.Manifest
 
 		if a.Release != "" && a.Release != id {
@@ -1475,7 +1482,7 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 		} else {
 			// Existing default — runtime count wins when non-zero,
 			// else yaml min.
-			replicas = common.CoalesceInt(sc[s.Name], s.Scale.Count.Min)
+			replicas = common.CoalesceInt(sc[s.Name], p.minCount(&s))
 		}
 
 		env, err := p.environment(a, r, s, e)
@@ -1662,11 +1669,15 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 				scaledObj := s.KedaScaledObject(manifest.KedaScaledObjectParameters{
 					ServiceName: s.Name,
 					Namespace:   p.AppNamespace(a.Name),
-					MinCount:    clampReplica(s.Scale.Count.Min),
+					MinCount:    clampReplica(p.minCount(&s)),
 					MaxCount:    clampReplica(s.Scale.Count.Max),
 					Triggers:    triggers,
 				})
 				if scaledObj != nil {
+					if p.httpBypassed(&s) {
+						scaledObj.Spec.IdleReplicaCount = nil
+					}
+
 					if p.applyAnnotationsToHPA(a.Name, s.Name, map[string]string{
 						"validations.keda.sh/hpa-ownership": "false",
 					}) != nil {

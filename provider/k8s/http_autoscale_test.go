@@ -597,3 +597,139 @@ func TestAppUpdateHttpAutoscaleAddOnOff(t *testing.T) {
 		require.NoError(t, p.AppUpdate("app1", structs.AppUpdateOptions{Lock: options.Bool(true)}))
 	})
 }
+
+const cronManifest = `services:
+  web:
+    build: .
+    port: 3000
+    scale:
+      min: 0
+      max: 5
+      keda:
+        idleReplicaCount: 0
+        triggers:
+          - type: cron
+            metadata: {timezone: UTC, start: 0 8 * * *, end: 0 9 * * *, desiredReplicas: "2"}
+`
+
+func onContour(p *k8s.Provider) {
+	kk, _ := p.Cluster.(*kfake.Clientset)
+	kk.Resources = append(kk.Resources, &am.APIResourceList{GroupVersion: "projectcontour.io/v1"})
+	p.DiscoveryClient = kk.Discovery()
+	p.RouterType = "contour"
+}
+
+func TestReleaseRepromoteHttpAutoscaleContour(t *testing.T) {
+	const idle = "      keda:\n        idleReplicaCount: 0\n        triggers:\n          - type: cron\n            metadata: {timezone: UTC, start: 0 8 * * *, end: 0 9 * * *, desiredReplicas: \"2\"}\n"
+	internal := strings.Replace(httpAutoscaleManifest, "    domain: www.example.org,Shop.example.org\n", "    internal: true\n", 1)
+
+	for _, tt := range []struct {
+		name, manifest string
+		contour        bool
+		min            int64
+		idle           bool
+	}{
+		{"nginx", httpAutoscaleManifest, false, 0, false},
+		{"nginx idle", httpAutoscaleManifest + idle, false, 0, true},
+		{"contour", httpAutoscaleManifest, true, 1, false},
+		{"contour min 2", strings.Replace(httpAutoscaleManifest, "min: 0", "min: 2", 1), true, 2, false},
+		{"contour max 1", strings.Replace(httpAutoscaleManifest, "max: 5", "max: 1", 1), true, 1, false},
+		{"contour idle", httpAutoscaleManifest + idle, true, 1, false},
+		{"contour idle min 2", strings.Replace(httpAutoscaleManifest, "min: 0", "min: 2", 1) + idle, true, 2, false},
+		{"contour internal router", strings.Replace(httpAutoscaleManifest, "    port: 3000\n", "    port: 3000\n    internalRouter: true\n", 1), true, 1, false},
+		{"contour internal", internal + idle, true, 0, true},
+		{"contour without the trigger", cronManifest, true, 0, true},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testProvider(t, func(p *k8s.Provider) {
+				enableHttp(p)
+				if tt.contour {
+					onContour(p)
+				}
+
+				objects, err := promoteHttp(t, p, tt.manifest, "")
+				require.NoError(t, err)
+				if tt.manifest != cronManifest {
+					require.Contains(t, objects, "Service/web-http")
+				}
+
+				replicas, _, _ := unstructured.NestedInt64(objects["Deployment/web"].Object, "spec", "replicas")
+				require.Equal(t, tt.min, replicas)
+
+				minimum, _, _ := unstructured.NestedInt64(objects["ScaledObject/web"].Object, "spec", "minReplicaCount")
+				require.Equal(t, tt.min, minimum)
+
+				_, found, _ := unstructured.NestedInt64(objects["ScaledObject/web"].Object, "spec", "idleReplicaCount")
+				require.Equal(t, tt.idle, found)
+			})
+		})
+	}
+}
+
+func TestServiceTriggersDisableReinstatesHttpContour(t *testing.T) {
+	for _, internal := range []bool{false, true} {
+		t.Run(fmt.Sprintf("internal %t", internal), func(t *testing.T) {
+			testProvider(t, func(p *k8s.Provider) {
+				kk, _ := p.Cluster.(*kfake.Clientset)
+				require.NoError(t, appCreate(kk, "rack1", "app1"))
+				seedOverride(t, p, k8s.TriggersCRDHPA)
+
+				enableHttp(p)
+				onContour(p)
+				httpOverrideHook(p)
+
+				hook := p.TriggersOverrideManifestServiceHook
+				p.TriggersOverrideManifestServiceHook = func(app, s string) (*manifest.Service, error) {
+					ms, err := hook(app, s)
+					ms.Internal = internal
+					ms.Scale.Keda = &manifest.ServiceScaleKeda{IdleReplicaCount: options.Int32(0)}
+					return ms, err
+				}
+
+				require.NoError(t, p.ServiceTriggersDisable("app1", "web", "alice@example.com"))
+
+				so := getScaledObject(t, p)
+				minimum, _, _ := unstructured.NestedInt64(so.Object, "spec", "minReplicaCount")
+				require.Equal(t, !internal, minimum == 1)
+				_, found, _ := unstructured.NestedInt64(so.Object, "spec", "idleReplicaCount")
+				require.Equal(t, internal, found)
+			})
+		})
+	}
+}
+
+func TestAppUpdateHttpAutoscaleDeadline(t *testing.T) {
+	for _, tt := range []struct {
+		name, manifest string
+		contour        bool
+		want           int32
+	}{
+		{"nginx", httpAutoscaleManifest, false, 30},
+		{"contour", httpAutoscaleManifest, true, 3000},
+		{"contour without the trigger", cronManifest, true, 30},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			testProvider(t, func(p *k8s.Provider) {
+				enableHttp(p)
+				if tt.contour {
+					onContour(p)
+				}
+
+				_, err := promoteHttp(t, p, tt.manifest, "")
+				require.NoError(t, err)
+				require.NoError(t, p.AppUpdate("app1", structs.AppUpdateOptions{Lock: options.Bool(false)}))
+
+				timeouts := []int32{}
+				aa, _ := p.Atom.(*atom.MockInterface)
+				for _, c := range aa.Calls {
+					if c.Method == "Apply" {
+						cfg, ok := c.Arguments.Get(2).(*atom.ApplyConfig)
+						require.True(t, ok)
+						timeouts = append(timeouts, cfg.Timeout)
+					}
+				}
+				require.Equal(t, []int32{3000, tt.want}, timeouts)
+			})
+		})
+	}
+}
