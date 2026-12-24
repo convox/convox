@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"strconv"
 	"strings"
 	"time"
@@ -192,7 +193,7 @@ func (c *DeployController) SyncPDB(d *apps.Deployment, remove bool) error {
 			Name:      d.Name,
 			Namespace: d.Namespace,
 		}, func(pdb *policyv1.PodDisruptionBudget) *policyv1.PodDisruptionBudget {
-			pdb.Labels = d.Labels
+			pdb.Labels = pdbLabels(d)
 			if singleReplica {
 				one := intstr.FromInt32(1)
 				pdb.Spec.MinAvailable = nil
@@ -211,6 +212,20 @@ func (c *DeployController) SyncPDB(d *apps.Deployment, remove bool) error {
 		})
 		return err
 	}
+}
+
+// Envoy Gateway deletes every budget that carries the labels of its proxy.
+func pdbLabels(d *apps.Deployment) map[string]string {
+	if d.Labels["app.kubernetes.io/managed-by"] != "envoy-gateway" {
+		return d.Labels
+	}
+
+	labels := maps.Clone(d.Labels)
+	maps.DeleteFunc(labels, func(k, _ string) bool {
+		return strings.HasPrefix(k, "app.kubernetes.io/") || strings.HasPrefix(k, "gateway.envoyproxy.io/")
+	})
+
+	return labels
 }
 
 func (c *DeployController) isConvoxManaged(d *apps.Deployment) bool {
