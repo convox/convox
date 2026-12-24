@@ -35,11 +35,16 @@ import (
 
 func TestRouterGatewayLab(t *testing.T) {
 	kubeconfig := os.Getenv("ROUTER_GATEWAY_KUBECONFIG")
-	if kubeconfig == "" {
-		t.Skip("ROUTER_GATEWAY_KUBECONFIG is not set")
-	}
+	inCluster := os.Getenv("ROUTER_GATEWAY_IN_CLUSTER") != ""
 
-	t.Setenv("KUBECONFIG", kubeconfig)
+	switch {
+	case inCluster && kubeconfig != "":
+		t.Fatal("set ROUTER_GATEWAY_KUBECONFIG or ROUTER_GATEWAY_IN_CLUSTER, not both")
+	case !inCluster && kubeconfig == "":
+		t.Skip("ROUTER_GATEWAY_KUBECONFIG and ROUTER_GATEWAY_IN_CLUSTER are not set")
+	case !inCluster:
+		t.Setenv("KUBECONFIG", kubeconfig)
+	}
 
 	r := newLabRack(t, kubeconfig)
 	r.preflight(t)
@@ -67,7 +72,12 @@ func TestRouterGatewayLab(t *testing.T) {
 }
 
 func (r *labRack) stepSetup(t *testing.T) {
-	r.createNamespace(t, r.p.Namespace, map[string]string{"rack": r.rack, "system": "convox", "type": "rack"})
+	if r.inCluster {
+		r.namespaces = append(r.namespaces, r.p.Namespace)
+	} else {
+		r.createNamespace(t, r.p.Namespace, map[string]string{"rack": r.rack, "system": "convox", "type": "rack"})
+	}
+
 	r.createRackObjects(t)
 	r.importWildcard(t)
 
@@ -157,10 +167,13 @@ func (r *labRack) stepInstall(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, crds.Items, 18)
 
+	created := []time.Time{}
 	for i := range crds.Items {
 		conditions, _, _ := unstructured.NestedSlice(crds.Items[i].Object, "status", "conditions")
 		require.True(t, labConditionTrue(conditions, "Established"), crds.Items[i].GetName())
+		created = append(created, crds.Items[i].GetCreationTimestamp().Time)
 	}
+	slices.SortFunc(created, time.Time.Compare)
 
 	gc, err := r.dyn.Resource(routerGatewayGVRs["GatewayClass"]).Get(r.ctx(), routerGatewayClassName, am.GetOptions{})
 	require.NoError(t, err)
@@ -172,6 +185,8 @@ func (r *labRack) stepInstall(t *testing.T) {
 	require.Subset(t, d.Spec.Template.Labels, map[string]string{"system": "convox", "service": "envoy-gateway-controller"})
 	require.Equal(t, int32(1), *d.Spec.Replicas)
 	require.True(t, labDeploymentAvailable(d))
+
+	labStepLog(t, "parameter change at %s, crds created from %s to %s, controller deployment created at %s", start.UTC().Format(time.RFC3339), created[0].UTC().Format(time.RFC3339), created[len(created)-1].UTC().Format(time.RFC3339), d.CreationTimestamp.UTC().Format(time.RFC3339))
 
 	for _, gw := range routerGatewayGateways {
 		proxy := r.proxyDeployment(t, gw)
@@ -244,7 +259,7 @@ func (r *labRack) installed(t *testing.T) (bool, string) {
 		}
 	}
 	if established != 18 {
-		return false, fmt.Sprintf("%d crds established", established)
+		return false, fmt.Sprintf("%d crds established, status %s", established, labStatusString(r.status(t)))
 	}
 
 	gc, err := r.dyn.Resource(routerGatewayGVRs["GatewayClass"]).Get(r.ctx(), routerGatewayClassName, am.GetOptions{})
@@ -2463,12 +2478,42 @@ func (r *labRack) stepSwitchUnderLoad(t *testing.T) {
 
 	labStepLog(t, "status %s", labStatusString(sr))
 
+	r.checkLiveRequest(t, routerGatewayPublic, t0)
+	r.checkLiveRequest(t, routerGatewayInternal, t0)
+
 	router := r.nodePorts["router"]
 	r.checkAPIRoutes(t, "envoy-router", fmt.Sprintf("%s:%d", r.nodes[0], router[1]))
 
 	r.checkCertificateAfterSwitch(t)
 	r.checkDefaultCertificatesAfterSwitch(t)
 	r.checkSharedAfterSwitch(t)
+}
+
+func (r *labRack) checkLiveRequest(t *testing.T, gateway string, since time.Time) {
+	t.Helper()
+
+	if !r.inCluster {
+		return
+	}
+
+	host, status := "api."+r.p.Domain, "200"
+	if gateway == routerGatewayInternal {
+		host, status = routerGatewayInternalProbe, "404"
+	}
+
+	src := r.logSource(routerTypeEnvoy, gateway)
+
+	labEventually(t, time.Minute, 2*time.Second, "live request from "+r.podIP+" in the access log of "+gateway, func() (bool, string) {
+		statuses := labLiveRequests(r.podLogs(t, src.selector, src.container), host, r.podIP, since)
+		if len(statuses) == 0 {
+			return false, "no line for https://" + host + "/check"
+		}
+
+		labStepLog(t, "live request %s: https://%s/check from the pod address %s, statuses %v", gateway, host, r.podIP, statuses)
+		require.Contains(t, statuses, status, gateway)
+
+		return true, ""
+	})
 }
 
 func (r *labRack) requireDefaultCertificateLines(t *testing.T, when string) {
@@ -4129,6 +4174,9 @@ func (r *labRack) stepBlockedForce(t *testing.T) time.Time {
 	grpc, annotation = labBlockedLines(sr)
 	require.True(t, !grpc && annotation, labStatusString(sr))
 	labStepLog(t, "blocked: status under force %s", labStatusString(sr))
+
+	r.checkLiveRequest(t, routerGatewayInternal, auto)
+	r.checkLiveRequest(t, routerGatewayPublic, forced)
 
 	router := r.nodePorts["router"]
 	httpAddr := net.JoinHostPort(r.nodes[0], strconv.Itoa(int(router[0])))

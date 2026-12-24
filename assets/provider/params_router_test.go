@@ -11,16 +11,16 @@ func TestParamsYAML_RouterGateway(t *testing.T) {
 		"aws":   {"nginx", "contour", "envoy-gateway"},
 		"gcp":   {"nginx", "envoy-gateway"},
 		"azure": {"nginx", "envoy-gateway"},
-		"do":    {"nginx", "envoy-gateway"},
 	}
 
 	for _, provider := range providers {
 		t.Run(provider, func(t *testing.T) {
+			allowed, offered := routerTypes[provider]
 			want := map[string]struct {
 				def     string
 				allowed []string
 			}{
-				"router_type":      {"nginx", routerTypes[provider]},
+				"router_type":      {"nginx", allowed},
 				"router_migration": {"auto", []string{"auto", "hold", "force", "complete"}},
 			}
 
@@ -33,6 +33,9 @@ func TestParamsYAML_RouterGateway(t *testing.T) {
 						continue
 					}
 					found[p.Name] = true
+					if !offered {
+						continue
+					}
 
 					assert.Equalf(t, "Networking", g.Name, "%s group", p.Name)
 					assert.Equalf(t, "string", p.Type, "%s type", p.Name)
@@ -42,7 +45,7 @@ func TestParamsYAML_RouterGateway(t *testing.T) {
 			}
 
 			for name := range want {
-				assert.Truef(t, found[name], "%s missing", name)
+				assert.Equalf(t, offered, found[name], "%s offered", name)
 			}
 		})
 	}

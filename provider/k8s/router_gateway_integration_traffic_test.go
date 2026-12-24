@@ -1229,6 +1229,32 @@ func labLogLine(logs, id string) map[string]json.RawMessage {
 	return nil
 }
 
+func labLiveRequests(logs, host, remote string, since time.Time) []string {
+	out := []string{}
+
+	for _, line := range strings.Split(logs, "\n") {
+		if !strings.Contains(line, host) || !strings.Contains(line, remote) {
+			continue
+		}
+
+		m := map[string]json.RawMessage{}
+		if err := json.Unmarshal([]byte(line), &m); err != nil {
+			continue
+		}
+
+		at, err := time.Parse(time.RFC3339, labLogField(m, "time"))
+		if err != nil || at.Before(since.Truncate(time.Second)) {
+			continue
+		}
+
+		if labLogField(m, "vhost") == host && labLogField(m, "path") == "/check" && labLogField(m, "remote_addr") == remote {
+			out = append(out, labLogField(m, "status"))
+		}
+	}
+
+	return out
+}
+
 func labLogField(m map[string]json.RawMessage, key string) string {
 	var s string
 	if err := json.Unmarshal(m[key], &s); err != nil {
@@ -2514,6 +2540,28 @@ func TestLabLogLine(t *testing.T) {
 	require.Empty(t, labLogField(line, "missing"))
 
 	require.Nil(t, labLogLine(logs, "id-2"))
+}
+
+func TestLabLiveRequests(t *testing.T) {
+	line := func(at, vhost, path, remote string, status int) string {
+		return fmt.Sprintf(`{"time":%q,"vhost":%q,"path":%q,"remote_addr":%q,"status":%d}`, at, vhost, path, remote, status)
+	}
+
+	logs := strings.Join([]string{
+		"starting main dispatch loop api.example.com 10.0.0.5",
+		line("2026-01-02T03:04:04+00:00", "api.example.com", "/check", "10.0.0.5", 503),
+		line("2026-01-02T03:04:05+00:00", "api.example.com", "/check", "10.0.0.5", 200),
+		line("2026-01-02T03:04:06+00:00", "api.example.com", "/check", "10.0.0.51", 500),
+		line("2026-01-02T03:04:06+00:00", "api.example.com", "/apps", "10.0.0.5", 500),
+		line("2026-01-02T03:04:07+00:00", "web.example.com", "/check", "10.0.0.5", 500),
+		line("2026-01-02T03:04:08+00:00", "api.example.com", "/check", "10.0.0.5", 404),
+	}, "\n")
+
+	since := time.Date(2026, 1, 2, 3, 4, 5, 900_000_000, time.UTC)
+
+	require.Equal(t, []string{"200", "404"}, labLiveRequests(logs, "api.example.com", "10.0.0.5", since))
+	require.Empty(t, labLiveRequests(logs, "api.example.com", "10.0.0.6", since))
+	require.Empty(t, labLiveRequests(logs, "api.example.com", "10.0.0.5", since.Add(time.Minute)))
 }
 
 func TestLabProxyRequest(t *testing.T) {

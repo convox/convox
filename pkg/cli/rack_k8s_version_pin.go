@@ -48,8 +48,11 @@ func checkK8sVersionPin(c *stdcli.Context, r rack.Rack, pin string) error {
 }
 
 func runningK8sVersion(cl sdk.Interface) *utilversion.Version {
+	// The Kubernetes /version route answers 415 to the application/octet-stream that stdsdk sends by default.
+	opts := stdsdk.RequestOptions{Headers: stdsdk.Headers{"Content-Type": "application/json"}}
+
 	var info version.Info
-	if err := cl.Get("/kubernetes/version", stdsdk.RequestOptions{}, &info); err != nil {
+	if err := cl.Get("/kubernetes/version", opts, &info); err != nil {
 		return nil
 	}
 

@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"os/exec"
 	"regexp"
 	"slices"
 	"strconv"
@@ -61,14 +62,19 @@ var routerGatewayCRDGVRs = map[string]schema.GroupVersionResource{
 
 var routerGatewayBundleVersion = regexp.MustCompile(`^v(\d+)\.(\d+)\.(\d+)$`)
 
-var routerGatewayKubectlApplied = regexp.MustCompile(`^\S+/\S+ (serverside-applied|configured|created|unchanged)$`)
+var (
+	routerGatewayKubectlTimeout   = 2 * time.Minute
+	routerGatewayKubectlWaitDelay = 5 * time.Second
+)
+
+var routerGatewayKubectlDone = regexp.MustCompile(`^(\S+/\S+ (serverside-applied|configured|created|unchanged)|\S+ "\S+" deleted( from \S+ namespace)?)$`)
 
 type routerGatewayState struct {
 	leaderSince   time.Time
 	now           func() time.Time
 	wake          chan struct{}
-	kubectlApply  func(data []byte, args ...string) error
-	kubectlDelete func(data []byte, args ...string) error
+	kubectlApply  func(ctx context.Context, data []byte, args ...string) error
+	kubectlDelete func(ctx context.Context, data []byte, args ...string) error
 	prober        gatewayProber
 	stores        map[schema.GroupVersionResource]cache.Store
 	ingresses     cache.Store
@@ -85,8 +91,8 @@ func newRouterGatewayState(now time.Time) *routerGatewayState {
 		leaderSince:   now,
 		now:           time.Now,
 		wake:          make(chan struct{}, 1),
-		kubectlApply:  Apply,
-		kubectlDelete: Delete,
+		kubectlApply:  routerGatewayKubectl("apply"),
+		kubectlDelete: routerGatewayKubectl("delete"),
 		prober:        tlsGatewayProber{},
 		stores:        map[schema.GroupVersionResource]cache.Store{},
 		translated:    map[string]string{},
@@ -234,7 +240,7 @@ func checkRouterGatewayCRDs(embedded []crdMeta, existing map[string]crdMeta) (fo
 }
 
 func routerGatewayApplyArgs(force bool) []string {
-	args := []string{"--server-side", "--field-manager=" + routerGatewayFieldManager, "--request-timeout=2m"}
+	args := []string{"--server-side", "--field-manager=" + routerGatewayFieldManager}
 
 	if force {
 		args = append(args, "--force-conflicts")
@@ -371,18 +377,49 @@ func (p *Provider) routerGatewayApplyCRDs(ctx context.Context, st *routerGateway
 		return err
 	}
 
-	if err := st.kubectlApply(crds, routerGatewayApplyArgs(force)...); err != nil {
+	if err := st.kubectlApply(ctx, crds, routerGatewayApplyArgs(force)...); err != nil {
 		return routerGatewayKubectlError(err)
 	}
 
 	return p.waitRouterGatewayCRDs(ctx, embedded)
 }
 
+// kubectl uses the pod's service account only while no client flag (--request-timeout, --server, --context) is passed.
+func routerGatewayKubectl(verb string) func(ctx context.Context, data []byte, args ...string) error {
+	return func(ctx context.Context, data []byte, args ...string) error {
+		kctx, cancel := context.WithTimeout(ctx, routerGatewayKubectlTimeout)
+		defer cancel()
+
+		cmd := exec.CommandContext(kctx, "kubectl", append([]string{verb, "-f", "-"}, args...)...) //nolint:gosec // the arguments are fixed by the callers
+		cmd.Stdin = bytes.NewReader(data)
+		cmd.WaitDelay = routerGatewayKubectlWaitDelay
+
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return nil
+		}
+
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+
+		if kctx.Err() != nil {
+			return errors.Errorf("kubectl %s timed out after %s", verb, routerGatewayKubectlTimeout)
+		}
+
+		if msg := strings.TrimSpace(string(out)); msg != "" {
+			return errors.New(msg)
+		}
+
+		return errors.WithStack(err)
+	}
+}
+
 func routerGatewayKubectlError(err error) error {
 	kept := []string{}
 
 	for _, line := range strings.Split(err.Error(), "\n") {
-		if routerGatewayKubectlApplied.MatchString(strings.TrimSpace(line)) {
+		if routerGatewayKubectlDone.MatchString(strings.TrimSpace(line)) {
 			continue
 		}
 		kept = append(kept, line)
@@ -508,7 +545,7 @@ func (p *Provider) routerGatewayApplyManifest(ctx context.Context, st *routerGat
 		return err
 	}
 
-	if err := st.kubectlApply(data, routerGatewayApplyArgs(true)...); err != nil {
+	if err := st.kubectlApply(ctx, data, routerGatewayApplyArgs(true)...); err != nil {
 		return routerGatewayKubectlError(err)
 	}
 
@@ -832,7 +869,11 @@ func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *router
 		return false, err
 	}
 
-	return false, st.kubectlDelete(data, "--ignore-not-found", "--wait=false", "--request-timeout=2m")
+	if err := st.kubectlDelete(ctx, data, "--ignore-not-found", "--wait=false"); err != nil {
+		return false, routerGatewayKubectlError(err)
+	}
+
+	return false, nil
 }
 
 func routerGatewayStopInformers(st *routerGatewayState) {

@@ -67,11 +67,11 @@ func newUninstallHarness(t *testing.T, typed []runtime.Object, dynamic ...*unstr
 
 	h.st = newRouterGatewayState(uninstallTestNow.Add(-2 * time.Hour))
 	h.st.now = func() time.Time { return uninstallTestNow }
-	h.st.kubectlApply = func([]byte, ...string) error {
+	h.st.kubectlApply = func(context.Context, []byte, ...string) error {
 		t.Fatal("unexpected kubectl apply")
 		return nil
 	}
-	h.st.kubectlDelete = func(data []byte, args ...string) error {
+	h.st.kubectlDelete = func(_ context.Context, data []byte, args ...string) error {
 		h.log = append(h.log, "kubectl delete")
 		h.deleted = append(h.deleted, data)
 		h.args = append(h.args, args)
@@ -291,7 +291,7 @@ func TestRouterGatewayUninstallOrder(t *testing.T) {
 	}, h.take())
 
 	require.Len(t, h.deleted, 1)
-	require.Equal(t, []string{"--ignore-not-found", "--wait=false", "--request-timeout=2m"}, h.args[0])
+	require.Equal(t, []string{"--ignore-not-found", "--wait=false"}, h.args[0])
 
 	objs := decodeManifestDocuments(t, h.deleted[0])
 	require.Len(t, objs, 17)

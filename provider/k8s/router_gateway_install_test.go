@@ -29,7 +29,7 @@ import (
 )
 
 const (
-	installTestArgs      = "--server-side --field-manager=convox-router-gateway --request-timeout=2m"
+	installTestArgs      = "--server-side --field-manager=convox-router-gateway"
 	installTestArgsForce = installTestArgs + " --force-conflicts"
 )
 
@@ -65,7 +65,7 @@ func newInstallHarness(t *testing.T, typed []runtime.Object, dynamic ...runtime.
 
 	h.st = newRouterGatewayState(time.Now())
 	h.st.kubectlApply = h.apply
-	h.st.kubectlDelete = func([]byte, ...string) error {
+	h.st.kubectlDelete = func(context.Context, []byte, ...string) error {
 		t.Fatal("unexpected kubectl delete")
 		return nil
 	}
@@ -95,7 +95,7 @@ func installActionName(a k8stesting.Action) string {
 	return ""
 }
 
-func (h *installHarness) apply(data []byte, args ...string) error {
+func (h *installHarness) apply(_ context.Context, data []byte, args ...string) error {
 	crds, metas, err := embeddedRouterGatewayCRDs()
 	require.NoError(h.t, err)
 
@@ -307,8 +307,8 @@ func TestCheckRouterGatewayCRDs(t *testing.T) {
 }
 
 func TestRouterGatewayApplyArgs(t *testing.T) {
-	require.Equal(t, []string{"--server-side", "--field-manager=convox-router-gateway", "--request-timeout=2m"}, routerGatewayApplyArgs(false))
-	require.Equal(t, []string{"--server-side", "--field-manager=convox-router-gateway", "--request-timeout=2m", "--force-conflicts"}, routerGatewayApplyArgs(true))
+	require.Equal(t, []string{"--server-side", "--field-manager=convox-router-gateway"}, routerGatewayApplyArgs(false))
+	require.Equal(t, []string{"--server-side", "--field-manager=convox-router-gateway", "--force-conflicts"}, routerGatewayApplyArgs(true))
 }
 
 func TestNewRouterGatewayState(t *testing.T) {
