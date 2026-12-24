@@ -58,6 +58,17 @@ func TestRackParamsSetKedaHttp(t *testing.T) {
 			i.On("AppList").Return(structs.Apps{{Name: "app1"}}, nil)
 			i.On("ServiceList", "app1").Return(structs.Services{{Name: "web"}}, nil)
 		}, map[string]string{"keda_http_enable": "false"}, ""},
+		{"off while in use, stored as 1", "keda_http_enable=false", map[string]string{"keda_enable": "1", "keda_http_enable": "1"}, inUse, nil, "services still use scale.autoscale.http: app1/web, app2/api"},
+		{"keda stored as 1", "keda_http_enable=true", map[string]string{"keda_enable": "1"}, nil, map[string]string{"keda_http_enable": "true"}, ""},
+		{"contour while in use", "router_type=contour", on, inUse, nil, "services still use scale.autoscale.http: app1/web, app2/api\n  The trigger does not work with router_type=contour"},
+		{"contour while in use, uppercase", "router_type=Contour", on, inUse, nil, "The trigger does not work with router_type=contour"},
+		{"contour while in use, add-on stored as 1", "router_type=contour", map[string]string{"keda_enable": "1", "keda_http_enable": "1"}, inUse, nil, "The trigger does not work with router_type=contour"},
+		{"contour while in use, stored as Contour", "router_type=contour", map[string]string{"router_type": "Contour", "keda_enable": "true", "keda_http_enable": "true"}, inUse, nil, "The trigger does not work with router_type=contour"},
+		{"contour while in use, forced", "router_type=contour --force", on, nil, map[string]string{"router_type": "contour"}, ""},
+		{"contour and add-on off while in use", "router_type=contour keda_http_enable=false", on, inUse, nil, "Without the add-on their hostnames stop answering"},
+		{"contour, add-on off", "router_type=contour", off, nil, map[string]string{"router_type": "contour"}, ""},
+		{"contour already", "router_type=contour", map[string]string{"router_type": "contour", "keda_enable": "true", "keda_http_enable": "true"}, nil, map[string]string{"router_type": "contour"}, ""},
+		{"unrelated parameter, add-on on", "idle_timeout=600", on, nil, map[string]string{"idle_timeout": "600"}, ""},
 		{"apps unreadable", "keda_http_enable=false", on, func(i *mocksdk.Interface) {
 			i.On("AppList").Return(nil, fmt.Errorf("err1"))
 		}, nil, "err1. Use --force to skip the check"},

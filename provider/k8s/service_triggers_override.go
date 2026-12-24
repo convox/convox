@@ -568,7 +568,7 @@ func (p *Provider) reinstateKedaScaledObject(ns, app, service string, ms *manife
 	if p.DynamicClient == nil || ms.Scale.Count.Max <= ms.Scale.Count.Min {
 		return
 	}
-	min := int32(ms.Scale.Count.Min) //nolint:gosec
+	min := int32(p.minCount(ms))     //nolint:gosec
 	max := int32(ms.Scale.Count.Max) //nolint:gosec
 
 	so := ms.KedaScaledObject(manifest.KedaScaledObjectParameters{
@@ -580,6 +580,9 @@ func (p *Provider) reinstateKedaScaledObject(ns, app, service string, ms *manife
 	})
 	if so == nil {
 		return
+	}
+	if p.httpBypassed(ms) {
+		so.Spec.IdleReplicaCount = nil
 	}
 
 	obj, err := runtime.DefaultUnstructuredConverter.ToUnstructured(so)

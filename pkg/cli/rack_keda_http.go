@@ -2,6 +2,7 @@ package cli
 
 import (
 	"fmt"
+	"strconv"
 	"strings"
 
 	"github.com/convox/convox/pkg/rack"
@@ -12,7 +13,8 @@ func paramAfterSet(params, currentParams map[string]string, key string) bool {
 	if !ok {
 		v = currentParams[key]
 	}
-	return strings.EqualFold(v, "true")
+	on, _ := strconv.ParseBool(v)
+	return on
 }
 
 func validateKedaHttpParams(params, currentParams map[string]string) error {
@@ -31,9 +33,12 @@ func validateKedaHttpParams(params, currentParams map[string]string) error {
 	return nil
 }
 
-// checkKedaHttpInUse refuses to turn the add-on off while services route through it, since their hostnames would stop answering.
+// checkKedaHttpInUse refuses a change that stops requests from reaching the add-on while services scale on it.
 func checkKedaHttpInUse(r rack.Rack, params, currentParams map[string]string) error {
-	if params["keda_http_enable"] != "false" || !strings.EqualFold(currentParams["keda_http_enable"], "true") {
+	off := params["keda_http_enable"] == "false"
+	contour := params["router_type"] == "contour" && currentParams["router_type"] != "contour"
+
+	if on, _ := strconv.ParseBool(currentParams["keda_http_enable"]); !on || (!off && !contour) {
 		return nil
 	}
 
@@ -63,6 +68,9 @@ func checkKedaHttpInUse(r rack.Rack, params, currentParams map[string]string) er
 	}
 
 	if len(used) > 0 {
+		if !off {
+			return fmt.Errorf("services still use scale.autoscale.http: %s\n  The trigger does not work with router_type=contour, which sends requests straight to the service. Remove it and deploy each app first, or use --force to change the router anyway", strings.Join(used, ", "))
+		}
 		return fmt.Errorf("services still use scale.autoscale.http: %s\n  Without the add-on their hostnames stop answering. Remove the trigger and deploy each app first, or use --force to turn it off anyway", strings.Join(used, ", "))
 	}
 
