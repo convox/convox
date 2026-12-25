@@ -158,7 +158,7 @@ The `scale` block also gains several v3-only sub-blocks:
 | Scale field | Purpose | Reference |
 |-------------|---------|-----------|
 | `scale.min` / `scale.max` | Replica bounds used with autoscaling | [Autoscaling](/configuration/scaling/autoscaling) |
-| `scale.autoscale` | Preconfigured KEDA triggers (cpu, memory, gpuUtilization, queueDepth) | [Autoscaling](/configuration/scaling/autoscaling#event-driven-autoscaling-scaleautoscale) |
+| `scale.autoscale` | Preconfigured KEDA triggers (cpu, memory, gpuUtilization, queueDepth, and http from Rack version 3.26.3 on AWS) | [Autoscaling](/configuration/scaling/autoscaling#event-driven-autoscaling-scaleautoscale) |
 | `scale.keda` | Raw KEDA ScaleTriggers | [KEDA Autoscaling](/configuration/scaling/keda) |
 | `scale.vpa` | Vertical Pod Autoscaler | [VPA](/configuration/scaling/vpa) |
 | `scale.gpu` | GPU count and vendor per process | [Autoscaling](/configuration/scaling/autoscaling#gpu-scaling) |
@@ -244,7 +244,7 @@ services:
       - database
 ```
 
-See [Resource](/reference/primitives/app/resource) for the full type list and options. Migrating the data itself (dump/restore, replication) is outside the scope of this manifest guide; treat the resource definition and the data copy as two separate steps, and keep the old datastore running until cutover is verified.
+See [Resource](/reference/primitives/app/resource) for the full type list and options. Migrating the data itself (dump/restore, replication) is outside the scope of this manifest guide; treat the resource definition and the data copy as two separate steps, and keep the old datastore running until you have checked the cutover.
 
 ## Scheduled jobs, workers, and cron
 
@@ -281,7 +281,7 @@ Once the manifest is updated and your Dockerfiles are in place, deploy to the v3
 4. Deploy: `convox deploy -a <app> -r <v3-rack>`. This builds, creates a [Release](/reference/primitives/app/release), and promotes it in one step. See [Deploying Changes](/deployment/deploying-changes).
 5. Verify before cutover. Use the rack-assigned hostname (`convox services -a <app>` shows endpoints) and exercise the app on v3 while v2 is still live and serving production traffic.
 
-To minimize downtime, cut DNS over last. Keep the v2 app serving production until the v3 app is fully verified, then repoint your custom domain's DNS (or the CNAME/ALIAS) to the v3 endpoint. DNS propagation means both racks may receive traffic briefly, so keep the v2 app running until traffic has drained, then decommission it. For custom domains and certificates on v3 see [Custom Domains](/deployment/custom-domains) and [SSL](/deployment/ssl).
+To minimize downtime, cut DNS over last. Keep the v2 app serving production until you have checked the v3 app end to end, then repoint your custom domain's DNS (or the CNAME/ALIAS) to the v3 endpoint. DNS propagation means both racks may receive traffic briefly, so keep the v2 app running until traffic has drained, then decommission it. For custom domains and certificates on v3 see [Custom Domains](/deployment/custom-domains) and [SSL](/deployment/ssl).
 
 ## Gotchas and what is different
 

@@ -37,9 +37,10 @@ Use `convox rack mv` to transfer the Rack. The destination uses the format `<org
 
 ```bash
 $ convox rack mv staging acme/staging
+moving rack staging to acme/staging... OK
 ```
 
-The Rack name must remain the same. Only the organization prefix changes.
+The Rack name must remain the same. Only the organization prefix changes. Your role in the organization needs `write` access to all Racks.
 
 After the move completes, verify:
 
@@ -53,6 +54,28 @@ acme/staging       aws       running
 ```
 
 The Rack now appears in the Console under the `acme` organization. Team members with access to the organization can see and manage the Rack from their own CLI or from the Console.
+
+## Attach a Runtime Integration
+
+A Rack moved into the Console has no runtime integration attached, and the Console needs one to update the Rack or change its parameters. Until one is attached, an update is refused with `rack not associated with runtime`.
+
+1. In the Console, open the Rack and select **Rack Settings**.
+2. In **General Settings**, choose the integration for the Rack's cloud account under **Runtime**.
+3. Click **Save Changes**.
+
+You can also attach it from the CLI. Both commands act on the Rack selected with `convox switch`:
+
+```bash
+$ convox switch acme/staging
+Switched to acme/staging
+$ convox rack runtimes
+ID                                    TITLE
+20e58437-fab7-4124-aa5a-2e5978f1149e  123456789012
+$ convox rack runtime attach 20e58437-fab7-4124-aa5a-2e5978f1149e
+OK
+```
+
+If the organization has no runtime integration for that cloud account yet, create one first. See [Integrations](/console/integrations).
 
 ## AWS Racks: Additional IAM Step
 
@@ -106,15 +129,38 @@ Transfer a Console-managed Rack back to local management:
 
 ```bash
 $ convox rack mv acme/staging staging
+moving rack acme/staging to staging... OK
 ```
 
 Terraform state transfers to your local machine for exclusive management.
 
+| Requirement | Detail |
+|-------------|--------|
+| Write access to the Rack | The Console gives the Rack's Terraform state only to a role with Rack write. See [Rack Read and Rack Write](/management/rbac#rack-read-and-rack-write) |
+| A V3 Rack | A V2 Rack has no Terraform state to move |
+| No Workflows attached | Remove the Rack from its Workflows first |
+| A free Rack name on this machine | The CLI must not already have a Rack named `staging` |
+| Terraform installed on this machine | Without it the command fails with `terraform required` |
+
+## rack mv Errors
+
+| Error | Cause |
+|-------|-------|
+| `rack name must remain same` | The Rack name differs between the two arguments |
+| `no such organization: <organization>` | Moving to the Console: you are not a member of an organization with that name |
+| `rack name taken: <name>` | Moving to the Console: the organization already has a Rack with that name |
+| `rack <from> has dependencies and can not be moved` | Moving out of the Console: the Rack has Workflows attached |
+| `state is locked for rack: <organization>/<rack> reason: rack is updating` | Moving out of the Console: the Rack is updating. The reason reads `rack is installing` or `rack is uninstalling` in those states. Wait for it to finish |
+| `rack <from> has no terraform state to move; a rack in the Console must be a V3 rack you have write access to` | Moving out of the Console: your role has read access to the Rack and not write access, the Rack is a V2 Rack, the Rack was added to the Console by host and password, or its install failed before any state was saved. Nothing was created on your machine. CLI version `3.26.3` or later |
+| `rack name in use: <name>` | Moving out of the Console: a Rack with that name already exists on this machine. With CLI version `3.26.3` or later the existing Rack is kept as it is |
+| `rack <to> was created but <from> could not be removed: <cause>` | The Rack now exists on both sides, and both manage the same infrastructure. Remove one of the two before you update the Rack from either side. CLI version `3.26.3` or later |
+
 ## Limitations
 
 - The Rack name cannot change during the move. `convox rack mv staging acme/production` is not supported.
-- A Rack with active dependencies (in-progress deploys or updates) cannot be moved until those operations complete.
-- After importing an AWS Rack, the IAM step above must be completed before the Console can manage the Rack.
+- A Rack in the Console that has Workflows attached cannot be moved out of the Console until it is removed from those Workflows.
+- A Rack in the Console cannot be moved while it is installing, updating or uninstalling.
+- After importing a Rack, attach a runtime integration before the Console can update it. For an AWS Rack, also complete the IAM step above.
 
 ## See Also
 

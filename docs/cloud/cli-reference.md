@@ -15,9 +15,10 @@ All `convox cloud` commands support these global options:
 
 | Option | Alias | Description |
 |--------|-------|-------------|
-| `--app <name>` | `-a` | Specify the application |
-| `--machine <name>` | `-i` | Specify the machine (required for most commands) |
-| `--config <name>` | | Specify the config to use |
+| `--app <name>` | `-a` | Specify the application. Without it, the CLI uses the name in `.convox/app`, then the name of the current directory |
+| `--machine <name>` | `-i` | Specify the machine, by its name or as `<organization>/<machine>`. Without it, the CLI reads the `CONVOX_MACHINE` environment variable. With neither, the command fails with `machine not specified` |
+
+`convox cloud machines` is the one command that needs no machine. `--rack`, `CONVOX_RACK` and `convox switch` have no effect on `convox cloud` commands.
 
 ## Command Groups
 
@@ -42,11 +43,14 @@ The cloud commands are organized into the following groups. Select a group to se
 
 ```bash
 # Create machine via Console first (see Machine Management section)
-# Then deploy application
-$ convox cloud deploy -i prod --description "Initial deployment"
+# Create the application
+$ convox cloud apps create myapp -i prod
 
 # Set environment variables
-$ convox cloud env set DATABASE_URL=postgres://... -a myapp -i prod
+$ convox cloud env set API_KEY=... -a myapp -i prod
+
+# Deploy the application
+$ convox cloud deploy -a myapp -i prod --description "Initial deployment"
 
 # Scale service
 $ convox cloud scale web --count 3 --cpu 500 -a myapp -i prod
@@ -60,7 +64,7 @@ $ convox cloud logs -a myapp -i prod --service web
 ```bash
 # Create dev machine via Console
 # Then deploy
-$ convox cloud deploy -i dev
+$ convox cloud deploy -a myapp -i dev
 
 # Run migrations
 $ convox cloud run web "rake db:migrate" -a myapp -i dev
@@ -80,14 +84,15 @@ $ convox cloud resources export database -a myapp -i prod --file db.sql
 
 # Import to new machine
 $ convox cloud apps import -a myapp -i staging --file backup.tgz
-$ convox cloud resources import database -a myapp -i staging --file db.sql
 ```
+
+`convox cloud apps export` includes the data of each database Resource, and `convox cloud apps import` loads it into the new application. Do not follow it with `convox cloud resources import` of the same database: that loads the data a second time. Use `resources export` and `resources import` on their own to copy one database into an application that already exists.
 
 ## Tips and Best Practices
 
 1. **Always specify the machine**: Most commands require `-i <machine>`
 2. **Use aliases**: Set up shell aliases for common commands
-3. **Watch deployments**: Use `--watch` flags to monitor progress
+3. **Watch a listing**: `--watch <seconds>` on a listing command such as `convox cloud ps` or `convox cloud machines` reruns it at that interval until you stop it
 4. **Describe changes**: Use `--description` for builds and deploys
 5. **Test in staging**: Deploy to a staging machine before production
 
@@ -97,8 +102,10 @@ Common error patterns and solutions:
 
 | Error | Solution |
 |-------|----------|
-| "machine not found" | Verify machine name with `convox cloud machines` |
-| "insufficient resources" | Scale down services or upgrade machine size |
+| `no machine found matching '<name>'` | Verify machine name with `convox cloud machines` |
+| `multiple machines match for '<name>', please be more specific (e.g. <org-name>/<machine-name>)` | Pass the machine as `<organization>/<machine>` |
+| `machine not specified` | Add `-i <machine>` or set `CONVOX_MACHINE` |
+| "insufficient resources" | Scale down services, or [resize the machine](/cloud/machines/resize) to a larger size in the Console |
 | "build timeout" | Optimize Dockerfile or contact support |
 | "permission denied" | Ensure you're logged in: `convox login` |
 

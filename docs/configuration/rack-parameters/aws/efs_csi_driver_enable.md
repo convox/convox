@@ -28,6 +28,30 @@ This command enables the AWS EFS volume feature for your rack.
 ### Disabling the Driver
 Setting `efs_csi_driver_enable=false` destroys the EFS filesystem and everything stored on it. The data is not recoverable. Back up anything you need before disabling the parameter.
 
+From CLI version `3.26.3`, `convox rack params set` refuses the change while a Service has a volume on EFS, and names each App and Service. The check needs no particular Rack version:
+
+```bash
+$ convox rack params set efs_csi_driver_enable=false -r rackName
+Updating parameters... ERROR: services still have EFS volumes: app1/web, app2/db
+  Turning EFS off deletes the rack's EFS filesystem and everything on it, and running processes hang on every read and write to an EFS volume.
+  Remove each awsEfs volume, and each stateful service whose persistentVolumeClaim is on EFS, and deploy first. Re-run with --force to proceed anyway
+```
+
+The CLI reads the active Release of every App and counts these volumes:
+
+| Volume in `volumeOptions` | To remove it |
+|---------------------------|--------------|
+| Any `awsEfs` volume, including one with a `volumeHandle` on a filesystem you own | Remove the volume from `convox.yml` and deploy. This works on a `stateful` Service too |
+| A `persistentVolumeClaim` whose `storageClass` starts with `efs-sc` | Remove the Service from `convox.yml` and deploy. A `stateful` Service cannot change its claims or stop being stateful |
+
+When the Apps or a Release cannot be read, the change is refused with `could not check for EFS volumes: <error>` or `could not check <app> for EFS volumes: <error>`.
+
+Once no Service has a volume on EFS, the change is accepted and the filesystem is deleted with everything on it, so the backup advice above still applies. A volume with a `volumeHandle` on a filesystem you own keeps its data. It stops working because the driver is removed.
+
+`--force` skips the check. After a forced change, Processes that have an EFS volume hang on every read and write to it, and `convox apps delete` on such an App may not finish. Turning the parameter on again creates a new, empty filesystem that existing volumes do not attach to.
+
+The check runs in the CLI. A change made from the Rack's settings in the Console is not checked.
+
 ## Additional Information
 This parameter is available on AWS Racks only. On a Rack installed with [private](/configuration/rack-parameters/aws/private) set to `false`, it requires Rack version `3.25.6` or later. Before `3.25.6` the Rack placed EFS mount targets in its private subnets, so a Rack that has none could not use EFS. `private` is fixed at install, so updating the Rack is the only route on an affected Rack.
 

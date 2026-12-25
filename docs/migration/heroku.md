@@ -178,8 +178,8 @@ Deploy to Convox first and verify it before moving any traffic. DNS is the last 
 4. Find the load balancer hostname and smoke-test the app before touching DNS:
    ```bash
    $ convox services -a myapp
-   SERVICE  DOMAIN                                PORTS
-   web      web.convox.0a1b2c3d4e5f.convox.cloud  443:3000
+   SERVICE  DOMAIN                               PORTS     SCALE
+   web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000  1
    ```
 5. Migrate your data. Heroku writes are still live at this point, so do a final sync during the cutover window. Capture from Heroku and restore into the Convox resource over a proxy:
    ```bash

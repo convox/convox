@@ -15,7 +15,7 @@ The `contour_memory_request` parameter sets the Kubernetes memory request applie
 
 On a Rack with many routes, the control plane holds a larger configuration in memory. Raising `contour_memory_request` reserves enough memory for that configuration and keeps the control plane from running low under load.
 
-This parameter has no effect on Racks running `router_type=nginx`. It applies only to AWS Racks using Contour.
+This parameter has no effect on Racks running `router_type=nginx` or `router_type=envoy-gateway`. It applies only to AWS Racks using Contour.
 
 ## Default Value
 
@@ -30,8 +30,8 @@ The default value is `128Mi`. This default preserves existing behavior, so Racks
 
 ```bash
 $ convox rack params set contour_memory_request=256Mi -r rackName
-```
 Updating parameters... OK
+```
 
 ## Viewing Current Configuration
 
@@ -45,10 +45,10 @@ This parameter is clearable. Clearing it returns the control plane to the defaul
 
 ```bash
 $ convox rack params set contour_memory_request= -r rackName
-```
 Updating parameters... OK
+```
 
-The value is a Kubernetes memory quantity (for example `128Mi`, `256Mi`, or `512Mi`). It sets a request, not a limit, so it reserves scheduling capacity rather than capping usage. The parameter applies only when `router_type=contour`; on `router_type=nginx` Racks it has no effect regardless of its value. It is available on AWS Racks only.
+The value is a Kubernetes memory quantity (for example `128Mi`, `256Mi`, or `512Mi`). It sets a request, not a limit, so it reserves scheduling capacity rather than capping usage. The parameter applies only when `router_type=contour`; on `router_type=nginx` and `router_type=envoy-gateway` Racks it has no effect regardless of its value. It is available on AWS Racks only.
 
 ## See Also
 

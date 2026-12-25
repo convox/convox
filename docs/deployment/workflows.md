@@ -1,95 +1,90 @@
 ---
 title: "CI/CD Workflows"
-description: "Workflows automate build, test, and deploy on GitHub or GitLab events, with review workflows for pull requests and deployment workflows for branch merges."
+description: "How to create and run Workflows that build, test, and deploy on GitHub or GitLab events, for pull requests and for branch pushes."
 slug: workflows
 url: /deployment/workflows
 ---
 # Workflows
 
-Workflows enable you to automate continuous integration and continuous delivery processes in your Convox environment. They provide a way to build, test, and deploy your applications automatically in response to events such as code pushes or pull requests.
+Workflows build, test and deploy your applications when code is pushed or a pull request is opened. This page shows how to create and run them. For every setting, its default, and the pull request filters, see the [Workflows reference](/console/workflows).
 
 ## Workflow Types
 
 Convox offers two types of workflows:
 
-- **Review Workflows**: Triggered when pull requests are created, allowing you to test and review changes before merging
-- **Deployment Workflows**: Triggered when code is merged into specific branches, facilitating continuous deployment to staging and production environments
+- **Review Workflows**: Triggered when a pull request is opened or reopened and on each new commit pushed to it, allowing you to test and review changes before merging
+- **Deployment Workflows**: Triggered on each push to one branch, including a merge into it, facilitating continuous deployment to staging and production environments
 
-Workflows integrate directly with GitHub and GitLab, making it easy to automate your development pipeline with minimal configuration.
+Workflows connect to GitHub and GitLab through a [source integration](/console/integrations). The number of Workflows and of jobs running at once depends on your plan. See [Plans and Limits](/management/plans-and-limits).
 
 ## Review Workflows
 
-Review workflows allow you to test new versions of your application based on pull requests. When configured, Convox automatically builds your application whenever a pull request is created for a connected repository. Optionally, Convox can run tests and create temporary review applications, enabling thorough testing before merging changes.
+Review workflows allow you to test new versions of your application based on pull requests. Convox creates a review application for each pull request on a connected repository and builds it on every new commit. Convox can also run tests, and with **Deploy demo** on it promotes each Build so the review application runs the pull request's code.
 
 ### Creating a Review Workflow
 
-1. Navigate to the **Workflows** tab in the Convox Console
-2. Click **Create Workflow**
-3. Select **Review Workflow**
-4. Configure the following settings:
+1. Open **CI/CD > Workflows** in the Console sidebar
+2. Select the **Review** tab
+3. Click the plus button. The **Create Review** dialog opens
+4. Select the **Repository**
+5. Select the **Rack/Machine** where review applications are created
+6. Change the other settings as needed. **Deploy demo** and **Run tests** are on by default
+7. Click **Save**
 
-| Setting | Description |
-|---------|-------------|
-| **Repository** | The connected GitHub or GitLab repository that will trigger the workflow |
-| **Manifest** | The Convox manifest file to use (defaults to `convox.yml`) |
-| **Rack** | The Rack where review applications will be deployed |
-| **Run tests** | Enable to run the test command specified in your `convox.yml` |
-| **Deploy Demo** | Enable to create a temporary review application that will be deleted when the PR is merged |
-| **Before Promote** | Specify a service and command to run before promotion (e.g., database migrations) |
-| **After Promote** | Specify a service and command to run after promotion (e.g., notifications) |
-| **Demo Environment** | Define environment variables for review applications |
+![The Review dialog with the branch pattern and type, the pull request filters, the Rack/Machine and the options](/images/documentation/console/workflows/review-dialog.png)
+
+The dialog also holds a branch pattern, pull request filters, promote commands, build arguments, build parameters, and environment variables for the review applications. See [Review Workflows](/console/workflows#review-workflows) for each field.
 
 ### Review Workflow Behavior
 
 When a review workflow is triggered:
 
-1. Convox builds the application using the code from the pull request
-2. If enabled, tests are run against the build
-3. If enabled, a review application is created with a unique URL
-4. The workflow status is reported back to GitHub/GitLab
-5. When the PR is merged, the review application is automatically deleted
+1. Convox creates the review application, named `<repository>-<pull request number>`, if it does not exist yet
+2. If build parameters are configured, they are set on the review application
+3. Convox fetches the code from the pull request
+4. If environment variables are configured, they are applied to the review application
+5. Convox builds the application
+6. If **Run tests** is on, tests are run against the Build. On GitHub, the state of the job is reported on the pull request as a commit status
+7. If **Deploy demo** is on, Convox runs the Before Promote command, promotes the Release, and runs the After Promote command
+8. When the PR is closed, merged or not, the review application is automatically deleted
 
 ## Deployment Workflows
 
-Deployment workflows automate the process of deploying your application to staging and production environments. They are triggered when code is merged into specified branches in your repository.
+Deployment workflows automate the process of deploying your application to staging and production environments. They are triggered when code is pushed to a specified branch in your repository. A merge into the branch is a push to it.
 
 ### Creating a Deployment Workflow
 
-1. Navigate to the **Workflows** tab in the Convox Console
-2. Click **Create Workflow**
-3. Select **Deployment Workflow**
-4. Configure the following settings:
+1. Open **CI/CD > Workflows** in the Console sidebar
+2. Select the **Deployment** tab
+3. Click the plus button. The **Create Deployment** dialog opens
+4. Select the **Repository**, then set the **Workflow Name**, the **Branch** that triggers the workflow, and the **Manifest**
+5. In the application card, select the **App** to deploy to and choose **Automatic** or **Manual** under **Promote**
+6. Click **Add Application** for each further application the workflow deploys to
+7. Click **Save**
 
-| Setting | Description |
-|---------|-------------|
-| **Repository** | The connected GitHub or GitLab repository |
-| **Workflow Name** | A descriptive name (e.g., "Staging Deploy") |
-| **Branch** | The branch that triggers the workflow when code is merged |
-| **Manifest** | The Convox manifest file to use (defaults to `convox.yml`) |
-| **Applications** | One or more applications to deploy to, with promotion settings |
-| **Run tests** | Enable to run the test command specified in your `convox.yml` |
-| **Before Promote** | Specify a service and command to run before promotion |
-| **After Promote** | Specify a service and command to run after promotion |
-| **Environment** | Define environment variables for the deployment |
+![The Deployment dialog with a repository, name, branch, manifest, tags and one application](/images/documentation/console/workflows/deployment-dialog.png)
 
-### Application Deployment Settings
+Each application also has **Run tests**, Before Promote and After Promote commands, and **Rollback if fails**. See [Deployment Workflows](/console/workflows#deployment-workflows) for each field.
 
-For each application in a deployment workflow, you can specify:
+### Deployment Workflow Behavior
 
-- **Application**: Select from your existing Convox applications
-- **Rack**: The Rack where the application will be deployed
-- **Promotion**: Choose between:
-  - **Automatic**: The new build is automatically promoted after creation
-  - **Manual**: The build is created but must be manually promoted
+When a deployment workflow is triggered, Convox fetches the code and then works through the applications in the order listed:
+
+1. If **Run tests** is on, Convox creates a test Build and runs the tests on it
+2. Convox builds the application. On Racks, each application after the first receives a copy of the first application's Build
+3. If **Promote** is **Automatic**, Convox runs the Before Promote command, promotes the Release, and runs the After Promote command. With **Manual**, the job leaves the new Release for you to promote
+
+A step that fails ends the job, and the applications that follow are not deployed.
 
 ### Manually Running a Workflow
 
 You can manually trigger a deployment workflow at any time:
 
-1. Navigate to the **Workflows** tab
+1. Open **CI/CD > Workflows** in the Console sidebar and select the **Deployment** tab
 2. Find the desired workflow
-3. Click the **Play** button next to the workflow
-4. Confirm to start the workflow
+3. Click the play button (**Run workflow**) on its row
+
+The run starts at once on the latest commit of the workflow's branch, and the Jobs page opens on the new job.
 
 ## Workflow Jobs
 
@@ -97,19 +92,24 @@ Each workflow run creates a job that can be monitored and managed through the Co
 
 ### Viewing Workflow Jobs
 
-1. Navigate to the **Jobs** tab in the Convox Console
+1. Open **CI/CD > Jobs** in the Console sidebar
 2. View all workflow jobs with their status and timestamps
 3. Click on any job to see detailed logs and outcomes
 
 ### Job Details
 
-The job details page provides:
+The job details dialog provides:
 
+- The status, the scheduled and start times, and the duration
+- A link to the commit or pull request
 - Step-by-step execution logs
-- Build and release information
 - Deployment URLs for review applications
-- Error details if the workflow failed
-- Options to re-run the job
+- **Rerun**, once the job has stopped, to start it again
+- **Cancel**, while the job is pending or running
+
+![The details of a job with its status, times, commit, steps and the Rerun button](/images/documentation/deployment/workflows/job-details.png)
+
+See [The Jobs Page](/console/workflows#the-jobs-page) for what a rerun builds.
 
 ## Command Line Interface
 
@@ -141,7 +141,7 @@ This workflow automatically deploys a temporary version of your application for 
 
 1. Create a review workflow for your repository
 2. Assign it to your development or staging rack
-3. Enable "Run tests" and "Deploy demo"
+3. Leave "Run tests" and "Deploy demo" on
 4. Configure any necessary environment variables
 
 When a pull request is opened, a fully functional version of your application is deployed with the changes from the PR, allowing thorough testing before merging.
@@ -168,21 +168,19 @@ This strategy builds your application once and deploys it to multiple environmen
 2. Add your staging application with automatic promotion
 3. Add your production application with manual promotion
 
-With this approach, code merged to master is automatically deployed to staging and simultaneously prepared for production. Once validated in staging, you can promote the identical build to production with one click.
+With this approach, code pushed to master is built and promoted on staging first. The job then copies that Build to the production application and creates a Release there without promoting it. If the staging step fails, nothing reaches production. Once validated in staging, promote the Release on the production application to run the identical Build. Applications on Cloud Machines are each built from the source instead of receiving a copy.
 
 ## Best Practices
 
 - **Use Clear Naming**: Name workflows and jobs descriptively to make them easy to identify
 - **Use Environment Variables**: Use different environment configurations for review, staging, and production deployments
 - **Implement Before/After Commands**: Use these hooks for database migrations and post-deployment tasks
-- **Combine with Feature Branches**: Create a workflow that matches your team's branching strategy
 - **Monitor Job Logs**: Regularly check job logs to identify and resolve issues quickly
 - **Consider Resource Usage**: Review applications can consume significant resources; set appropriate scaling limits
 - **Test Workflows**: Manually trigger workflows after creation to ensure they work as expected
 
-By effectively using Convox workflows, you can automate your entire development pipeline from pull request to production, ensuring consistent testing and deployment processes across your applications.
-
 ## See Also
 
+- [Workflows reference](/console/workflows) for every Workflow setting and the Jobs page
 - [Headless CMS Integration](/integrations/headless-cms) for automating content-driven deployments with CI/CD workflows
-- [Console Workflows](/console/workflows)
+- [Plans and Limits](/management/plans-and-limits) for the number of Workflows and concurrent jobs on each plan

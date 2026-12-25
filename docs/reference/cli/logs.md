@@ -53,7 +53,7 @@ Rack answers that exit 1 include `ERROR: app name is reserved` for `-a system`, 
 | `--since` | | Time frame for log query (e.g., `24h`, `2m`; default `2m`) |
 | `--service` | `-s` | Filter to a specific service |
 | `--tail` | | With `--service`, the number of lines to read from the end of each Process's log. Without `--service`, the number of lines to print from the end of the App's `--since` window, from 0 to 10000 (Rack version 3.25.12 or later). See [Last Lines of the App](#last-lines-of-the-app) |
-| `--allow-previous` | | With `--service`, include logs from previous container instances. Ignored without `--service` |
+| `--allow-previous` | | With `--service`, read the log of the container before each Process's last restart, in place of the current one. A Process that has not restarted has no earlier container to read. Ignored without `--service` |
 | `--max-log-requests` | | With `--service`, the maximum number of concurrent log follow streams (default `20`). Ignored without `--service` |
 
 ### Service Logs

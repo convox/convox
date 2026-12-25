@@ -42,7 +42,7 @@ $ convox cloud builds -a <app> -i <machine>
 
 **Options:**
 - `--limit`: Number of builds to show
-- `--watch`: Watch for updates
+- `--watch`: Rerun the command every given number of seconds
 
 **Example:**
 ```bash
@@ -79,7 +79,7 @@ $ convox cloud builds export <build> -a <app> -i <machine>
 **Options:**
 - `--file`: Output file path
 
-When an image of the Build cannot be exported, the command prints the error, such as `ERROR: failed to export image for service <service> - <error>`, and exits 1. With CLI 3.26.2 or later, the file named by `--file` is removed. See [builds export](/reference/cli/builds#builds-export) for the full reference.
+When an image of the Build cannot be exported, the command exits 1. A failure early in the export prints the error, such as `ERROR: failed to export image for service <service> - <error>`. A failure later in the export prints `ERROR: unexpected EOF`. With CLI 3.26.2 or later, the file named by `--file` is removed. See [builds export](/reference/cli/builds#builds-export) for the full reference, and [Long Exports and Imports](/reference/cli/builds#long-exports-and-imports) for how a long export behaves.
 
 ### builds import
 
@@ -91,6 +91,8 @@ $ convox cloud builds import -a <app> -i <machine>
 
 **Options:**
 - `--file`: Input file path
+
+See [Long Exports and Imports](/reference/cli/builds#long-exports-and-imports) for how a long import behaves.
 
 ### builds info
 

@@ -1,6 +1,6 @@
 ---
 title: "GPU Dashboard"
-description: "View real-time GPU telemetry for accelerated Services in the Console, with per-Service utilization summaries, charts, and per-Process snapshots from NVIDIA DCGM."
+description: "View GPU telemetry for accelerated Services in the Console, with per-Service utilization summaries, charts, and per-Process snapshots from NVIDIA DCGM."
 slug: gpu-dashboard
 url: /console/gpu-dashboard
 ---
@@ -13,23 +13,25 @@ The GPU Dashboard provides real-time telemetry for GPU-accelerated Services runn
 - Rack version **3.24.6** or later
 - The `gpu_observability_enable` Rack parameter set to `true` (see [GPU Observability](/configuration/rack-parameters/aws/gpu_observability_enable))
 - The `nvidia_device_plugin_enable` Rack parameter set to `true`
-- GPU telemetry scraper enabled in Rack Settings (Console toggle)
+- The GPU Telemetry Scraper enabled in [Rack Settings](/console/rack-settings#gpu-telemetry-scraper)
 - At least one Service with a `gpu` block in its `convox.yml`
 
 ## Accessing the Dashboard
 
-Navigate to **Organization > Rack > App > GPU Telemetry** in the Console. The dashboard appears as a tab on the App detail page.
+Open **Racks**, select the Rack, select the App, and click the **GPU** tab. The page is headed **GPU Telemetry**. The tab is shown for Apps on V3 Racks.
 
 ## Setup Flow
 
 The dashboard guides you through setup with contextual banners:
 
-1. **GPU observability disabled:** If `gpu_observability_enable` is `false`, a banner links to Rack Settings with the CLI command to enable it.
+1. **GPU observability disabled:** If `gpu_observability_enable` is `false`, a banner links to Rack Settings, where the DCGM Exporter card shows the CLI command to enable it.
 2. **No GPU Services:** If the App has no Services with a `gpu` block in `convox.yml`, the dashboard shows example manifests for basic GPU, vendor-specific, and autoscaling configurations.
-3. **Scraper not enabled:** If the DCGM exporter is running but the Console telemetry scraper has not been toggled on, a banner links to Rack Settings.
-4. **Awaiting telemetry:** After enabling, metrics appear within 30-90 seconds as the exporter completes its first collection cycle.
+3. **Scraper not enabled:** If the DCGM exporter is enabled but the GPU Telemetry Scraper has not been turned on, a banner links to Rack Settings.
+4. **Awaiting telemetry:** After enabling, the banner reads `Telemetry is starting up. GPU metrics typically appear within 1-3 minutes of enabling observability.` until the first values arrive.
 
 ## Per-Service Summary Cards
+
+![The GPU tab with the status badge, display window, summary cards and charts](/images/documentation/console/gpu-dashboard/gpu-tab.png)
 
 Each GPU Service displays a summary card showing:
 
@@ -75,7 +77,7 @@ Below the charts, a table lists every GPU Process with columns for Process ID, S
 
 ## Partial Data Banner
 
-When more than 25% of settled GPU pods (alive for 90+ seconds) report null utilization, a warning banner indicates partial data. This clears automatically once all pods report metrics.
+When 25% or more of settled GPU pods (alive for 90+ seconds) report null utilization, a warning banner indicates partial data. This clears automatically once all pods report metrics.
 
 ## DCGM Exporter Status Badge
 

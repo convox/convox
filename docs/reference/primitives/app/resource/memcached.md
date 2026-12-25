@@ -34,7 +34,7 @@ resources:
 
 | Attribute   | Type   | Default  | Description                      |
 | ----------- | ------ | -------- | -------------------------------- |
-| **version** | string | `1.6`    | The Memcached Docker image tag. The default applies when the Resource is created |
+| **version** | string | `1.6`    | The Memcached Docker image tag. The default applies when the Resource is created. Write it in quotes, see [Quote the Version](/reference/primitives/app/resource#quote-the-version) |
 | **cpu**     | int    |          | CPU request and limit for the container, in millicores |
 | **mem**     | int    |          | Memory request and limit for the container, in MiB |
 
@@ -72,21 +72,22 @@ services:
 | --------------------------- | ------- | ------------ | --------------------------------------------------------------------------------------------------- |
 | **nodes**                   | int     | **Required** | The number of nodes in the Memcached cluster                                                        |
 | **class**                   | string  | **Required** | The compute and memory capacity of the cache instance (e.g., `cache.t3.micro`, `cache.m5.large`)   |
-| **version**                 | string  | **Required** | The version of the Memcached engine (e.g., `1.6.22`, `1.6.6`)                                     |
+| **version**                 | string  | **Required** | The version of the Memcached engine (e.g., `1.6.22`, `1.6.6`). Write it in quotes                 |
 | **deletionProtection**      | boolean | `false`      | Whether to enable deletion protection. Managed by Convox (not an AWS feature). Prevents the resource from being removed if accidentally deleted from `convox.yml` |
-| **encrypted**               | boolean | `false`      | Whether to enable encryption at rest                                                                |
 | **autoMinorVersionUpgrade** | boolean | `false`      | Whether to allow automatic minor version upgrades                                                  |
 | **import**                  | string  |              | The cache cluster identifier for importing an existing ElastiCache instance. An imported instance is not deleted when the App is deleted |
 
 Deleting the App or removing the Resource deletes the cache cluster and, on Rack version `3.26.1` or later, the security group and cache subnet group Convox created for it. A subnet group named with the `cacheSubnetGroupName` option is never deleted. See [Advisory](/reference/primitives/app/resource#advisory) for the wait and the rules that apply.
+
+An option that Convox does not know is ignored. From Rack version 3.26.3, the deploy output and the App's logs (`convox logs`) name it: `resource <name>: ignored unknown options: <names>`.
 
 ## Command Line Interface
 
 ### Listing Resources
 ```bash
 $ convox resources -a myapp
-NAME   TYPE                  URL
-cache  elasticache-memcached memcached://hostname:port
+NAME   TYPE                   URL
+cache  elasticache-memcached  memcached://hostname:port
 ```
 
 ### Getting Information about a Resource

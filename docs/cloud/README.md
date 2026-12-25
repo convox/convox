@@ -83,9 +83,9 @@ $ convox login console.convox.com
 ```
 
 3. **Create a Machine**:
-   - Log into the [Convox Console](https://console.convox.com)
-   - Navigate to the Cloud Machines page
-   - Click "New Machine" and select your desired size and region
+   - Log into the [Convox Console](https://console.convox.com) and add a payment method under **Organization > Billing** if the organization has none
+   - Open **Cloud Machines** in the sidebar
+   - Click **New Machine**, enter a name, select a size and click **Create Machine**
 
 4. **Deploy an Application**:
 ```bash
@@ -99,7 +99,7 @@ $ convox cloud deploy -i my-machine -a my-app
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: small
       version: "17.5"
@@ -116,6 +116,8 @@ services:
       - database
 ```
 
+`provider: aws` makes the database a managed Cloud Database. Without it, `type: postgres` runs a containerized database on the Machine. See [Cloud Databases](/cloud/databases).
+
 ## When to Use Convox Cloud
 
 Convox Cloud is suitable for:
@@ -130,7 +132,9 @@ Convox Cloud is suitable for:
 
 - [Getting Started](/cloud/getting-started) - Step-by-step guide to deploying your first application
 - [Machine Management](/cloud/machines) - Learn how to create and manage machines
+- [Resize a Cloud Machine](/cloud/machines/resize) - Change a machine's size in place
 - [Cloud Databases](/cloud/databases) - Configure managed databases
+- [Projects](/console/projects) - Describe an app in the Console and Cortex AI builds and deploys it to a Machine
 - [CLI Reference](/cloud/cli-reference) - Complete reference for `convox cloud` commands
 - [Migration Guide](/cloud/migration-guide) - Migrate from other platforms
 

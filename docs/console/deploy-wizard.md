@@ -23,7 +23,7 @@ Reach for the CLI instead when you are deploying an existing application from so
 
 ## Accessing the Wizard
 
-Navigate to **Organization > Rack > Deploy Model** in the Console.
+Open **Racks** in the Console sidebar, select the Rack, and click **Deploy Model** in the Rack's menu. The entry is shown on V3 Racks.
 
 ## Step 1: Select a Template
 
@@ -75,6 +75,8 @@ Select "Deploy Custom Model" to deploy any HuggingFace model. Paste a model ID o
 Advanced options allow overriding the detected framework, GPU type, GPU count, quantization (AWQ, GPTQ, FP8), extra CLI arguments, and service port.
 
 ## Step 2: Configure
+
+![The Configure step with the App name, GPU target, estimated cost and access settings](/images/documentation/console/deploy-wizard/configure.png)
 
 ### App Name and GPU Placement
 

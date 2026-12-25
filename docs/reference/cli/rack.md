@@ -59,6 +59,48 @@ Get information about the rack
     Status    running
     Version   3.24.11
 ```
+
+### Router Lines
+
+From Rack version 3.26.3, with CLI 3.26.3 or later, the output has a `Router Type` line while the Rack is set to a router other than nginx or serves traffic through one, and until Envoy Gateway is removed after a move back to nginx. A `Router Status` line follows it when there is something to report. A Rack that has only ever used nginx shows neither line.
+
+```bash
+    $ convox rack
+    Name           test
+    Provider       aws
+    Router         router.0a1b2c3d4e5f.convox.cloud
+    Router Type    nginx (envoy-gateway building)
+    Router Status  43/43 routes ready, 2 blocked
+                   2 blocked items
+                   myapp/web: annotation nginx.ingress.kubernetes.io/configuration-snippet is not supported
+                   rack: nginx_additional_config is not applied by envoy-gateway
+    Status         running
+    Version        3.26.3
+```
+
+| `Router Type` | State |
+|---------------|-------|
+| `nginx (envoy-gateway building)` | `router_type=envoy-gateway` is set and traffic is still on nginx |
+| `nginx (envoy-gateway on hold)` | The same, with `router_migration=hold` |
+| `envoy-gateway (nginx standby)` | Traffic is on Envoy Gateway and nginx is still installed |
+| `envoy-gateway` | Traffic is on Envoy Gateway and `router_migration=complete` is set |
+| `envoy-gateway (switching to nginx)` | `router_type=nginx` is set and traffic has not moved back yet |
+| `nginx (removing envoy-gateway)` | Traffic is back on nginx and Envoy Gateway is still installed |
+| `mixed (public envoy-gateway, internal nginx)` | The public and the internal router serve through different routers |
+| `contour` | A `router_type=contour` Rack. While it moves, `nginx (switching to contour)` or `contour (switching to nginx)` |
+| `unknown` | The Rack could not read its router state. `Router Status` reads `router status unavailable: <error>` |
+
+`Router Status` has up to four parts, in this order:
+
+| Part | Content |
+|------|---------|
+| Summary | `<ready>/<total> routes ready, <n> blocked, <n> warnings`. A part with a count of zero is left out |
+| Reason | What the Rack is waiting for before it moves traffic, or an install or removal step, such as `2 blocked items`, `settling` or `envoy-gateway uninstall pending` |
+| Items | Up to 20 blocked items and warnings, as `<app>/<service>: <text>` or `rack: <text>`. A warning starts with `warning: ` |
+| Overflow | `<n> more, see convox api get /system`, when there are more than 20 items |
+
+See [What convox rack shows](/configuration/ingress-router#what-convox-rack-shows) for what each reason and item means and what to do about it.
+
 ## rack ps
 
 List rack processes
@@ -79,6 +121,9 @@ List rack processes
     resolver-554bdb6c98-fwmmn       system  resolver       running  3.25.11  2 days ago  resolver
     resolver-554bdb6c98-tqsc8       system  resolver       running  3.25.11  2 days ago  resolver
 ```
+
+On a Rack with [`router_type=envoy-gateway`](/configuration/rack-parameters/aws/router_type), from Rack version 3.26.3, the list also has the Envoy Gateway proxies under the SERVICE `envoy-gateway` (`envoy-gateway-internal` for the internal router) and the Envoy Gateway controller under `envoy-gateway-controller`.
+
 ## rack ps --all
 
 List rack processes as well as essential system ones running on the Rack
@@ -207,7 +252,7 @@ Read the Rack API access record. From Rack version 3.26.1, the Rack API writes o
 | `ip`, `peer` | The caller's address and the direct source of the connection. See below |
 | `pid` | On a `convox run` record, the Process ID. An attached `convox run` records `sleep` as its command, and the exec record that follows, whose path carries the same Process ID, has the real command |
 | `command` | The full command of an exec, run or instance shell, up to 512 bytes |
-| `minted`, `granted`, `hours` | On a token creation: the new token's fingerprint, role and duration in hours. `--token <fingerprint>` shows the creation and every use. From Rack version 3.26.2, also on the `POST "/apps/<app>/builds"` record of an external Build (`convox build --external`, `convox start --external`), with `granted=registry` and `hours=24`; `--token <fingerprint>` then lists the Build and its registry requests. That record has type `api`, so `--type token` does not list it |
+| `minted`, `granted`, `hours` | On a token creation: the new token's fingerprint, role and duration in hours. `--token <fingerprint>` shows the creation and every use. From Rack version 3.26.2, also on the `POST "/apps/<app>/builds"` record of an external Build (`convox build --external`, `convox start --external`), with `granted=registry` and `hours=24`; `--token <fingerprint>` then lists the Build and its registry requests. From Rack version 3.26.3, on a Rack with [`build_registry_scope=app`](/configuration/rack-parameters/aws/build_registry_scope) the record reads `granted=registry:<app>`. That record has type `api`, so `--type token` does not list it |
 
 To find the fingerprint of a token you hold, for use with `--token`:
 
@@ -311,8 +356,11 @@ Install a new Rack
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `runtime` | | runtime integration ID |
-| `version` | | specify the rack version to install |
+| `--prepare` | | Write the Rack's Terraform configuration on this machine and stop before the install |
+| `--runtime` | `-r` | Runtime integration ID |
+| `--version` | `-v` | Rack version to install |
+
+A `<name>` that already belongs to a Rack on this machine is refused with `rack name in use: <name>`.
 
 > note: To install a rack into an organization with runtime integration, ensure your CLI is updated to the latest version. For detailed instructions on updating CLI, see [CLI Management](/management/cli-rack-management).
 
@@ -362,13 +410,23 @@ On an AWS Rack with [`karpenter_enabled`](/configuration/rack-parameters/aws/kar
 
 ### Leftover Network Interfaces on AWS
 
-From Rack version 3.26.2, an AWS uninstall deletes VPC CNI network interfaces left `available` in the Rack's VPC, and the EKS cluster security group, after the cluster is gone and before the subnets and VPC. The security group delete is retried for up to about 15 minutes. When something still cannot be deleted, usually because something else in the VPC references the security group, the uninstall stops with:
+An AWS uninstall deletes what the cluster left in the Rack's VPC, after the cluster is gone and before the subnets and VPC:
+
+| Deleted | From Rack version |
+|---------|-------------------|
+| VPC CNI network interfaces left `available` | 3.26.2 |
+| The EKS cluster security group, `eks-cluster-sg-<rack>-<n>` | 3.26.2 |
+| Security groups the AWS Load Balancer Controller created for the Rack, which carry the tag `elbv2.k8s.aws/cluster=<rack>` and usually have a name starting with `k8s-traffic-` | 3.26.3 |
+
+A security group named in [`nlb_security_group`](/configuration/rack-parameters/aws/nlb_security_group) is yours and is never deleted. The security group deletes are retried for up to about 15 minutes. When something still cannot be deleted, usually because something else in the VPC uses or references a security group, the uninstall stops with:
 
 ```text
 could not delete <ids> in <vpc id>, delete them and retry the uninstall
 ```
 
-Delete the listed interfaces and security groups, then run the uninstall again. On a Rack installed into an existing VPC with [`vpc_id`](/configuration/rack-parameters/aws/vpc_id), the cleanup never stops the uninstall, but an interface it could not delete can still block the delete of a subnet Convox created in that VPC. On a Rack older than 3.26.2, delete the `available` interface, then the `eks-cluster-sg-<rack>-<n>` security group, then retry. See [A rack uninstall is stuck or failed](/help/troubleshooting#a-rack-uninstall-is-stuck-or-failed).
+Delete the listed interfaces and security groups, then run the uninstall again. A controller security group is usually held by the load balancer of a [balancer](/configuration/load-balancers) with `awsLoadBalancerController: true` whose App was still on the Rack at the uninstall: delete that load balancer first, then the security group. On a Rack installed into an existing VPC with [`vpc_id`](/configuration/rack-parameters/aws/vpc_id), the cleanup never stops the uninstall, but an interface it could not delete can still block the delete of a subnet Convox created in that VPC.
+
+On a Rack older than the version in the table, delete that item by hand and retry: the `available` interface, then the `eks-cluster-sg-<rack>-<n>` security group, then any `k8s-traffic-` security group. See [A rack uninstall is stuck or failed](/help/troubleshooting#a-rack-uninstall-is-stuck-or-failed).
 
 ## rack update
 
@@ -376,8 +434,16 @@ Updates a Rack to a new version.
 
 ### Usage
 ```bash
-    convox rack update [version]
+    convox rack update [version] [--force]
 ```
+
+### Flags
+
+| Flag | Short | Description |
+|------|-------|-------------|
+| `--force` | | Start the update without the checks that the `--force` column under [Update Checks](#update-checks) marks as skipped |
+| `--rack` | `-r` | Rack name |
+
 ### Examples
 ```bash
     $ convox rack update
@@ -397,12 +463,14 @@ Updates a Rack to a new version.
 
 The CLI refuses these updates before it starts them:
 
-| Update | Refused with |
-|--------|--------------|
-| An AWS Rack version jump that needs intermediate versions (CLI 3.26.1 or later) | `cannot update directly from <current> to <target>, the Terraform plan fails on that jump`, followed by the versions to update through |
-| A downgrade to an earlier minor version | `Downgrade from minor version is not supported for v3 rack. Contact the support.` |
-| A downgrade while `router_type=contour` is set | `cannot downgrade to <version> while router_type=contour is set.` |
-| A downgrade from 3.26.1 or later to an earlier version while `imds_http_hop_limit=1` and `imds_http_tokens=required` are set (CLI 3.26.1 or later) | `cannot downgrade to <version> while imds_http_hop_limit=1 and imds_http_tokens=required are set.` |
+| Update | Refused with | `--force` |
+|--------|--------------|-----------|
+| An AWS Rack version jump that needs intermediate versions (CLI 3.26.1 or later) | `cannot update directly from <current> to <target>, the Terraform plan fails on that jump`, followed by the versions to update through | Skipped |
+| A downgrade to an earlier minor version | `Downgrade from minor version is not supported for v3 rack. Contact the support.` | Not skipped |
+| A downgrade while `router_type=contour` is set | `cannot downgrade to <version> while router_type=contour is set.` | Not skipped |
+| A downgrade from 3.26.1 or later to an earlier version while `imds_http_hop_limit=1` and `imds_http_tokens=required` are set (CLI 3.26.1 or later) | `cannot downgrade to <version> while imds_http_hop_limit=1 and imds_http_tokens=required are set.` | Skipped |
+| A downgrade from 3.26.3 or later to an earlier version while `router_type=envoy-gateway` is set (CLI 3.26.3 or later) | `cannot downgrade to <version> while router_type=envoy-gateway is set.` | Not skipped |
+| A downgrade from 3.26.3 or later to an earlier version while Envoy Gateway is still installed or serves traffic (CLI 3.26.3 or later) | `cannot downgrade to <version> while Envoy Gateway is installed or serving.` | Skipped only while `convox rack` shows `Router Type  nginx (removing envoy-gateway)` |
 
 For a refused version jump, update through the listed versions in order, starting each update after the previous one finishes. See [Required Intermediate Versions on AWS](/management/cli-rack-management#required-intermediate-versions-on-aws):
 
@@ -411,6 +479,22 @@ For a refused version jump, update through the listed versions in order, startin
     ERROR: cannot update directly from 3.24.9 to 3.26.1, the Terraform plan fails on that jump
       update to each version in order, starting each one after the previous update finishes: 3.25.12, 3.25.14, 3.26.1
 ```
+
+To downgrade a Rack that uses Envoy Gateway below 3.26.3, set `router_type=nginx` and wait until `convox rack` no longer shows a `Router Type` line, about 15 minutes after traffic returns to nginx. The second Envoy Gateway refusal prints that instruction:
+
+```bash
+    $ convox rack update 3.26.2
+    ERROR: cannot downgrade to 3.26.2 while Envoy Gateway is installed or serving.
+      Set router_type=nginx and wait until convox rack no longer shows Router Type, about 15 minutes after traffic returns to nginx, or pass --force once convox rack shows Router Type nginx (removing envoy-gateway)
+```
+
+With `--force` while the line reads `nginx (removing envoy-gateway)`, the downgrade starts and the CLI prints:
+
+```text
+WARNING: Envoy Gateway stays installed and nothing below 3.26.3 manages or removes it. Update to 3.26.3 or later to remove it
+```
+
+After a forced downgrade, Envoy Gateway stays on the cluster and serves no traffic, and `convox rack ps` fails with `ERROR: no containers found`, until the Rack is updated to 3.26.3 or later again. When the Rack cannot report its router state, the CLI prints `WARNING: could not read the rack router before the downgrade: <error>` and checks only the stored `router_type`. A Console-managed Rack gets both Envoy Gateway checks from the Console. See [Moving to Envoy Gateway](/configuration/ingress-router#moving-to-envoy-gateway).
 
 ### Terraform Output
 
@@ -474,6 +558,8 @@ Rotating the signing key does not change the Rack API password. To replace the p
 
 List of attachable runtime integrations
 
+`convox rack runtimes` and [`convox rack runtime attach`](#rack-runtime-attach) act on the Rack selected with `convox switch`.
+
 ### Usage
 ```bash
     convox rack runtimes
@@ -488,6 +574,8 @@ List of attachable runtime integrations
 ## rack runtime attach
 
 Attach runtime integration to the rack
+
+The runtime integration is attached to the Rack selected with `convox switch`.
 
 ### Usage
 ```bash
@@ -554,7 +642,7 @@ Pass `-g` / `--group` to narrow the output to one of a curated set of logical gr
 | `cost` | cost tracking and allocation tags |
 | `domain` | rack domain and TLS toggle |
 | `gpu` | GPU/NVIDIA device plugin, DCGM exporter, observability, Prometheus metrics |
-| `ingress` | router type (NGINX/Contour), idle timeout, TLS cert duration, Envoy resources |
+| `ingress` | router type (NGINX/Contour/Envoy Gateway) and migration, idle timeout, TLS cert duration, Envoy resources |
 | `karpenter` | Karpenter autoscaling configuration |
 | `logging` | syslog, telemetry, fluentd, EKS audit logs, Grafana, Prometheus |
 | `network` | VPC, subnets, CIDR, routing, NLB, DNS resolver |
@@ -613,7 +701,7 @@ Set rack parameters
 
 | Flag | Short | Description |
 |------|-------|-------------|
-| `--force` | `-f` | Override the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type`, and restricted instance metadata guards |
+| `--force` | `-f` | Override the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type`, restricted instance metadata and in-use guards, and the `k8s_version_pin` comparison with the running Rack |
 
 ### Examples
 ```bash
@@ -631,7 +719,7 @@ The CLI validates parameters before sending them to the Rack. This catches commo
          Did you mean 'node_type'?
          Run 'sudo convox update' to get the latest parameter support, or use --force to override.
   ```
-- **Install-only parameters** (`high_availability`, `private`, `cidr`, `vpc_id`, `region`, `availability_zones`, subnet IDs) cannot be changed after rack creation.
+- **Install-only parameters** (`high_availability`, `private`, `cidr`, `vpc_id`, `internet_gateway_id`, `region`, `availability_zones`, subnet IDs, and the DigitalOcean credentials `access_id`, `secret_key` and `token`) cannot be changed after rack creation. The CLI answers `param '<name>' can only be set during rack installation`.
 - **Managed parameters** (`image`, `release`, `k8s_version`, addon versions) are set automatically by `convox rack update` and cannot be modified directly.
 - **Empty values** are rejected for parameters that require explicit values. Parameters that support clearing (labels, taints, schedules, credentials) accept empty strings.
 - **Type validation** is enforced for specific parameters (e.g., `karpenter_auth_mode` must be `true` or `false`, `node_capacity_type` must be `on_demand`, `spot`, or `mixed`).
@@ -660,6 +748,11 @@ The CLI validates parameters before sending them to the Rack. This catches commo
 - **Elasticsearch volume size** is checked as of 3.25.11. On GCP, Azure, DigitalOcean and metal Racks, [`elasticsearch_disk`](/configuration/rack-parameters/gcp/elasticsearch_disk) must be a whole number of Gi of at least `5Gi`, and a value below the one currently set is refused because the volumes cannot shrink:
   ```text
   ERROR: param 'elasticsearch_disk' cannot be below the current 10Gi: the volumes can grow but not shrink (use --force to set it anyway)
+  ```
+- **EKS control-plane subnets** are checked on AWS as of 3.25.11. Setting [`eks_control_plane_private_subnets`](/configuration/rack-parameters/aws/eks_control_plane_private_subnets) to `true` is refused on a Rack that does not have at least 2 private subnets. `--force` skips the check, and the update then fails at planning:
+  ```text
+  ERROR: eks_control_plane_private_subnets requires at least 2 private subnets in different availability zones, and private_subnets_ids has 1
+  ERROR: eks_control_plane_private_subnets requires private subnets, and this rack was installed with private=false
   ```
 - **Syslog endpoints** are checked by CLI 3.25.12 or later. Each comma-separated entry of [`syslog`](/configuration/rack-parameters/aws/syslog) must be `tcp://`, `tcp+tls://` or `udp://`, then a host and an optional port:
   ```text
@@ -731,12 +824,87 @@ The CLI validates parameters before sending them to the Rack. This catches commo
   ERROR: webhook_signing_key: key #1 is too short (12 chars = 6 bytes); minimum is 32 bytes (64 hex chars). Generate with: openssl rand -hex 32
   ```
   Only the value in the command is checked, so setting a valid key replaces a stored key that fails the check.
+- **HTTP scale to zero** is checked on AWS by CLI 3.26.3 or later. [`keda_http_enable`](/configuration/rack-parameters/aws/keda_http_enable) needs [`keda_enable`](/configuration/rack-parameters/aws/keda_enable), so turning it on without `keda_enable`, or turning `keda_enable` off while it stays on, is refused, also with `--force`:
+  ```text
+  ERROR: keda_http_enable=true requires keda_enable=true. Set both: convox rack params set keda_enable=true keda_http_enable=true
+  ERROR: keda_enable=false also turns off the KEDA HTTP add-on. Set both: convox rack params set keda_enable=false keda_http_enable=false
+  ```
+  On a Rack with `keda_http_enable=true`, setting it to `false`, or changing `router_type` to `contour`, is refused while a Service still uses `scale.autoscale.http`. The error names each Service, and its second line differs for the router change. `--force` skips this check:
+  ```text
+  ERROR: services still use scale.autoscale.http: app1/web, app2/api
+    Without the add-on their hostnames stop answering. Remove the trigger and deploy each app first, or use --force to turn it off anyway
+  ERROR: services still use scale.autoscale.http: app1/web, app2/api
+    The trigger does not work with router_type=contour, which sends requests straight to the service. Remove it and deploy each app first, or use --force to change the router anyway
+  ```
+  When the CLI cannot list the Apps, the change is refused with `could not check which services use scale.autoscale.http: <error>. Use --force to skip the check`. When it cannot list the Services of one App, the error reads `could not check which services of <app> use scale.autoscale.http: <error>. Use --force to skip the check`. See [HTTP Scale to Zero](/configuration/scaling/keda#http-scale-to-zero).
+- **EFS volumes in use** are checked on AWS by CLI 3.26.3 or later, on any Rack version. Setting [`efs_csi_driver_enable`](/configuration/rack-parameters/aws/efs_csi_driver_enable) to `false` is refused while a Service in an App's current Release has an `awsEfs` volume, or a `persistentVolumeClaim` whose `storageClass` starts with `efs-sc`. `--force` skips the check:
+  ```text
+  ERROR: services still have EFS volumes: app1/web, app2/db
+    Turning EFS off deletes the rack's EFS filesystem and everything on it, and running processes hang on every read and write to an EFS volume.
+    Remove each awsEfs volume, and each stateful service whose persistentVolumeClaim is on EFS, and deploy first. Re-run with --force to proceed anyway
+  ```
+  When the CLI cannot read the Apps, or a Release of one, the change is refused with `could not check for EFS volumes: <error>` or `could not check <app> for EFS volumes: <error>`, followed by `Re-run with --force to skip the check`. See [Disabling the Driver](/configuration/rack-parameters/aws/efs_csi_driver_enable#disabling-the-driver).
+- **Kubernetes patch pin** is checked on Azure by CLI 3.26.3 or later. [`k8s_version_pin`](/configuration/rack-parameters/azure/k8s_version_pin) must be a full Kubernetes version, also with `--force`:
+  ```text
+  ERROR: param 'k8s_version_pin' must be a full Kubernetes version, such as 1.36.6
+  ```
+  The CLI then compares the value with the Rack, and `--force` skips these three checks:
+  ```text
+  ERROR: param 'k8s_version_pin' requires rack version 3.26.3 or later, this rack runs 3.26.2
+  ERROR: param 'k8s_version_pin' must be a 1.36 version, this rack runs Kubernetes 1.36.4
+  ERROR: param 'k8s_version_pin' cannot be below 1.36.4, the version this rack runs: AKS does not downgrade a cluster
+  ```
+  When the CLI cannot read the Kubernetes version the Rack runs, it prints `WARNING: could not read the versions this rack runs, k8s_version_pin was not checked against them` and applies the change.
+- **Node OS maintenance window** is checked on Azure by CLI 3.26.3 or later, and `--force` does not skip the check. [`node_os_maintenance_window`](/configuration/rack-parameters/azure/node_os_maintenance_window) must be a day, a start time in UTC and a length in whole hours from `4h` to `24h`:
+  ```text
+  ERROR: param 'node_os_maintenance_window' must be a day, a start time in UTC and a length from 4h to 24h, such as 'Sunday 06:00 4h'
+  ```
+- **Build registry scope** is checked on AWS, GCP, Azure, DigitalOcean and metal Racks by CLI 3.26.3 or later, and `--force` does not skip the check. [`build_registry_scope`](/configuration/rack-parameters/aws/build_registry_scope) accepts `rack` or `app`:
+  ```text
+  ERROR: param 'build_registry_scope' must be 'rack' or 'app'
+  ```
+  Setting it to `app` prints a warning that lists the related parameters that are not set yet, and the change is applied. On an AWS Rack with none of them set:
+  ```text
+  WARNING: build_registry_scope=app covers registry access only. To separate apps further, also set app_rack_url_disable=true pod_imds_block_enabled=true build_imds_block_enabled=true pod_security_standard=baseline pod_security_mode=enforce.
+  ```
+- **Router type and migration** are checked by CLI 3.26.3 or later, and `--force` skips none of the checks. See [Router Checks](#router-checks).
 
-The Console applies the hop limit ranges and the `webhook_signing_key` check to a Console-managed Rack for every CLI version.
+The Console applies the hop limit ranges and the `webhook_signing_key` check to a Console-managed Rack for every CLI version. It also applies the `keda_enable` with `keda_http_enable` check, the `k8s_version_pin`, `node_os_maintenance_window` and `build_registry_scope` value checks and the router checks. The in-use checks and the `k8s_version_pin` comparison with the running Rack run in the CLI only.
 
-Use `--force` to bypass the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type` and restricted instance metadata guards. Install-only, empty-value, and type validators, including the `syslog`, `fluentd_memory`, Hyperdisk, `rotate_api_password`, native multi-architecture build, hop limit range and `webhook_signing_key` checks, cannot be overridden.
+Use `--force` to bypass the unknown-key, managed-parameter, destructive-removal, whitelist-lockout, fast-image-pull throughput, Elasticsearch volume shrink, EKS control-plane subnet, Arm `node_type` and restricted instance metadata guards, the HTTP scale to zero and EFS in-use checks, and the `k8s_version_pin` comparison with the running Rack. Install-only, empty-value, and type validators, including the `syslog`, `fluentd_memory`, Hyperdisk, `rotate_api_password`, native multi-architecture build, hop limit range, `webhook_signing_key`, `keda_enable` with `keda_http_enable`, `k8s_version_pin` format, `node_os_maintenance_window`, `build_registry_scope` and router checks, cannot be overridden.
 
 > The `schedule_rack_scale_down` and `schedule_rack_scale_up` parameters must be set together.
+
+### Router Checks
+
+With CLI 3.26.3 or later, `convox rack params set` checks [`router_type`](/configuration/rack-parameters/aws/router_type) and [`router_migration`](/configuration/rack-parameters/aws/router_migration) before it starts the update:
+
+| Change | Refused with |
+|--------|--------------|
+| A `router_type` the provider does not have | `param 'router_type' must be 'nginx', 'contour' or 'envoy-gateway'` on AWS. `param 'router_type' must be 'nginx' or 'envoy-gateway'` on GCP, Azure and metal |
+| `router_type=envoy-gateway` on DigitalOcean | `param 'router_type' value 'envoy-gateway' is not available on DigitalOcean racks` |
+| A `router_migration` other than the four values | `param 'router_migration' must be 'auto', 'hold', 'force' or 'complete'` |
+| `router_type` from `contour` to `envoy-gateway`, or back | `cannot change router_type from contour to envoy-gateway directly.`, then `Set router_type=nginx first: convox rack params set router_type=nginx` |
+| `router_migration=complete` together with any other parameter | `router_migration=complete must be set on its own: convox rack params set router_migration=complete` |
+| `router_migration=complete` before Envoy Gateway serves all traffic | `router_migration=complete requires Envoy Gateway to serve every router Service.`, then `Run convox rack and wait for Router Type envoy-gateway (nginx standby)` |
+| `router_type=envoy-gateway` on a Rack below 3.26.3 | `router_type=envoy-gateway requires rack version 3.26.3 or later; this rack runs <version>` |
+| Any `router_migration` on a Rack below 3.26.3 | `router_migration requires rack version 3.26.3 or later; this rack runs <version>` |
+| The CLI cannot reach the Rack for the three checks above | `could not read the rack to check router_type=envoy-gateway: <error>`, or the same with `router_migration` |
+
+It prints these lines on stderr, and the change is applied:
+
+| When | Line |
+|------|------|
+| `router_type=envoy-gateway` is set on a Rack that is not on it yet | `NOTICE: Envoy Gateway installs beside nginx, and traffic moves to it once every route is ready. Run convox rack to follow progress` |
+| The same, with `router_migration=hold` in the same call | `NOTICE: Envoy Gateway installs beside nginx. Traffic stays on nginx while router_migration=hold. Run convox rack to follow progress` |
+| `router_type` changes while a `router_migration` other than `auto` is stored, and the call does not set `router_migration` | `NOTICE: router_migration was <value>, set to auto for this router_type change` |
+| Any call while `router_type=envoy-gateway` and `nginx_additional_config` is set | `WARNING: nginx_additional_config is not applied by envoy-gateway. Traffic does not switch while it is set, unless router_migration=force` |
+| Any call while `router_type=envoy-gateway` and `ssl_ciphers` names a cipher Envoy Gateway does not support | `WARNING: ssl_ciphers not supported by envoy-gateway are left out: <names>. Traffic does not switch while any of them is set, unless router_migration=force` |
+| `proxy_protocol` changes while `router_type=envoy-gateway` | `WARNING: Changing proxy_protocol while router_type=envoy-gateway interrupts new connections briefly: the load balancer and Envoy Gateway apply it at different moments. Plan this change during a maintenance window.` |
+| `router_type` changes to or from `contour` | `WARNING: Changing router_type requires redeploying all apps.`, then `Apps will lose connectivity until their next deployment.` A change between `nginx` and `envoy-gateway` does not print it |
+| An update finds a stored `router_migration=complete` while the Rack API does not answer or Envoy Gateway does not serve all traffic yet. Also printed by `convox rack update` and `convox rack install` | `NOTICE: router_migration=complete was applied as auto: <reason>. nginx stays installed; set router_migration=complete again once convox rack shows Router Type envoy-gateway (nginx standby)` |
+
+See [Moving to Envoy Gateway](/configuration/ingress-router#moving-to-envoy-gateway) for the steps these checks belong to.
 
 ## rack releases
 
@@ -832,7 +1000,8 @@ Output a Kubernetes configuration file for connecting to the underlying cluster
 ```
 ## rack mv
 
-Transfer the management of a Rack from an individual user to an organization or vice versa.
+Transfer the management of a Rack from an individual user to an organization or vice versa. `convox rack mv <name> <org>/<name>` moves a Rack that is managed from this machine into a Console organization, and `convox rack mv <org>/<name> <name>` moves it back, with its Terraform state.
+
 > note: rack name should be same
 
 ### Usage
@@ -847,6 +1016,31 @@ Transfer the management of a Rack from an individual user to an organization or 
     $ convox rack mv acme/dev dev
     moving rack acme/dev to dev... OK
 ```
+
+After a move into the Console, attach a runtime integration to the Rack. The Console cannot update the Rack until one is attached. See [Attach a Runtime Integration](/management/import-rack#attach-a-runtime-integration).
+
+### Requirements
+
+| Move | Needs |
+|------|-------|
+| Into the Console | `write` access to all Racks in the organization |
+| Out of the Console | Write access to the Rack in the Console. No Workflows attached to the Rack. The Rack is not installing, updating or uninstalling. No Rack named `<name>` on this machine yet. Terraform installed on this machine (`terraform required` otherwise) |
+| Either direction | The same Rack name on both sides |
+
+The command can refuse a move with these errors. The checks marked CLI 3.26.3 need CLI version 3.26.3 or later (`sudo convox update`), on any Rack version:
+
+| Error | When |
+|-------|------|
+| `rack name must remain same` | The Rack name in `<from>` and `<to>` differs |
+| `no such organization: <org>` | Into the Console: you are not a member of an organization with that name |
+| `rack name taken: <name>` | Into the Console: the organization already has a Rack with that name |
+| `rack <from> has dependencies and can not be moved` | The Rack has Workflows attached in the Console. Remove them first |
+| `state is locked for rack: <org>/<name> reason: rack is updating` | The Rack is updating in the Console. The reason reads `rack is installing` or `rack is uninstalling` in those states |
+| `rack <from> has no terraform state to move; a rack in the Console must be a V3 rack you have write access to` | You have read access only, the Rack is a V2 Rack, it was added to the Console by host and password, or its install failed before it had a state. Nothing is created (CLI 3.26.3) |
+| `rack name in use: <name>` | A Rack of that name already exists on this machine. With CLI 3.26.3 or later the existing Rack is kept as it is |
+| `rack <to> was created but <from> could not be removed: <cause>` | The Rack now exists on both sides, and both point at the same infrastructure. Remove one of them before you update the Rack from either side (CLI 3.26.3) |
+
+See [Import a Rack into Console](/management/import-rack) and [Console Rack Management](/management/console-rack-management) for the steps around a move.
 
 ## See Also
 

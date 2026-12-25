@@ -191,6 +191,8 @@ Dry-run an auto-shutdown plan without modifying the app. Use it to rehearse whic
     Status: SIMULATION COMPLETE. No changes made.
 ```
 
+From Rack version 3.26.3, `shutdown_grace_period` is the longest [`termination.grace`](/reference/primitives/app/service#termination) among the Services that would stop, as they are deployed, and `0s` when none would. The `budget.shutdownGracePeriod` key in `convox.yml` has no effect. Against a Rack older than 3.26.3 the line shows that key's value, or `5m0s` when the key is not set, with any CLI version.
+
 ## budget dismiss-recovery
 
 Dismiss the RECOVERED banner that displays after the accumulator detects an auto-shutdown recovery, which happens when every service the shutdown stopped has been scaled back up by hand. Equivalent to clicking "Dismiss" in the Console banner. Without a dismiss, the banner clears at the next one or two accumulator ticks (10 to 20 minutes). A `convox budget reset` restores the services without showing a banner.

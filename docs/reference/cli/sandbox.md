@@ -23,13 +23,7 @@ Each command takes the sandbox's ID or its name.
 
 The CLI keeps one ed25519 key pair, `sandbox-ssh/id_ed25519`, in its settings directory, and creates it with `ssh-keygen` the first time a command runs. Each command sends the public key to the Console, which installs it in the sandbox. The same `sandbox-ssh` directory holds the sandboxes' host keys (`known_hosts`) and one access token file per sandbox (`token-<sandbox-id>`).
 
-| OS | Settings directory |
-|----|--------------------|
-| Linux | `~/.config/convox`, or `$XDG_CONFIG_HOME/convox` |
-| macOS | `~/Library/Preferences/convox` |
-| Windows | `%LOCALAPPDATA%\convox` |
-
-`CONVOX_CONFIG` replaces the settings directory on every OS.
+The settings directory is `~/.config/convox` on Linux, `~/Library/Preferences/convox` on macOS and `%LOCALAPPDATA%\convox` on Windows, and `CONVOX_CONFIG` replaces it. See [Where the Login Is Saved](/reference/cli/login#where-the-login-is-saved).
 
 ## Console Address
 

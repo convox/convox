@@ -253,7 +253,7 @@ $ convox services -a myapp
 
 Test against the Convox-assigned service hostname shown by `convox services`.
 
-7. **Cut over DNS last.** Keep the Render service running, attach your custom domain to the Convox service with the `domain` attribute, then move your DNS record to the Convox load balancer. Once traffic has drained from Render and you have confirmed the Convox app is serving production traffic, decommission the Render service. Doing the DNS change last keeps a working rollback target during the cutover.
+7. **Cut over DNS last.** Keep the Render service running, attach your custom domain to the Convox service with the `domain` attribute, then move your DNS record to the Convox load balancer. Once traffic has drained from Render and you have checked that the Convox app is serving production traffic, decommission the Render service. Doing the DNS change last keeps a working rollback target during the cutover.
 
 ## Gotchas
 

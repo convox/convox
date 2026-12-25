@@ -41,8 +41,8 @@ services:
 
 Convox offers several ways to set the size of a service. Start here to pick the right one, then jump to the matching section below.
 
-- **`scale.autoscale` (recommended):** Preconfigured KEDA-based triggers for CPU, memory, GPU utilization, and queue depth, including scale-to-zero. Use this when you want event-driven or utilization-driven autoscaling with minimal configuration. Requires `keda_enable=true` on the rack.
-- **KEDA (raw triggers):** Drop down to raw KEDA ScaleTriggers when you need a scaler outside the four built-in types (SQS, CloudWatch, Datadog, cron, and 60+ other sources). See [KEDA Autoscaling](/configuration/scaling/keda).
+- **`scale.autoscale` (recommended):** Preconfigured KEDA-based triggers for CPU, memory, GPU utilization, queue depth, and HTTP requests, including scale-to-zero. Use this when you want event-driven or utilization-driven autoscaling with minimal configuration. Requires `keda_enable=true` on the Rack.
+- **KEDA (raw triggers):** Drop down to raw KEDA ScaleTriggers when you need a scaler outside the built-in types (SQS, CloudWatch, Datadog, cron, and 60+ other sources). See [KEDA Autoscaling](/configuration/scaling/keda).
 - **Manual replica counts:** Set a fixed `count` and adjust it by hand with `convox scale`. Use this when traffic is steady or predictable and you do not want automatic adjustment.
 - **Horizontal Autoscaling (HPA), legacy:** The `scale.targets` block uses native Kubernetes HPA and does not require KEDA. Prefer `scale.autoscale` for new services; use `scale.targets` if you cannot enable KEDA on the rack.
 
@@ -50,9 +50,9 @@ Convox offers several ways to set the size of a service. Start here to pick the 
 
 ## Event-Driven Autoscaling (scale.autoscale)
 
-The `scale.autoscale` block provides preconfigured KEDA-based autoscaling triggers with minimal configuration. Instead of writing raw KEDA trigger definitions, you specify a trigger type and a threshold value. Convox handles the KEDA ScaledObject configuration, Prometheus queries, and activation thresholds automatically.
+The `scale.autoscale` block provides preconfigured KEDA-based autoscaling triggers. Instead of writing raw KEDA trigger definitions, you specify a trigger type and a threshold or target value. Convox handles the KEDA ScaledObject configuration, Prometheus queries, and activation thresholds automatically.
 
-> Requires `keda_enable=true` on the rack. See [keda_enable](/configuration/rack-parameters/aws/keda_enable).
+> Requires `keda_enable=true` on the Rack. See [keda_enable](/configuration/rack-parameters/aws/keda_enable). The `http` trigger also requires [keda_http_enable](/configuration/rack-parameters/aws/keda_http_enable) set to `true`.
 
 ### Available Triggers
 
@@ -62,6 +62,7 @@ The `scale.autoscale` block provides preconfigured KEDA-based autoscaling trigge
 | `memory` | Memory utilization % | Cache-heavy services, data processing |
 | `gpuUtilization` | GPU utilization % via DCGM | ML inference, GPU-accelerated workloads |
 | `queueDepth` | Prometheus metric value | Inference request queues, job queues |
+| `http` | HTTP requests in progress, or requests per second, per Process | Web services that scale on traffic or stop when idle. From Rack version 3.26.3 |
 
 ### CPU Autoscaling
 
@@ -88,14 +89,17 @@ A Service with `min: 0` scales to zero while every trigger is inactive, and need
 |----------------------|-------|
 | `cpu` or `memory` only, or `custom` triggers of type `cpu` or `memory` only | Refused |
 | `queueDepth`, `gpuUtilization`, or a `custom` trigger other than `cpu`, `memory` or `cron`, such as `prometheus` or `aws-sqs-queue` | Accepted |
+| `http`, alone or with `cpu` or `memory` | Accepted from Rack version 3.26.3 |
 | A `cron` trigger in `custom`, alone or with `cpu` or `memory` | Accepted from Rack version 3.26.2 |
 | `cpu` or `memory`, with a `scale.keda.triggers` entry other than cpu or memory | Accepted from Rack version 3.26.2 |
 
 `cpu` and `memory` can be combined with a trigger that wakes the Service, never used alone. A refused Service fails the Build with:
 
 ```text
-service worker: scale.min: 0 combined with only always-active autoscale triggers (cpu/memory) will never scale to zero; add scale.autoscale.queueDepth, scale.autoscale.gpuUtilization, or a scale.autoscale.custom[] trigger such as prometheus or cron, or raise scale.min to 1
+service worker: scale.min: 0 combined with only always-active autoscale triggers (cpu/memory) will never scale to zero; add scale.autoscale.http, scale.autoscale.queueDepth, scale.autoscale.gpuUtilization, or a scale.autoscale.custom[] trigger such as prometheus or cron, or raise scale.min to 1
 ```
+
+A Rack before 3.26.3 prints the same error without `scale.autoscale.http, ` in the list.
 
 The [GPU Inference](#gpu-inference-autoscaling) and [Queue Depth](#queue-depth-autoscaling) examples below scale to zero. To run a Service only during business hours, use a `cron` trigger, from Rack version 3.26.2:
 
@@ -121,9 +125,11 @@ Inside the window the cron trigger asks for `desiredReplicas`; with `cpu` or `me
 
 The Build check runs on the Rack, and also in the CLI for `convox build --external`, `convox deploy --external` and `convox start`. Those commands need CLI version 3.26.2 or later (`sudo convox update`) for the `cron` and `scale.keda.triggers` cases above; an older CLI still refuses them. A Rack before 3.26.2 refuses them at Build, and downgrading below 3.26.2 refuses the next Build of a Service that uses them while its running Release keeps running.
 
-Scaling on any of these triggers needs KEDA (`keda_enable=true`, AWS). Without it, nothing wakes a Service at `min: 0`.
+For the `http` trigger and its checks, the same commands need CLI version 3.26.3 or later. A Rack before 3.26.3 does not read the `http` key. See [Other Providers and Older Racks](/configuration/scaling/keda#other-providers-and-older-racks) and [Downgrading Below 3.26.3](/configuration/scaling/keda#downgrading-below-3263).
 
-Services at zero replicas show a `COLD` status indicator in `convox scale` output. The first request or trigger activation incurs a cold-start delay while a replica provisions. A Service paused with `convox scale <service> --count 0` shows `paused` instead, is not reported as cold, and stays at zero whatever its triggers report. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
+Scaling on any of these triggers needs KEDA (`keda_enable=true`, AWS). Without it, nothing wakes a Service at `min: 0`. The `http` trigger also needs the KEDA HTTP Add-on (`keda_http_enable=true`), and a Release that has the trigger is refused at promote on a Rack without it, where the other triggers are ignored.
+
+Services at zero replicas show a `COLD` status indicator in `convox scale` output. The first trigger activation incurs a cold-start delay while a replica provisions. A request starts a Service at zero only when the Service has the `http` trigger; see [HTTP Request Autoscaling](#http-request-autoscaling). A Service paused with `convox scale <service> --count 0` shows `paused` instead, is not reported as cold, and stays at zero whatever its triggers report. See [Pausing a KEDA Service](/configuration/scaling/keda#pausing-a-keda-service).
 
 ### GPU Inference Autoscaling
 
@@ -164,6 +170,26 @@ services:
           metricName: vllm:num_requests_waiting
 ```
 
+### HTTP Request Autoscaling
+
+From Rack version 3.26.3, on an AWS Rack with `keda_enable=true` and `keda_http_enable=true`, the `http` trigger scales a Service on its HTTP requests. With `min: 0` the Service stops when it gets no requests and starts again on the next one, which waits until a Process is ready:
+
+```yaml
+services:
+  web:
+    build: .
+    port: 3000
+    scale:
+      min: 0
+      max: 5
+      autoscale:
+        cooldownPeriod: 600
+        http:
+          concurrency: 10
+```
+
+`concurrency` is the target number of requests in progress per Process, and `requestRate` the target number of requests per second per Process. Set at least one. The KEDA HTTP Add-on behind the trigger is in beta upstream. See [HTTP Scale to Zero](/configuration/scaling/keda#http-scale-to-zero) for cold starts, which requests start a Service, the limits, and the Build and promote checks.
+
 ### Combined Triggers
 
 Multiple triggers can be combined. KEDA scales to whichever trigger demands the most replicas:
@@ -198,7 +224,8 @@ services:
 | **memory** | map | | Memory utilization trigger. Sub-key: `threshold` (1-100, percent) |
 | **gpuUtilization** | map | | GPU utilization trigger via Prometheus/DCGM. Sub-keys: `threshold` (1-100), optional `metricName`, `prometheusUrl`, `query` |
 | **queueDepth** | map | | Queue depth trigger via Prometheus. Sub-keys: `threshold` (> 0), optional `metricName` (default: `vllm:num_requests_waiting`), `prometheusUrl`, `query` |
-| **custom** | list | | Raw KEDA ScaleTriggers for advanced use cases beyond the four built-in types. A `cron` trigger here can scale a Service to zero outside its window; see [Scale to Zero](#scale-to-zero) |
+| **http** | map | | HTTP request trigger, from Rack version 3.26.3. Sub-keys: `concurrency` and `requestRate` (1 to 2147483647), at least one. Also requires `keda_http_enable=true`. See [HTTP Scale to Zero](/configuration/scaling/keda#http-scale-to-zero) |
+| **custom** | list | | Raw KEDA ScaleTriggers for advanced use cases beyond the built-in types. A `cron` trigger here can scale a Service to zero outside its window; see [Scale to Zero](#scale-to-zero) |
 | **cooldownPeriod** | number | 300 | Seconds to wait after the last trigger activation before scaling to zero, or to `idleReplicaCount`. No effect when `min` is 1 or more and `idleReplicaCount` is not set |
 | **pollingInterval** | number | 30 | Seconds between trigger checks |
 
@@ -374,6 +401,8 @@ From Rack version 3.26.1, a Rack with [`high_availability=false`](/configuration
 | Azure | `ingress-nginx`, `api` |
 | DigitalOcean | `ingress-nginx`, `api`, `resolver` |
 
+From Rack version 3.26.3, on a `high_availability=false` Rack with [`router_type=envoy-gateway`](/configuration/rack-parameters/aws/router_type), each Envoy Gateway proxy Deployment has a PDB of the same kind. `kubectl get pdb -A` lists it under the Deployment's name, which starts with `envoy-`. The `ingress-nginx` PDBs go when `router_migration=complete` removes the nginx router.
+
 ### Disabling PDB for a Service
 
 Convox creates a PodDisruptionBudget for each service by default. To opt a specific service out, add the `convox.com/pdb-disabled=true` annotation:
@@ -502,6 +531,7 @@ The [`spreadAcrossZones`](/reference/primitives/app/service#spreadacrosszones) S
 - [convox.yml](/configuration/convox-yml) for configuring scale defaults
 - [VPA](/configuration/scaling/vpa) for automatic resource right-sizing
 - [KEDA Autoscaling](/configuration/scaling/keda) for event-driven autoscaling
+- [HTTP Scale to Zero](/configuration/scaling/keda#http-scale-to-zero) for scaling a Service on its HTTP requests (AWS only)
 - [Datadog Metrics](/configuration/scaling/datadog-metrics) for Datadog-based autoscaling
 - [Karpenter](/configuration/scaling/karpenter) for pod-level node provisioning as an alternative to Cluster Autoscaler (AWS only)
 - [Console Autoscale Triggers](/console/autoscale-triggers)

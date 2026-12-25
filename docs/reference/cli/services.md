@@ -19,11 +19,19 @@ List services for an app
 ### Examples
 ```bash
     $ convox services
-    SERVICE  DOMAIN                                PORTS
-    web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000
+    SERVICE  DOMAIN                               PORTS     SCALE  AUTOSCALE
+    api      api.myapp.0a1b2c3d4e5f.convox.cloud  443:8080  2-10   cpu>70
+    web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000  1      -
 ```
 
-While the app's budget breaker is tripped or an auto-shutdown is armed or has fired, `convox services` adds a `BUDGET` column showing the per-service sub-state (`armed-Nm`, `at-cap-keda`, `at-cap-auto`, `at-cap`), and `-` for a Service without one, with CLI version 3.26.1 or later (`sudo convox update`). See [What you see when a cap is hit](/management/budget-caps#what-you-see-when-a-cap-is-hit) for the value reference and recovery flows.
+The columns after `PORTS` appear only when at least one Service has a value for them:
+
+| Column | Shown when | Value |
+|--------|------------|-------|
+| `SCALE` | The Rack and the CLI are at version 3.24.6 or later | The Service's `scale.count`: one number, or `min-max` for a range. For an autoscaled Service, the bounds in effect, including ones set with `convox scale --min` and `--max` |
+| `AUTOSCALE` | A Service has autoscaling turned on | The triggers and their thresholds, such as `cpu>70` or `gpu-util>70 queue>5`, and `-` for a Service without autoscaling. A [`scale.autoscale.http`](/configuration/scaling/keda#http-scale-to-zero) trigger shows as `http-concurrency>10` and `http-rate>50`, with CLI version 3.26.3 or later |
+| `COLD` | A Service with a minimum count of 0 is running no Processes and is not paused | `yes` for that Service, `-` for the others |
+| `BUDGET` | The App's budget breaker is tripped, or an auto-shutdown is armed or has fired, with CLI version 3.26.1 or later (`sudo convox update`) | The per-service sub-state (`armed-Nm`, `at-cap-keda`, `at-cap-auto`, `at-cap`), and `-` for a Service without one. See [What you see when a cap is hit](/management/budget-caps#what-you-see-when-a-cap-is-hit) for the value reference and recovery flows |
 
 ## services restart
 

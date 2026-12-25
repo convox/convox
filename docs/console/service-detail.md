@@ -1,6 +1,6 @@
 ---
 title: "Service Detail"
-description: "The Service detail page shows a single Service within an App, including resource allocation, scaling, environment variables, GPU telemetry, logs, events, and cost."
+description: "The Service detail page shows one Service of an App: resource allocation, scaling, environment variables, GPU telemetry, logs, events, and cost."
 slug: service-detail
 url: /console/service-detail
 ---
@@ -10,9 +10,9 @@ The Service detail page shows a single Service within an App, including resource
 
 ## Navigating to the Service Detail Page
 
-From the Console sidebar, select an App under a Rack. On the App page, click any Service name in the Services list to open its detail view.
+Open **Racks** in the Console sidebar, select the Rack, and select the App on its **Apps** page. On the App's **Services** page, click any Service name to open its detail view.
 
-The URL follows the pattern: `/<org>/<rack>/<app>/services/<service-name>`.
+The URL follows the pattern: `/organizations/<org>/racks/<rack-id>/apps/<app>/services/<service>`.
 
 ## Header
 
@@ -56,6 +56,8 @@ A table of events scoped to this Service, including deploys, restarts, scale cha
 
 Displays the Service scaling configuration and provides controls to change it.
 
+![The Scaling tab with the replica bounds and the Autoscale Settings card](/images/documentation/console/service-detail/scaling.png)
+
 **Bounds card** shows min replicas, max replicas, and current replica count. A cold-start badge appears when the Service can scale to zero.
 
 **Autoscale settings** shows the current autoscale state:
@@ -68,6 +70,14 @@ Displays the Service scaling configuration and provides controls to change it.
 
 A trigger table displays thresholds for CPU, memory, GPU utilization, and inference queue depth. When an override is active, click the pencil icon on a threshold cell to edit the value inline.
 
+**KEDA card** shows whether KEDA is enabled on the Rack, with an Enabled or Disabled badge. KEDA enables GPU utilization, inference queue depth, custom Prometheus, and message-queue autoscale triggers. CPU and memory autoscaling works without KEDA. Expand the card for the CLI command that turns KEDA on or off:
+
+```bash
+$ convox rack params set keda_enable=true -r <rack-name>
+```
+
+The card also holds expandable `convox.yml` examples for classic autoscale (CPU and memory targets, no KEDA required), KEDA-based autoscale, and a direct KEDA scaler. The card needs Rack version 3.24.6 or later. See [KEDA Autoscaling](/configuration/scaling/keda).
+
 **Actions card** provides two scale modes:
 
 - **Fixed count:** Set a single replica count.
@@ -77,9 +87,9 @@ Both modes include a confirmation dialog for high-risk changes (scaling to 0 or 
 
 **Enable / Override / Disable autoscale** buttons manage Console-driven autoscale overrides. See [Autoscale Triggers](/console/autoscale-triggers) for details.
 
-### Environment
+### Env
 
-Displays per-Service environment variable overrides defined in `convox.yml` under the `services.<name>.environment` block. Values matching sensitive key patterns (TOKEN, KEY, SECRET, PASSWORD) are masked by default with a reveal toggle.
+Displays per-Service environment variable overrides defined in `convox.yml` under the `services.<name>.environment` block. Values of keys that contain `TOKEN`, `KEY`, `SECRET`, `PASSWORD` or `CREDENTIAL` are masked by default with a reveal toggle. App-wide variables are on the App's **Environment** page.
 
 This panel requires Rack version 3.24.6 or later.
 

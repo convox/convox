@@ -23,7 +23,7 @@ Create and promote a build
 | `--description` | `-d` | string | Description for the build |
 | `--development` | | bool | Build in development mode |
 | `--external` | | bool | Use external build |
-| `--force` | | bool | Promote without waiting for the app to be ready; also reduces the environment drop guard message to a one-line notice and bypasses the guard when `CONVOX_ENV_DROP_GUARD=strict` |
+| `--force` | | bool | Promote without waiting for the app to be ready, and skip the promote checks listed under [Forced Promotes](/reference/cli/releases#forced-promotes); also reduces the environment drop guard message to a one-line notice and bypasses the guard when `CONVOX_ENV_DROP_GUARD=strict` |
 | `--id` | | bool | Print only the Release ID on stdout; progress goes to stderr |
 | `--manifest` | `-m` | string | Path to an alternate manifest file, relative to the source directory. A leading `/` also resolves inside the source directory. From Rack version 3.25.14 a path outside the source directory fails with `invalid manifest: <path>`; `--external` builds are not checked |
 | `--no-cache` | | bool | Build without the layer cache. Requires rack version 3.25.11+; earlier racks build with the cache. With `--external` it applies to the local build on any rack version. See [Building Without the Cache](/reference/cli/build#building-without-the-cache) |
@@ -84,7 +84,7 @@ The `--external` flag runs the Docker build locally instead of uploading the sou
     $ convox deploy --external -a myapp
 ```
 
-On GCP, external builds require Rack version 3.25.12 or later; the CLI version does not matter. See [build: External Builds](/reference/cli/build#external-builds) for the flow, requirements, and example output.
+On GCP, external builds require Rack version 3.25.12 or later; the CLI version does not matter. On a Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app`, external deploys of different Apps that run at the same time on one machine each need their own `DOCKER_CONFIG` directory. See [build: External Builds](/reference/cli/build#external-builds) for the flow, requirements, and example output.
 
 ### Failure Messages
 

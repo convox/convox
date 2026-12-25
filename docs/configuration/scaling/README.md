@@ -12,7 +12,7 @@ Convox provides several approaches to scaling your services, from simple manual 
 
 Configure horizontal scaling with preconfigured triggers or manual replica counts.
 
-The simplest path to autoscaling is the `scale.autoscale` block, which provides preconfigured KEDA-based triggers for CPU, memory, GPU utilization, and queue depth with just a threshold value:
+The simplest path to autoscaling is the `scale.autoscale` block, which provides preconfigured KEDA-based triggers for CPU, memory, GPU utilization, queue depth, and HTTP requests, each set with one threshold or target value:
 
 ```yaml
 services:
@@ -25,9 +25,9 @@ services:
           threshold: 70
 ```
 
-This scales the service between 2 and 10 replicas, targeting 70% CPU utilization. A Service can scale to zero with `min: 0` when one of its triggers reads a signal from outside its pods, such as `queueDepth` or a `cron` schedule; CPU and memory triggers alone cannot wake it ([Scale to Zero](/configuration/scaling/autoscaling#scale-to-zero)). See [Autoscaling](/configuration/scaling/autoscaling) for the full trigger reference and examples, or [Observing Cluster Autoscaler Scale-Ups](/configuration/scaling/autoscaling#observing-cluster-autoscaler-scale-ups) for how the default Cluster Autoscaler picks a per-zone node group and how to see where it added nodes.
+This scales the Service between 2 and 10 replicas, targeting 70% CPU utilization. A Service can scale to zero with `min: 0` when one of its triggers reads a signal from outside its pods, such as `queueDepth` or a `cron` schedule; CPU and memory triggers alone cannot wake it ([Scale to Zero](/configuration/scaling/autoscaling#scale-to-zero)). From Rack version 3.26.3, the `http` trigger stops a web Service that gets no requests and starts it again on the next one ([HTTP Scale to Zero](/configuration/scaling/keda#http-scale-to-zero)). See [Autoscaling](/configuration/scaling/autoscaling) for the full trigger reference and examples, or [Observing Cluster Autoscaler Scale-Ups](/configuration/scaling/autoscaling#observing-cluster-autoscaler-scale-ups) for how the default Cluster Autoscaler picks a per-zone node group and how to see where it added nodes.
 
-> `scale.autoscale` requires `keda_enable=true` on the rack (AWS only). CPU and memory autoscaling via `scale.targets` works on all providers without KEDA.
+> `scale.autoscale` requires `keda_enable=true` on the Rack (AWS only), and its `http` trigger also requires `keda_http_enable=true`. CPU and memory autoscaling via `scale.targets` works on all providers without KEDA.
 
 ## Vertical Pod Autoscaler (VPA)
 
@@ -38,7 +38,7 @@ See [VPA](/configuration/scaling/vpa) for details.
 
 ## KEDA Autoscaling (Advanced)
 
-For event sources beyond the four built-in `scale.autoscale` triggers (SQS queue depth, cron schedules, Datadog queries, CloudWatch metrics, and 60+ others), use `scale.keda.triggers` with raw KEDA trigger configuration. Supports scale-to-zero.
+For event sources beyond the built-in `scale.autoscale` triggers (SQS queue depth, cron schedules, Datadog queries, CloudWatch metrics, and 60+ others), use `scale.keda.triggers` with raw KEDA trigger configuration. Supports scale-to-zero.
 
 See [KEDA Autoscaling](/configuration/scaling/keda) for details.
 > AWS only

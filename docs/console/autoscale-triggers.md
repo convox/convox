@@ -53,6 +53,8 @@ At least one trigger must be selected to save.
 
 Click **Override autoscale** on a Service with existing `convox.yml` autoscale settings. The dialog pre-populates with the current thresholds from the manifest. Uncheck a trigger to remove it from the override, then click **Save override**.
 
+![The Override autoscale dialog with the replica bounds and the four triggers](/images/documentation/console/autoscale-triggers/override-dialog.png)
+
 ### Edit Thresholds
 
 When an override is active, each threshold cell in the Scaling tab shows a pencil icon. Click to edit the value inline. Changes take effect without re-enabling the full override.
@@ -89,6 +91,8 @@ The Console override covers the four trigger types listed above. Advanced autosc
 
 **Important for `scale.keda.triggers` users:** Enabling a Console override replaces any custom KEDA triggers with the four Console-managed trigger types. Disabling the override restores them, as described in [Disable Override](#disable-override).
 
+**Services with `scale.autoscale.http`:** From Rack version `3.26.3`, an override that includes a GPU utilization or inference queue depth trigger keeps the Service's [`http` trigger](/configuration/scaling/keda#http-scale-to-zero) running beside the override's triggers. While that override is active, a Release that adds, removes or changes `scale.autoscale.http` on the Service is refused at promote with `service <name>: scale.autoscale.http can not change while a triggers override is active. Turn the override off in the Console, then deploy again`. An override with only CPU or memory triggers does not keep the `http` trigger, so the Service does not scale on requests while that override is on.
+
 ## Authorization
 
 Autoscale trigger actions require the Read+Write role on the App, the same permission level as deploy, scale, and environment edits. Each action is recorded in the audit log with the acting user's email.
@@ -99,7 +103,7 @@ Requires Rack version 3.24.6 or later. The Console displays an upgrade-required 
 
 ## Operational Notes
 
-- **Scale to zero:** CPU and memory triggers require `min >= 1`. To enable scale-to-zero, use GPU or queue depth triggers (which require KEDA).
+- **Scale to zero:** CPU and memory triggers require `min >= 1`. To enable scale-to-zero from an override, use GPU or queue depth triggers (which require KEDA). To scale to zero on HTTP traffic, use [`scale.autoscale.http`](/configuration/scaling/keda#http-scale-to-zero) in `convox.yml`.
 - **Threshold propagation:** After editing a threshold, the new value takes effect within 15 to 30 seconds.
 
 ## See Also

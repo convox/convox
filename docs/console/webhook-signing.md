@@ -23,7 +23,7 @@ The key must be lowercase hex, at least 64 hex characters (32 bytes), such as th
 
 From CLI 3.24.6, `convox rack params` masks the value in terminal output; pass `--reveal` to show it. Piped output is not masked, and an older CLI shows the value in full.
 
-In the Console, the Webhook Signing section under Rack > Settings generates the first key, reveals the active keys, and rotates with the same overlap: **Rotate** adds a new key ahead of the current one, and **Finish rotation** keeps the key your receivers use and removes the others. See [Rack Settings](/console/rack-settings#webhook-signing). Revealing the key requires the Admin role; non-admin users see a masked value only (see [Console RBAC](/management/rbac#admin-only-operations)).
+In the Console, the Webhook Signing section on the Rack's **Rack Settings** page generates the first key, reveals the active keys, and rotates with the same overlap: **Rotate** adds a new key ahead of the current one, and **Finish rotation** keeps the key your receivers use and removes the others. See [Rack Settings](/console/rack-settings#webhook-signing). Revealing the key requires the Administrator role; non-admin users see a masked value only (see [Console RBAC](/management/rbac#admin-only-operations)).
 
 ## Key Rotation
 

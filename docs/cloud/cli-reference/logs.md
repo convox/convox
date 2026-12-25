@@ -18,7 +18,7 @@ $ convox cloud logs -a <app> -i <machine> --service <service>
 `--service` is required on a Cloud machine. Without it, the command fails with `logs must specify --service`.
 
 **Options:**
-- `--allow-previous`: Include previous container logs
+- `--allow-previous`: Read the logs of each Process's previous container, the one before its last restart, in place of the current one
 - `--filter`: Has no effect on a Cloud machine, because `--service` is required and `--filter` is ignored with `--service`
 - `--max-log-requests`: Maximum number of concurrent log follow streams (default `20`). Raise it to follow a Service that runs more Processes than that
 - `--no-follow`: Don't stream logs

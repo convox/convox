@@ -38,7 +38,11 @@ Terminate an instance
     Terminating instance... OK
 ```
 
-See [Instance](/reference/primitives/rack/instance#termination-behavior) for details on the drain sequence, PodDisruptionBudget handling, and per-provider cloud VM reclamation.
+`<instance_id>` is the node name from the `ID` column of `convox instances`.
+
+From Rack version `3.26.3`, the command returns after at most 45 seconds. When the drain takes longer it prints `OK` and the Rack finishes the drain: the terminate is complete when the node no longer appears in `convox instances`.
+
+See [Instance](/reference/primitives/rack/instance#termination-behavior) for details on the drain sequence, PodDisruptionBudget handling, long drains, and per-provider cloud VM reclamation.
 
 ## instances keyroll
 

@@ -10,6 +10,8 @@ url: /configuration/rack-parameters/azure/nginx_additional_config
 ## Description
 The `nginx_additional_config` parameter allows you to pass additional key-value configuration pairs to the nginx ingress controller's ConfigMap. This provides fine-grained control over nginx behavior beyond the standard parameters.
 
+The parameter applies to the nginx router. With [`router_type=envoy-gateway`](/configuration/rack-parameters/azure/router_type), Envoy Gateway does not apply it, and while it is set traffic does not move from nginx to Envoy Gateway by itself. See [Envoy Gateway](#envoy-gateway).
+
 ## Default Value
 The default value is an empty string (`""`).
 
@@ -32,7 +34,7 @@ $ convox rack params set nginx_additional_config= -r rackName
 Updating parameters... OK
 ```
 
-A value that contains spaces or semicolons needs shell quoting. For example, from Rack version `3.26.1` the router refuses requests with more than 1000 header lines, and an `http-snippet` raises that limit (see [Ingress Router](/configuration/ingress-router#request-header-limit)):
+A value that contains spaces or semicolons needs shell quoting. For example, from Rack version `3.26.1` the nginx router refuses requests with more than 1000 header lines, and an `http-snippet` raises that limit (see [Ingress Router](/configuration/ingress-router#request-header-limit)):
 ```bash
 $ convox rack params set 'nginx_additional_config=http-snippet=max_headers 2000;' -r rackName
 Updating parameters... OK
@@ -48,7 +50,20 @@ Pairs you provide take precedence over the ConfigMap entries the Rack manages by
 | `proxy-body-size` | `0` | no limit on the request body size |
 | `worker-shutdown-timeout` | `540s` | from Rack version `3.26.1`, how long open connections have to finish after a router pod stops or the router reloads its configuration. A value above `580s` gives no extra time, because the router pod is stopped 600 seconds after it is told to stop. See [Ingress Router](/configuration/ingress-router#open-connections-when-a-router-pod-stops) |
 
+### Envoy Gateway
+
+With `router_type=envoy-gateway` (Rack version `3.26.3` or later), Envoy Gateway applies none of the entries in `nginx_additional_config`, the keys described on this page included. While the parameter is set:
+
+| Where | What you see |
+|:------|:-------------|
+| every `convox rack params set` | `WARNING: nginx_additional_config is not applied by envoy-gateway. Traffic does not switch while it is set, unless router_migration=force` |
+| `convox rack`, under `Router Status` | the blocked item `rack: nginx_additional_config is not applied by envoy-gateway` |
+
+A Rack that has not moved yet keeps its traffic on nginx, where the entries still apply. To move it to Envoy Gateway, clear the parameter, or set [`router_migration=force`](/configuration/rack-parameters/azure/router_migration) to move without the entries. On a Rack that Envoy Gateway already serves, setting the parameter does not return traffic to nginx, and the entries have no effect. See [Ingress Router](/configuration/ingress-router#moving-to-envoy-gateway).
+
 ## See Also
 - [Ingress Router](/configuration/ingress-router)
+- [router_type](/configuration/rack-parameters/azure/router_type)
+- [router_migration](/configuration/rack-parameters/azure/router_migration)
 - [nginx_image](/configuration/rack-parameters/azure/nginx_image)
 - [nginx_additional_config (GCP)](/configuration/rack-parameters/gcp/nginx_additional_config)

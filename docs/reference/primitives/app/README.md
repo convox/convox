@@ -52,7 +52,7 @@ services:
     Generation  3
     Locked      false
     Release     RABCDEFGHI
-    Router      router.0a1b2c3d4e5f.convox.cloud
+    Router      0a1b2c3d4e5f.convox.cloud
 ```
 ### Listing Apps
 ```bash

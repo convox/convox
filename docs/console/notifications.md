@@ -17,7 +17,7 @@ Notification integrations forward events from your Racks and Workflows to your t
 
 ## Configuration
 
-1. Navigate to **Infrastructure > Integrations** in the Console sidebar
+1. Navigate to **Organization > Integrations** in the Console sidebar
 2. Select the **Notification** tab
 3. Click the **+** button and select **Slack** or **Discord**
 4. Complete the OAuth authorization flow
@@ -40,7 +40,7 @@ The following events are forwarded to notification channels:
 
 | Event | Description |
 |-------|-------------|
-| `build:create` | Build started |
+| `build:create` | Build failed. The start of a Build posts no message |
 | `release:create` | Release created |
 | `release:promote` | Release promoted, started, or failed |
 | `release:finish` | Rolling deploy of a Release finished |

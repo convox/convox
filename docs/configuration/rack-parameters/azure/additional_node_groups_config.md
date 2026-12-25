@@ -242,7 +242,12 @@ Updating parameters... OK
 
 ## Kubernetes Version
 
-From Rack version 3.26.0, additional node pools run the Rack's Kubernetes version, the same as the default node pool. A pool upgrades when the Rack updates to a new Kubernetes version, and moves to a newer patch release of that version on the next Rack update or parameter change after AKS publishes it. On earlier Rack versions, a pool stays on the Kubernetes version it was created with.
+From Rack version 3.26.0, additional node pools run the Rack's Kubernetes version, the same as the default node pool, and a pool upgrades when the Rack updates to a new Kubernetes minor version. On earlier Rack versions, a pool stays on the Kubernetes version it was created with.
+
+| Rack version | Kubernetes patch of a pool |
+|--------------|----------------------------|
+| `3.26.0` to `3.26.2` | Moves to a newer patch of the Rack's Kubernetes version on the next Rack update or parameter change after AKS publishes it |
+| `3.26.3` or later | Stays on the patch the Rack runs through Rack updates and parameter changes. A new pool gets the patch the control plane runs. [`k8s_version_pin`](/configuration/rack-parameters/azure/k8s_version_pin) moves the control plane and every pool to a patch you choose |
 
 ## Additional Information
 When using dedicated node pools (with `dedicated: true`), only services with matching node selector labels will be scheduled on those nodes. This provides strong isolation for workloads with specific requirements.

@@ -10,7 +10,7 @@ A Resource is a network-accessible external service such as a database or cache.
 
 - **Containerized**: Runs the resource inside your Rack cluster. Fast to set up, low cost, ideal for development and staging.
 - **AWS Managed (RDS/ElastiCache)**: Provisions a fully managed AWS service. Use for production workloads requiring durability, backups, and high availability.
-- **Convox Cloud Databases**: Managed databases available on [Convox Cloud](/cloud/databases) with simplified configuration and pricing.
+- **Convox Cloud Databases**: Managed databases available on [Convox Cloud](/cloud/databases) with simplified configuration and pricing. They are written as `postgres`, `mysql` or `mariadb` with `provider: aws`. On a Rack, use the `rds-` types: `provider: aws` fails the promote with `resource <name>: provider aws is not supported on this rack`.
 
 ## Resource Definition
 
@@ -25,6 +25,57 @@ services:
     resources:
       - main
 ```
+
+### Resource Names
+
+A Resource name can contain lowercase letters, digits and dashes, and starts with a letter. It cannot end with a dash. The name of an `rds-*` or `elasticache-*` Resource is also limited to 20 characters.
+
+Give each Resource of an App a name that differs from the others in letters, not only in digits. Convox leaves the digits out of a Resource name when it names the Kubernetes objects behind the Resource, so `pg16` becomes `resource-pg`. Two Resources of one App whose names differ only in digits share those objects and get the same URL. The names of the environment variables keep their digits (`PG16_URL`).
+
+| Names in one App | Result from Rack version 3.26.3 |
+|------------------|----------------------------------|
+| `pg14` and `pg16`, or `redis` and `redis2` | A promote that adds either one is refused, and so is the first promote of an App |
+| The same pair, both already in the running Release | Deploys as before, and the Build prints a `WARNING:` that names the pair |
+| `pg14` and `pgnew` | Accepted |
+| One Resource with digits, such as `pg14` | Accepted |
+| `pg-16`, or any name that ends with a dash once its digits are removed | The Build fails with `resource name pg-16 invalid, must not end with a dash after digits are removed` |
+
+On earlier Rack versions the pair deploys without a message.
+
+The refusal comes at promote, before anything is created:
+
+```text
+resources pg14 and pg16 differ only in digits, which are dropped from the names of the objects behind them, so both would get the same URL.
+  If you are adding one of them, give the new one a name that differs in letters. Keep the name of the one already deployed, because renaming it can delete its data.
+  If another app already runs this convox.yml, run "convox resources" on that app first, because renaming or removing either one can delete its data.
+  To go back to a release that already ran both, use "convox releases rollback <release> --force".
+```
+
+| Case | Behavior |
+|------|----------|
+| `convox apps params set`, `convox apps lock`, `convox apps unlock` | Not checked |
+| `--force` on `convox deploy`, `convox releases promote` or `convox releases rollback` | Skips the check |
+| `convox env set --promote` after a refused deploy | Refused too, because it uses the newest Build. Deploy without the pair, or run `convox releases rollback` to the running Release |
+| `convox apps import` of an App that ran a pair | Stops at the promote, after the Build and the environment are imported. Run `convox releases promote <release> --force`, then load each Resource with `convox resources import` |
+| `convox build --external` | The Build `WARNING:` and the `pg-16` error need CLI version 3.26.3. The refusal at promote works with any CLI version |
+
+#### Ending a Pair an App Already Runs
+
+Both URLs of a running pair lead to one of the two Resources. Find out which one is in use, keep it, and remove the other.
+
+| Pair | Which one is in use |
+|------|---------------------|
+| Two RDS Resources, or two ElastiCache Resources | `convox resources` lists both with one URL. The host starts with the name of the one in use (ElastiCache can put `master.` in front) |
+| Two containerized Resources | `convox resources` lists only the one in use |
+| A containerized Resource and an RDS or ElastiCache Resource | The RDS or ElastiCache one |
+| An RDS and an ElastiCache Resource | The ElastiCache one |
+| One or both replaced by an environment variable such as `DB2_URL` | Compare the URL with the variables. The name listed can be the other one |
+
+1. When the Resource that is not in use holds nothing you need, remove it from `convox.yml`. A removed RDS Resource is deleted with a final snapshot, unless it has `deletionProtection` or is a read replica.
+2. Point the old variable at the Resource that stays, for example `- pg14:PG16_URL` in the Service's `resources`. See [Linking to a Custom Environment Variable Name](#linking-to-a-custom-environment-variable-name).
+3. To have two separate databases, add the second one under a name that differs in letters, then move the data with `convox resources export` and `convox resources import`.
+
+> The Resource that is not in use can still hold data: everything written before the other one was added. Removing a containerized Resource deletes its volume, with no snapshot, and `convox resources export` cannot save that data when the other Resource is RDS: it connects to the shared URL, so it exports the RDS database under either name. Renaming does not end a pair either, because a rename removes one Resource and adds an empty one. Two containerized Resources of the same type and version share one volume, and removing either of them keeps the volume and its data.
 
 ## Types
 
@@ -49,7 +100,7 @@ services:
 
 See [AWS RDS Managed Database Resources](#aws-rds-managed-database-resources) and [AWS ElastiCache Redis and Memcached Resources](#aws-elasticache-redis-and-memcached-resources) below for configuration details.
 
-A deploy that adds an AWS managed Resource waits for the instance to become available before it updates the App's Services, which commonly takes 10 to 15 minutes, and the App shows `updating` throughout. An existing Resource that is not available at promote time holds the deploy only for a short lookup. From Rack version `3.25.10`, [`convox apps cancel`](/reference/cli/apps#apps-cancel) works during the wait.
+A deploy that adds an AWS managed Resource waits for the instance to become available before it updates the App's Services, which commonly takes 10 to 15 minutes, and the App shows `updating` throughout. An existing Resource that is not available at promote time holds the deploy only for a short lookup, except an imported ElastiCache cache (`import`), which the promote checks every 30 seconds until it is available. From Rack version `3.25.10`, [`convox apps cancel`](/reference/cli/apps#apps-cancel) works during the wait.
 
 ## Containerized Versions
 
@@ -66,7 +117,50 @@ A containerized Resource runs the upstream Docker Hub image at the tag set in `o
 
 The default applies only when the Resource is created. An existing Resource without `version` keeps the version it runs: updating the Rack does not change it, and removing `version` from an existing Resource keeps the running version instead of moving to the default. Updating a Rack to `3.26.0` restarts no Resource.
 
-To move an existing Resource to a newer version, set `version`. Postgres and PostGIS do not open data written by an older major version (Postgres 16 refuses a 10.x data directory), and MySQL 8.4 does not open data written by 5.7. In those cases, export the data with [`convox resources export`](/reference/cli/resources#resources-export), add a new Resource on the new version, and load the data with [`convox resources import`](/reference/cli/resources#resources-import). MariaDB starts on data written by an older major version and upgrades it in place, after which the older version can no longer open it.
+To move an existing Resource to a newer version, set `version`, in quotes. Postgres and PostGIS do not open data written by an older major version (Postgres 16 refuses a 10.x data directory), and MySQL 8.4 does not open data written by 5.7. In those cases, export the data with [`convox resources export`](/reference/cli/resources#resources-export), add a new Resource on the new version, and load the data with [`convox resources import`](/reference/cli/resources#resources-import). Give the new Resource a name that differs from the existing one in letters, such as `pgnew` beside `pg14`: a second Resource named `pg16` is refused, because the two names differ only in digits (see [Resource Names](#resource-names)). MariaDB starts on data written by an older major version and upgrades it in place, after which the older version can no longer open it.
+
+### Quote the Version
+
+Write `version` in quotes on every Resource, containerized, RDS and ElastiCache: `version: "8.0"`. A quoted version reads the same on every Rack version, for new and for existing Resources. Without quotes, YAML reads a decimal such as `8.0` or `16.10` as a number, which loses its trailing zero.
+
+From Rack version `3.26.3`, a new containerized Resource runs an unquoted decimal as written:
+
+| In `convox.yml` | New Resource before `3.26.3` | New Resource from `3.26.3` |
+|-----------------|------------------------------|----------------------------|
+| `version: 8.0` | `mysql:8` | `mysql:8.0` |
+| `version: 7.0` | `redis:7` | `redis:7.0` |
+| `version: 10.10` | `mariadb:10.1` | `mariadb:10.10` |
+| `version: 16.10` | `postgres:16.1` | `postgres:16.10` |
+| `version: "8.0"`, `8`, `8.4`, `8.0.40`, `16-trixie` | as written | as written |
+
+Updating the Rack restarts no Resource and changes no image. For a Resource that already exists, an unquoted decimal is still read the way earlier Rack versions read it:
+
+| `convox.yml` | Existing Resource |
+|--------------|-------------------|
+| An unquoted decimal, unchanged (`version: 8.0` on a Resource that runs `mysql:8`) | `mysql:8` on every deploy, and the deploy prints the line below |
+| An unquoted decimal, changed (`16.9` to `16.10` on a Resource that runs `postgres:16.9`) | Read as `16.1`, so `postgres:16.1`, with the line. `"16.10"` in quotes runs `postgres:16.10` |
+| The same version in quotes (`version: "8.0"`) | `mysql:8.0` |
+| The shorter version written out (`version: 8`), or any version that is not an unquoted decimal ending in a zero | As written, no line |
+| An unquoted decimal on a Resource that already runs exactly that tag | Stays on it, no line |
+
+A `postgres`, `postgis`, `mysql` or `mariadb` Resource whose Deployment was deleted outside Convox while its volume remained counts as existing.
+
+The line appears in the `convox deploy` output and in the App's logs (`convox logs`):
+
+```text
+system/k8s/state resource db: version 8.0 without quotes is read as 8 for an existing resource, as on earlier rack versions, and runs mysql:8. Write 8 to keep that, or "8.0" in quotes to run mysql:8.0, which must be able to read the existing data
+```
+
+It prints on every promote of an App with such a Resource, `convox apps params set` included. For `redis` and `memcached`, which have no volume, the line ends after the image name. It does not appear on an AWS Rack with [app_cloudwatch_disable](/configuration/rack-parameters/aws/app_cloudwatch_disable) or [cloudwatch_disable](/configuration/rack-parameters/aws/cloudwatch_disable) set to `true`.
+
+| Topic | Behavior |
+|-------|----------|
+| An existing MySQL Resource that runs `mysql:8` | Write `8` or `"8.4"`. Its data has been opened by MySQL 8.4, and `mysql:8.0` does not open it: with `"8.0"` the database is down until the deploy rolls back or is cancelled with `convox apps cancel` |
+| A new App from an existing `convox.yml`, such as a review App | Runs the version as written, which can differ from the image an older App runs from the same file. Write the version the older App runs, such as `8`, to get the same image in both |
+| `rds-*` and `elasticache-*` Resources, and Resources with `provider: aws` | Not changed. An unquoted decimal is still read as a number (`16.10` is `16.1`), for new and existing Resources |
+| Other options | Not changed. `storage: 10.0` is still `10` |
+| `image` | Used as written |
+| Downgrade below `3.26.3` | The next promote reads an unquoted decimal as a number again. A Resource created on `3.26.3` from `version: 8.0` moves from `mysql:8.0` to `mysql:8`, which upgrades its data to MySQL 8.4 for good. One from `version: 16.10` moves to `postgres:16.1`. One from `version: 10.10` gets `mariadb:10.1` and does not start. Quote the version before the downgrade |
 
 On Rack version `3.26.0` or later, a deploy fails with this error when Convox cannot tell which version wrote a `postgres`, `postgis`, `mysql` or `mariadb` Resource's data:
 
@@ -74,7 +168,7 @@ On Rack version `3.26.0` or later, a deploy fails with this error when Convox ca
 resource main has existing data but its running version is unknown, set options.version in convox.yml
 ```
 
-Nothing is applied when this error appears. Set `version` and deploy again:
+Nothing is applied when this error appears. Set `version`, in quotes, and deploy again. These Resources count as existing, so an unquoted `10.10` is read as `10.1`:
 
 | Cause | Set `version` to |
 |-------|------------------|
@@ -174,6 +268,7 @@ Note:
 1. Always include the image tag when specifying a custom image. If no tag is provided, the `latest` tag will be used. Ensure that the specified image has a `latest` tag or provide a specific tag to avoid errors.
 2. The image field takes precedence over the version field. If both are specified, the version field will be ignored.
 3. Removing `image` from a `postgres`, `postgis`, `mysql` or `mariadb` Resource that already has data fails the deploy until `version` is set. See [Containerized Versions](#containerized-versions).
+4. On a Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app` (Rack version 3.26.3 or later), an image in another App's repository of the Rack registry is refused at promote with `resource main: image <image> belongs to another app, which is not allowed while build_registry_scope=app`.
 
 Example:
 
@@ -350,10 +445,10 @@ services:
 ```
 
 **Usage**:
-- Set the `import` option with the `masterUserPassword` before deploying.
+- Set the `import` option before deploying. For an RDS database, also set `masterUserPassword`. For an ElastiCache Redis cache with AUTH enabled, also set `password`.
 - As long as the `import` option is set, the database will act as a passive linked access database.
 - Remove the `import` option and redeploy to manage the database through Convox.
-- While `import` is set, no other configured options will be considered. If `import` is removed, the application will have management control over the RDS database, and the `masterUserPassword` no longer needs to be configured.
+- While `import` is set, no configured options other than these are considered. If `import` is removed, the application will have management control over the RDS database, and the `masterUserPassword` no longer needs to be configured.
 
 You can set the master user password using `convox env set` before deploying:
 
@@ -407,6 +502,8 @@ For detailed configuration options and examples for each type of AWS Elasticache
 - [Redis](/reference/primitives/app/resource/redis)
 - [Memcached](/reference/primitives/app/resource/memcached)
 
+To encrypt connections to an `elasticache-redis` Resource, see [In-Transit Encryption](/reference/primitives/app/resource/redis#in-transit-encryption).
+
 Deleting the App or removing an ElastiCache Resource from `convox.yml` deletes the cache. On Rack version `3.26.1` or later it also deletes the security group and cache subnet group Convox created for it, with the same wait and rules as RDS (see [Advisory](#advisory)). An imported instance is not deleted, and a subnet group named with the `cacheSubnetGroupName` option or a security group supplied with `securityGroupIds` is never deleted. Groups left behind by Racks before `3.26.1` have names starting with `cache-sg-` and `cache-subg-`.
 
 ## Command Line Interface
@@ -458,6 +555,8 @@ Exporting resource data... OK
 $ convox resources import main -f /tmp/db.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL. See [resources import](/reference/cli/resources#resources-import) for the supported types, large dumps and how to check the result of an import.
 
 ## See Also
 

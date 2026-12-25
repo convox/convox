@@ -15,8 +15,10 @@ Cost tracking is gated by the rack parameter `cost_tracking_enable`, default `fa
 Reads still succeed while tracking is off. `convox cost` returns HTTP 200 with the last spend snapshot the Rack stored, so dashboards and scripts that poll the endpoint do not break. The snapshot is empty on a Rack that never tracked and can be non-zero on one that tracked earlier in the month. The CLI prints this notice above its output:
 
 ```text
-Cost tracking is disabled on this rack. Values shown are the most-recent persisted snapshot and may be empty or stale. To enable: convox rack params set cost_tracking_enable=true
+Cost tracking is disabled on this rack. Values shown are the most-recent persisted snapshot and may be empty or stale. To enable on an AWS, Azure or GCP rack: convox rack params set cost_tracking_enable=true
 ```
+
+CLI versions before `3.26.3` end the notice with `To enable: convox rack params set cost_tracking_enable=true`.
 
 In `convox cost --format json` output, `tracking-enabled` is `true` while tracking runs and absent while it is off.
 

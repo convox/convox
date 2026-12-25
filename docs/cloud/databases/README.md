@@ -21,13 +21,13 @@ Convox Cloud supports three database engines:
 
 ## Definition
 
-Cloud Databases are defined in your `convox.yml` using a managed resource type:
+Cloud Databases are defined in your `convox.yml` with `provider: aws`:
 
 ```yaml
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: small
       version: "17.5"
@@ -45,9 +45,12 @@ services:
 | Name | Required | Description |
 |------|----------|-------------|
 | **type** | yes | Database engine: `postgres`, `mysql`, or `mariadb` |
+| **provider** | yes | Must be `aws` for Cloud Databases. Without it, the same `type` runs a containerized database on the machine |
 | **options.class** | no | Database size: `dev`, `small`, `medium`, or `large` (default: `dev`) |
 | **options.version** | no | Database engine version (see supported versions below) |
 | **options.durable** | no | Enable Multi-AZ failover for high availability (default: `false`) |
+
+`class`, `version` and `durable` are the only options a Cloud Database reads. Any other option key is ignored. A value outside the allowed set fails the deploy with `db options <option>: value '<value>' is not allowed`.
 
 ## Database Classes
 
@@ -66,7 +69,7 @@ Linking a database to a [Service](/reference/primitives/app/service) injects env
 resources:
   main:
     type: postgres
-
+    provider: aws
     options:
       class: small
       version: "17.5"
@@ -96,7 +99,7 @@ Enable Multi-AZ deployment for automatic failover and high availability:
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: medium
       version: "17.5"
@@ -117,7 +120,7 @@ When `durable: true` is set:
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: dev
       version: "17.5"
@@ -136,7 +139,7 @@ services:
 resources:
   postgres-main:
     type: postgres
-
+    provider: aws
     options:
       class: medium
       version: "17.5"
@@ -144,14 +147,14 @@ resources:
 
   mysql-legacy:
     type: mysql
-
+    provider: aws
     options:
       class: small
       version: "8.4.6"
 
   mariadb-analytics:
     type: mariadb
-
+    provider: aws
     options:
       class: large
       version: "11.4.8"
@@ -211,6 +214,8 @@ Exporting resource data... OK
 $ convox cloud resources import postgres-main -a myapp -i my-machine --file backup.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL, and running the import twice loads the data twice. See [resources import](/cloud/cli-reference/resources#resources-import).
 
 ## Next Steps
 

@@ -20,11 +20,11 @@ We recommend following the [getting started guide](/getting-started/introduction
 Verify that your production Rack is running with `convox rack`:
 ```bash
 $ convox rack
-Name     production
-Provider aws
-Router   router.production.convox
-Status   running
-Version  3.24.11
+Name      production
+Provider  aws
+Router    router.0a1b2c3d4e5f.convox.cloud
+Status    running
+Version   3.26.3
 ```
 ## Get an example application
 
@@ -55,6 +55,7 @@ This `convox.yml` defines one [Service](/reference/primitives/app/service) named
 First you will need to create an App:
 ```bash
 $ convox apps create nodejs
+Creating nodejs... OK
 ```
 Once this completes, you can deploy the code:
 ```bash
@@ -79,14 +80,14 @@ Starting build... OK
 #9 DONE 1.3s
 ...
 
-Promoting RHQFJKRJNHJ...
+Promoting RBCDEFGHIJ...
 2026-03-18T14:22:13Z system/k8s/atom/app Status: Running => Pending
 2026-03-18T14:22:14Z system/k8s/web-749dd486d8 Created pod: web-749dd486d8-8v4ss
 2026-03-18T14:22:14Z system/k8s/web-749dd486d8-8v4ss Successfully assigned nodejs/web-749dd486d8-8v4ss to production-node-3n6m6
 2026-03-18T14:22:14Z system/k8s/web Scaled up replica set web-749dd486d8 to 1
 2026-03-18T14:22:15Z system/k8s/atom/app Status: Pending => Updating
-2026-03-18T14:22:16Z system/k8s/web-749dd486d8-8v4ss Pulling image "registry.05456db021737ab6.convox.cloud/nodejs:web.BNLGVRXMCAP"
-2026-03-18T14:22:22Z system/k8s/web-749dd486d8-8v4ss Successfully pulled image "registry.05456db021737ab6.convox.cloud/nodejs:web.BNLGVRXMCAP"
+2026-03-18T14:22:16Z system/k8s/web-749dd486d8-8v4ss Pulling image "123456789012.dkr.ecr.us-east-1.amazonaws.com/production/nodejs:web.BABCDEFGHI"
+2026-03-18T14:22:22Z system/k8s/web-749dd486d8-8v4ss Successfully pulled image "123456789012.dkr.ecr.us-east-1.amazonaws.com/production/nodejs:web.BABCDEFGHI"
 2026-03-18T14:22:22Z system/k8s/web-749dd486d8-8v4ss Created container main
 2026-03-18T14:22:22Z system/k8s/web-749dd486d8-8v4ss Started container main
 2026-03-18T14:22:27Z system/k8s/atom/app Status: Updating => Running
@@ -101,8 +102,8 @@ OK
 You can get the URL for your running services with the `convox services` command:
 ```bash
 $ convox services
-SERVICE  DOMAIN                                PORTS
-web      web.nodejs.0a1b2c3d4e5f.convox.cloud  443:3000
+SERVICE  DOMAIN                                PORTS     SCALE
+web      web.nodejs.0a1b2c3d4e5f.convox.cloud  443:3000  1
 ```
 In your browser navigate to the hostname shown for the `web` service. (i.e. `https://web.nodejs.0a1b2c3d4e5f.convox.cloud/`)
 
@@ -129,8 +130,8 @@ Use Ctrl-C to stop following the logs.
 ```bash
 $ convox scale web --count=2
 Scaling web...
-2026-03-18T14:25:00Z system/k8s/web-0123456789-zwxwv Pulling image "registry.05456db021737ab6.convox.cloud/nodejs:web.BNLGVRXMCAP"
-2026-03-18T14:25:03Z system/k8s/web-0123456789-zwxwv Successfully pulled image "registry.05456db021737ab6.convox.cloud/nodejs:web.BNLGVRXMCAP"
+2026-03-18T14:25:00Z system/k8s/web-0123456789-zwxwv Pulling image "123456789012.dkr.ecr.us-east-1.amazonaws.com/production/nodejs:web.BABCDEFGHI"
+2026-03-18T14:25:03Z system/k8s/web-0123456789-zwxwv Successfully pulled image "123456789012.dkr.ecr.us-east-1.amazonaws.com/production/nodejs:web.BABCDEFGHI"
 2026-03-18T14:25:03Z system/k8s/web-0123456789-zwxwv Created container main
 2026-03-18T14:25:03Z system/k8s/web-0123456789-zwxwv Started container main
 OK

@@ -23,7 +23,7 @@ Non-administrators who attempt to reveal a sensitive value receive an access den
 
 The organization administrator gate covers:
 
-- **Revealing `webhook_signing_key` plaintext** in Console > Rack > Settings > Webhook Signing, and changing the key there. Members see a masked value only.
+- **Revealing `webhook_signing_key` plaintext** in the Webhook Signing section of the Rack's [Rack Settings](/console/rack-settings#webhook-signing) page in the Console, and changing the key there. Members see a masked value only.
 - **Setting, clearing or raising the cap of an App budget** in the Console.
 - **Resetting the monitoring and GPU telemetry circuit breakers.**
 - **`convox rack audit`, `convox rack access` and `convox rack access key rotate`** through the Console. Deploy keys are refused.

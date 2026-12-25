@@ -31,9 +31,11 @@ This command installs an internal load balancer within the VPC.
 - The internal load balancer is a Network Load Balancer listening on ports 80 and 443.
 - [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) does not apply to the internal load balancer.
 - Inside the Rack, the Convox resolver answers the hostnames of `internalRouter: true` Services with the internal load balancer's addresses.
+- On a Rack with [`router_type=envoy-gateway`](/configuration/rack-parameters/aws/router_type), a second set of Envoy Gateway proxies serves the internal load balancer. `convox rack ps` lists them as `envoy-gateway-internal` in its `SERVICE` column. The public and the internal router move from nginx to Envoy Gateway separately, each when it is ready. In `convox rack`, the reason the internal router has not moved yet starts with `internal: `, and while only one of them has moved, `Router Type` reads `mixed`, for example `mixed (public envoy-gateway, internal nginx)`. See [Ingress Router](/configuration/ingress-router#moving-to-envoy-gateway).
 
 ## See Also
 - [private](/configuration/rack-parameters/aws/private)
 - [proxy_protocol](/configuration/rack-parameters/aws/proxy_protocol)
+- [Ingress Router](/configuration/ingress-router)
 - [Rack-to-Rack Communication](/configuration/rack-to-rack)
 - [Service](/reference/primitives/app/service)

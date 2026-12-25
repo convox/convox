@@ -14,7 +14,7 @@ A Budget is configured per app and is independent of your `convox.yml` deploy li
 
 Cap-enforcement fields (`monthlyCapUsd`, `alertThresholdPercent`, `atCapAction`, `pricingAdjustment`) are set with `convox budget set` or the Console budget tab. A deploy never overwrites these values.
 
-The auto-shutdown runtime fields (`atCapWebhookUrl`, `notifyBeforeMinutes`, `shutdownGracePeriod`, `recoveryMode`, `shutdownOrder`, `neverAutoShutdown`) are configured in the top-level `budget:` block of `convox.yml` and take effect on the next deploy. See the [convox.yml budget block](/configuration/convox-yml#budget) for the full schema reference.
+The auto-shutdown runtime fields (`atCapWebhookUrl`, `notifyBeforeMinutes`, `recoveryMode`, `shutdownOrder`, `neverAutoShutdown`) are configured in the top-level `budget:` block of `convox.yml` and take effect on the next deploy. See the [convox.yml budget block](/configuration/convox-yml#budget) for the full schema reference.
 
 The field names below are the camelCase names used on this page and in `convox.yml`. The CLI flags and the kebab-case keys in the API and `convox budget show` differ:
 
@@ -33,10 +33,18 @@ The field names below are the camelCase names used on this page and in `convox.y
 | `atCapWebhookUrl` | `string` | (`auto-shutdown` only) Optional label for the receiver your team uses. Convox sends no request to it: it is copied into the `app:budget:auto-shutdown:armed` and `:fired` event payloads as `webhook_url` (scheme and host only) and shown by `convox budget simulate-shutdown`. Optional with `auto-shutdown` from Rack version 3.26.1; earlier Racks fail the build without it. Budget events reach receivers through Rack [webhooks](/configuration/webhooks) and Console integrations. |
 | `pricingAdjustment` | `float` | Multiplier applied to the app's calculated spend (range `0.1-1.5`). Use it to account for a negotiated discount or for instance types not in the standard pricing table. For example `0.7` applies a 30% discount. Defaults to 1.0. |
 | `notifyBeforeMinutes` | `int` | (`auto-shutdown` only) Minutes between the auto-shutdown warning and the actual shutdown, giving you a window to raise the cap or intervene. Defaults to 30. |
-| `shutdownGracePeriod` | `string` | (`auto-shutdown` only) How long services are given to shut down gracefully before being force-stopped (e.g. `30s`). Defaults to `5m`. |
+| `shutdownGracePeriod` | `string` | Accepted but has no effect, on any Rack version. At auto-shutdown each Process gets its Service's [`termination.grace`](/reference/primitives/app/service#termination), 30 seconds by default. The value must still be a duration from `0s` to `1h`. |
 | `recoveryMode` | `string` | (`auto-shutdown` only) `auto-on-reset` (default) or `manual`. `convox budget reset` restores the shut-down services to their previous scale in both modes. With `manual`, a shutdown still active at the month rollover expires: the restore record is dropped and the services stay at zero until you scale them back up yourself. With `auto-on-reset`, the record is kept until a reset. |
 | `shutdownOrder` | `string` | (`auto-shutdown` only) `largest-cost` (default) shuts down the highest-cost services first; `newest` shuts down the most-recently-deployed services first. Every eligible service is scaled to zero in the same tick, so the order only sets the sequence within it. |
 | `neverAutoShutdown` | `[]string` | (`auto-shutdown` only) Service names that should keep running through a cap event (e.g. `["api"]`). Listed services are excluded from the shutdown and continue to consume budget. Agent and stateful services are always excluded. |
+
+From Rack version 3.26.3, a Build of a `convox.yml` that sets `shutdownGracePeriod` prints this line. It is in the live output of `convox build` and `convox deploy`, not in `convox builds logs`, and with `--external` it needs CLI version 3.26.3:
+
+```text
+WARNING: budget.shutdownGracePeriod in convox.yml has no effect; auto-shutdown uses each service's termination.grace
+```
+
+`termination.grace` applies whenever a Process stops, on deploys and scale-downs as well as at auto-shutdown.
 
 ## State
 
@@ -138,7 +146,7 @@ Configuration:
   at_cap_action: auto-shutdown
   webhook URL: https://hooks.example.com/budget
   notify_before_minutes: 30
-  shutdown_grace_period: 5m0s
+  shutdown_grace_period: 30s
   shutdown_order: largest-cost
   recovery_mode: auto-on-reset
 
@@ -156,6 +164,8 @@ Webhook payload sent (dry_run=true):
 
 Status: SIMULATION COMPLETE. No changes made.
 ```
+
+From Rack version 3.26.3, `shutdown_grace_period` is the longest `termination.grace` among the Services that would stop. See [`convox budget simulate-shutdown`](/reference/cli/budget#budget-simulate-shutdown).
 
 ## Lifecycle Events
 

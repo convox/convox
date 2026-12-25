@@ -132,7 +132,7 @@ Map Heroku add-ons to Convox resources:
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: small
       version: "17.5"
@@ -145,31 +145,45 @@ services:
       - database
 ```
 
-### Step 5: Migrate Data
+### Step 5: Deploy to Convox Cloud
+
+Remove `DATABASE_URL` and the variables of other Heroku add-ons from `.env.heroku` first. They point at Heroku services, and Convox sets `DATABASE_URL` for the linked Cloud Database.
+
+```bash
+# Create a machine named "production" in the Convox Console first
+
+# Create the app
+$ convox cloud apps create myapp -i production
+
+# Set environment variables from the Heroku export
+$ convox cloud env set $(cat .env.heroku) -a myapp -i production
+
+# Deploy the application. The first deploy creates the Cloud Database
+$ convox cloud deploy -a myapp -i production
+```
+
+### Step 6: Migrate Data
+
+Import the data after the deploy. A Resource can be imported into only once the App has a promoted Release, and before that the command fails with `no release for app: myapp`.
+
+`heroku pg:backups:download` writes `latest.dump` in the `pg_dump` custom format. `convox cloud resources import` loads plain SQL, so convert the file first:
 
 ```bash
 # Export from Heroku Postgres
 $ heroku pg:backups:capture -a your-heroku-app
 $ heroku pg:backups:download -a your-heroku-app
 
-# Import to Convox Cloud Database
-$ convox cloud resources import database --file latest.dump -a myapp -i production
-```
+# Convert the custom-format dump to plain SQL
+$ pg_restore --no-owner --no-acl -f latest.sql latest.dump
 
-### Step 6: Deploy to Convox Cloud
-
-```bash
-# Create machine via Convox Console first
-
-# Set environment variables from Heroku export
-$ convox cloud env set $(cat .env.heroku) -a myapp -i production
-
-# Deploy application
-$ convox cloud deploy -i production
+# Import to the Convox Cloud Database
+$ convox cloud resources import database --file latest.sql -a myapp -i production
 
 # Run migrations
 $ convox cloud run migrate "node migrate.js" -a myapp -i production
 ```
+
+Importing a custom-format dump without converting it fails with `ERROR: ERROR: import failed` and loads nothing.
 
 ### Step 7: Update DNS
 
@@ -236,7 +250,7 @@ environment:
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: dev
       version: "17.5"
@@ -267,12 +281,19 @@ services:
 ### Step 4: Migrate and Deploy
 
 ```bash
-# Create Convox machine via Console
-$ convox cloud deploy -i production
+# Create a machine named "production" in the Convox Console first
 
-# Copy environment variables
-$ convox cloud env set DATABASE_URL=postgres://... -a myapp -i production
+# Create the app
+$ convox cloud apps create myapp -i production
+
+# Copy environment variables from the Render dashboard
+$ convox cloud env set SECRET_KEY=... -a myapp -i production
+
+# Deploy
+$ convox cloud deploy -a myapp -i production
 ```
+
+Do not copy Render's `DATABASE_URL`: Convox sets `DATABASE_URL` for the linked Cloud Database. To move the data, see [Database Migration](#database-migration).
 
 ## Migrating from Railway
 
@@ -305,7 +326,7 @@ CMD ["npm", "start"]
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: small
       version: "17.5"
@@ -330,18 +351,19 @@ services:
 ```bash
 # Export from Railway (manually copy from dashboard)
 # Then set in Convox
+$ convox cloud apps create myapp -i production
 $ convox cloud env set \
-    DATABASE_URL=postgres://... \
     REDIS_URL=redis://... \
     SECRET_KEY=... \
     -a myapp -i production
 ```
 
+Create the machine in the Console before these commands. Do not copy Railway's `DATABASE_URL`: Convox sets `DATABASE_URL` for the linked Cloud Database.
+
 ### Step 4: Deploy
 
 ```bash
-# Create machine via Console first
-$ convox cloud deploy -i production
+$ convox cloud deploy -a myapp -i production
 ```
 
 ## Migrating from Self-Hosted Convox Rack
@@ -359,10 +381,12 @@ $ convox env -a myapp > myapp.env
 ### Step 2: Create Cloud Machine
 
 Log into the [Convox Console](https://console.convox.com):
-1. Navigate to Cloud Machines
-2. Click "New Machine"
-3. Select size and region
-4. Create the machine
+1. Open **Cloud Machines** in the sidebar
+2. Click **New Machine**
+3. Enter a name and select a size
+4. Click **Create Machine**
+
+The organization needs a payment method on file before it can create a machine.
 
 ### Step 3: Import Application
 
@@ -404,7 +428,7 @@ After (Cloud):
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: dev
       version: "17.5"
@@ -466,7 +490,7 @@ environment:
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: dev
       version: "17.5"
@@ -490,11 +514,14 @@ Note: Redis is not available as a Cloud Database. Use an external Redis service 
 ### Step 2: Deploy
 
 ```bash
-# Create machine via Console first
-$ convox cloud deploy -i production
+# Create a machine named "production" in the Convox Console first
+$ convox cloud apps create myapp -i production
+$ convox cloud deploy -a myapp -i production
 ```
 
 ## Database Migration
+
+Import data after the App's first deploy: the Cloud Database is created by that deploy, and an import into an App with no promoted Release fails with `no release for app: <app>`. The file must be plain SQL. Convert a `pg_dump` custom-format file with `pg_restore --no-owner --no-acl -f backup.sql backup.dump` first. Running an import twice loads the data twice. See [resources import](/reference/cli/resources#resources-import) for how an import behaves.
 
 ### PostgreSQL
 
@@ -632,7 +659,7 @@ services:
 
 After migration:
 
-1. [Optimize your machine size](/cloud/machines/sizing-and-pricing)
+1. [Optimize your machine size](/cloud/machines/sizing-and-pricing), and [resize the machine](/cloud/machines/resize) when the workload needs it
 2. [Configure Cloud Databases](/cloud/databases)
 3. [Set up monitoring and alerts](/configuration/monitoring)
 4. [Configure autoscaling](/configuration/scaling)

@@ -60,17 +60,15 @@ Updating parameters... OK
 
 The `nvidia_device_plugin_enable=true` prerequisite is AWS-side: the DCGM exporter relies on the device plugin's pod-resources socket for pod-to-GPU attribution. Setting `gpu_observability_enable=true` without the device plugin is rejected at the CLI. GKE manages the device plugin itself, so there is no such parameter and no such prerequisite on GCP.
 
-After enabling the Rack parameters, toggle the GPU Telemetry Scraper on in the Console under Rack > Settings. See [Rack Settings](/console/rack-settings) for details.
+After enabling the Rack parameters, open the Rack in the Console, click **Rack Settings**, and turn on **Enable GPU Telemetry Scraper**. See [Rack Settings](/console/rack-settings#gpu-telemetry-scraper) for details.
 
 Once enabled on AWS, the rack installs:
 
 - The DCGM exporter as a DaemonSet on GPU nodes (NVIDIA-only, across the P3, P4, G4, and G5 EC2 instance families).
-- A Prometheus scrape target. If Convox metered metrics is enabled,
-  the metered Prometheus scrapes DCGM. Otherwise, a free in-cluster
-  Prometheus chart auto-installs in the `kube-system` namespace and
-  scrapes DCGM.
 - Configuration plumbing on the api Deployment so the Convox Console
   can render dashboards from the configured Prometheus endpoint.
+
+The Rack installs no Prometheus. The Console installs one in `kube-system` when you turn on **Enable GPU Telemetry Scraper**, and with the Metrics Agent enabled, that agent's Prometheus scrapes DCGM instead. On a Rack without the Console, run your own Prometheus and set [`prometheus_url`](/configuration/rack-parameters/aws/prometheus_url).
 
 On GCP Racks running version `3.25.3` or later, `gpu_observability_enable=true` is the whole switch. The Rack installs the DCGM exporter and a set of Grafana dashboard ConfigMaps in `kube-system` and nothing else: no Prometheus is deployed, and `prometheus_url` is not a GCP rack parameter. Point a Prometheus and a Grafana you run yourself at the exporter. See [gpu_observability_enable (GCP)](/configuration/rack-parameters/gcp/gpu_observability_enable) for the Service, the annotations, and the Google Managed Prometheus caveat.
 
@@ -110,6 +108,8 @@ custom triggers are NOT affected and need no redeploy.
 
 The Convox Console renders GPU telemetry on the per-app GPU dashboard.
 Open the app, select the GPU tab.
+
+![The GPU tab with the status badge, display window, summary cards and charts](/images/documentation/console/gpu-dashboard/gpu-tab.png)
 
 ### Display window dropdown
 
@@ -155,33 +155,40 @@ You may see one of four empty states on the GPU dashboard.
 ### A. Observability is not enabled
 
 The chart and summary cards are blank. The dashboard shows a banner:
-"GPU observability is not enabled on this rack." Run
-`convox rack params set gpu_observability_enable=true
+"GPU telemetry is disabled on this rack. Enable it to see real-time
+GPU utilization and memory for your services." with a **Rack Settings**
+button. Run `convox rack params set gpu_observability_enable=true
 nvidia_device_plugin_enable=true` to enable.
 
 ### B. No GPU services in this app
 
 GPU observability is enabled but the app has no service with
 `scale.gpu.count > 0` configured in `convox.yml`. The dashboard
-shows: "This app has no GPU services. Set `scale.gpu.count` in
-`convox.yml` to schedule pods on GPU nodes."
+shows: "No GPU services in this app. Add a `gpu` block in convox.yml
+and re-deploy to see telemetry here.", with example manifests.
 
-### C. Telemetry warming up
+### C. The scraper is not enabled
+
+Observability is enabled and the app has GPU services, but the GPU
+Telemetry Scraper is off. The dashboard shows: "GPU telemetry scraper
+is not enabled. Enable it in Rack Settings to see real-time GPU
+metrics." with a **Rack Settings** button.
+
+### D. Telemetry starting up
 
 Observability is enabled and GPU services are deployed, but the most
-recent scrape has not produced data yet. Typical delay is 30-90s
-after first deploy. The dashboard shows: "Telemetry is warming up.
-Metrics should appear within 90 seconds." Refresh the page after the
-delay.
+recent scrape has not produced data yet. The dashboard shows:
+"Telemetry is starting up. GPU metrics typically appear within 1-3
+minutes of enabling observability."
 
-### Partial-state banner (over 25% of pods missing)
+### Partial-state banner (25% or more of pods missing)
 
-If more than 25% of a service's GPU pods are missing utilization data
-in the current scrape window, the dashboard shows a partial-state
-banner identifying the affected pods. Pods that joined within the
-past 90 seconds are not counted against the 25% threshold (warming
-up). The banner does NOT block chart render; it informs you that the
-displayed averages exclude the affected pods.
+If 25% or more of the App's GPU pods are missing utilization data
+in the current scrape window, the dashboard shows the banner "Some
+pods are still gathering telemetry. The chart shows partial data."
+Pods that joined within the past 90 seconds are not counted against
+the 25% threshold (warming up). The banner does NOT block chart
+render.
 
 Common causes of pods missing utilization:
 - The DCGM exporter pod on the affected node crashed or has not

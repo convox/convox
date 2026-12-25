@@ -282,8 +282,8 @@ Instead of installing the Rack via CLI, you can use the **Convox Console** to cr
 
 1. Go to [https://console.convox.com/](https://console.convox.com/)
 2. Sign in to your Convox account
-3. Navigate to the **Integrations** page
-4. Select **Install Azure Runtime**
+3. Open **Organization > Integrations** in the sidebar and select the **Runtimes** tab
+4. Click **Create Runtime** and select **Microsoft Azure**
 
 ### 10.2 Gather Required Information
 
@@ -327,10 +327,11 @@ echo "Client Secret: $ARM_CLIENT_SECRET"
 
 ### 10.4 Complete the Integration
 
-1. **Fill in the form** with the values from above
-2. **Click "Install" or "Create Integration"**
-3. **Wait for validation** - the Console will test the connection
-4. **Create your Rack** through the Console interface
+1. **Fill in the form**: enter **Subscription ID**, **Tenant ID**, **Client ID**, and **Client Secret** with the values from above
+2. **Click Connect Runtime**. The runtime appears on the **Runtimes** tab
+3. **Create your Rack**: open **Racks**, click **Install**, and select the Azure runtime
+
+![The Microsoft Azure runtime dialog with its four fields and the Connect Runtime button](/images/documentation/installation/production-rack/azure/runtime-dialog.png)
 
 ### 10.5 Benefits of Console Integration
 

@@ -28,7 +28,15 @@ $ convox rack params set proxy_protocol=true -r rackName
 Updating parameters... OK
 ```
 
-Changing the parameter interrupts traffic for 5 to 10 minutes while the load balancer configuration is updated.
+Changing the parameter interrupts traffic. For how long depends on [`router_type`](/configuration/rack-parameters/aws/router_type):
+
+| `router_type` | Changing `proxy_protocol` | CLI warning |
+|:--------------|:--------------------------|:------------|
+| `nginx` | interrupts traffic for 5 to 10 minutes while the load balancer configuration is updated | none |
+| `envoy-gateway` | interrupts new connections for up to about a minute, because the load balancer and Envoy Gateway apply the change at different moments | `WARNING: Changing proxy_protocol while router_type=envoy-gateway interrupts new connections briefly: the load balancer and Envoy Gateway apply it at different moments. Plan this change during a maintenance window.` |
+| `contour` | interrupts traffic for several minutes while the Envoy pods are replaced. Redeploy every App that uses `whitelist` afterwards | `WARNING: Changing proxy_protocol while router_type=contour causes a traffic interruption of several minutes during the Envoy DaemonSet rollout. Plan this change during a maintenance window.` then `All apps with IP whitelisting must be redeployed after the change.` |
+
+Change `proxy_protocol` in its own `convox rack params set` call, not together with `router_type`, and let that update finish before you change `router_type`. When both change in one call, connections reset while the load balancer and the serving router disagree about the PROXY protocol header.
 
 ## Client IP
 With `proxy_protocol=true`, the nginx router uses the PROXY protocol source address as the client IP, whether or not `use-forwarded-headers` is set in [`nginx_additional_config`](/configuration/rack-parameters/aws/nginx_additional_config). Behind a CDN or another proxy that fronts the Rack, that address is the proxy's edge address.
@@ -42,6 +50,8 @@ With `proxy_protocol=true`, the nginx router uses the PROXY protocol source addr
 From Rack version `3.25.13`, with both `proxy_protocol=true` and `use-forwarded-headers=true`, Apps can receive a request header named `proxy_protocol` that carries the client's `X-Forwarded-For`. It is absent when the client sends no `X-Forwarded-For`. Many App servers drop header names that contain underscores. A server configured to reject them, such as Envoy with `headers_with_underscores_action: REJECT_REQUEST` or gunicorn with `header_map=refuse` (neither is a default), answers those requests with 400.
 
 To take the client IP from `X-Forwarded-For` instead, see `forwarded-for-proxy-protocol-header` in [`nginx_additional_config`](/configuration/rack-parameters/aws/nginx_additional_config#forwarded-headers).
+
+On a Rack with `router_type=envoy-gateway`, the public Envoy Gateway router reads the PROXY protocol header the same way: with `proxy_protocol=true` the client IP is the PROXY protocol source address, and without it a node address. Envoy Gateway does not apply `nginx_additional_config`, so `use-forwarded-headers` and `forwarded-for-proxy-protocol-header` have no effect there.
 
 ## Calls Between Services on the Rack
 From Rack version `3.26.2`, a pod on a `proxy_protocol=true` Rack can call a Service through its router hostname: the `convox services` domain or the custom `domain:` of a Service that is neither `internal: true` nor `internalRouter: true`. On such a Rack the Convox resolver sends lookups of those hostnames to public DNS instead of answering with the router's address inside the cluster, so the call leaves the cluster and comes back in through the load balancer, which adds the PROXY protocol header. This covers Services, Timers, `convox run` Processes, Builds and the Rack API. It takes effect when the Rack updates to `3.26.2`, with no App redeploy.
@@ -78,11 +88,12 @@ On a `proxy_protocol=true` Rack before version `3.26.2`, calls through router ho
 ## Additional Information
 - With `proxy_protocol=true`, [`convox rack audit`](/reference/cli/rack#rack-audit) records the caller's address in each record's `ip` field.
 - From Rack version `3.26.2`, a [webhook](/configuration/webhooks#receiver-addresses) receiver on a hostname of the same Rack, other than an `internalRouter: true` Service, passes the Rack's URL check on a `proxy_protocol=true` Rack.
-- The client IP behavior above applies to the nginx router. On a Rack with [`router_type=contour`](/configuration/rack-parameters/aws/router_type), traffic goes through Envoy and the `nginx_additional_config` keys above do not apply.
+- On a Rack with [`router_type=contour`](/configuration/rack-parameters/aws/router_type), traffic goes through Envoy and the `nginx_additional_config` keys above do not apply.
 
 ## See Also
 - [disable_convox_resolver](/configuration/rack-parameters/aws/disable_convox_resolver)
 - [nginx_additional_config](/configuration/rack-parameters/aws/nginx_additional_config)
 - [internal_router](/configuration/rack-parameters/aws/internal_router)
+- [router_type](/configuration/rack-parameters/aws/router_type)
 - [Service Discovery](/configuration/service-discovery)
 - [Ingress Router](/configuration/ingress-router)

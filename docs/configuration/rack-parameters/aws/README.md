@@ -43,7 +43,8 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [envoy_cpu_request](/configuration/rack-parameters/aws/envoy_cpu_request) | Sets the CPU request for the Envoy data plane. Applies only when `router_type=contour`. |
 | [envoy_memory_request](/configuration/rack-parameters/aws/envoy_memory_request) | Sets the memory request for the Envoy data plane. Applies only when `router_type=contour`. |
 | [nginx_additional_config](/configuration/rack-parameters/aws/nginx_additional_config) | Passes additional key-value configuration pairs to the nginx ingress controller ConfigMap. |
-| [router_type](/configuration/rack-parameters/aws/router_type)                       | Selects the rack ingress router: `nginx` (default) or `contour` (Envoy). See [Ingress Router](/configuration/ingress-router). |
+| [router_migration](/configuration/rack-parameters/aws/router_migration) | Controls how a Rack with `router_type=envoy-gateway` moves its traffic from nginx to Envoy Gateway: `auto` (default), `hold`, `force`, or `complete`. |
+| [router_type](/configuration/rack-parameters/aws/router_type)                       | Selects the rack ingress router: `nginx` (default), `contour` (Envoy) or `envoy-gateway`. See [Ingress Router](/configuration/ingress-router). |
 | [router_user_snippets_disable](/configuration/rack-parameters/aws/router_user_snippets_disable) | Refuses deploys whose `ingressAnnotations` add nginx snippet annotations to the shared router. |
 
 ### Karpenter
@@ -98,6 +99,7 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [efs_csi_driver_enable](/configuration/rack-parameters/aws/efs_csi_driver_enable)   | Enables the EFS CSI driver to use AWS EFS volumes.                       |
 | [fast_image_pull_enable](/configuration/rack-parameters/aws/fast_image_pull_enable) | Pulls and unpacks image layers in parallel through the SOCI snapshotter on AL2023 nodes. |
 | [keda_enable](/configuration/rack-parameters/aws/keda_enable)                       | Enables KEDA (Kubernetes Event-Driven Autoscaling) for event-driven scaling. |
+| [keda_http_enable](/configuration/rack-parameters/aws/keda_http_enable) | Installs the KEDA HTTP Add-on (beta), which lets a Service scale to zero and start again on the next HTTP request. Requires `keda_enable`. |
 | [max_on_demand_count](/configuration/rack-parameters/aws/max_on_demand_count)       | Sets the maximum number of on-demand nodes when using the mixed capacity type. |
 | [min_on_demand_count](/configuration/rack-parameters/aws/min_on_demand_count)       | Sets the minimum number of on-demand nodes when using the mixed capacity type. |
 | [node_capacity_type](/configuration/rack-parameters/aws/node_capacity_type)         | Specifies the node capacity type: on-demand, spot, or mixed.             |
@@ -160,7 +162,7 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [nvidia_device_time_slicing_replicas](/configuration/rack-parameters/aws/nvidia_device_time_slicing_replicas) | Configures GPU time slicing by setting the number of virtual replicas per physical GPU. |
 | [prometheus_gpu_metrics_chart_version](/configuration/rack-parameters/aws/prometheus_gpu_metrics_chart_version) | Helm chart version pin for the free-plan Prometheus chart deployed via the Convox Console. |
 | [prometheus_gpu_metrics_retention](/configuration/rack-parameters/aws/prometheus_gpu_metrics_retention) | Retention window for the free-plan Prometheus chart deployed via the Convox Console. |
-| [prometheus_url](/configuration/rack-parameters/aws/prometheus_url)                 | External Prometheus URL for KEDA autoscale and the Console GPU columns. Must be set explicitly post-3.24.6 (no auto-resolution). |
+| [prometheus_url](/configuration/rack-parameters/aws/prometheus_url)                 | Prometheus URL for KEDA autoscale and the Console GPU columns. The Console sets it when it installs a Prometheus on the Rack. Otherwise set it yourself. |
 | [router_log_redact_params](/configuration/rack-parameters/aws/router_log_redact_params) | Masks query parameter values in router access and error logs, for every parameter (`all`) or a list of names. |
 | [syslog](/configuration/rack-parameters/aws/syslog)                                 | Specifies the endpoint to forward logs to a syslog server.               |
 | [syslog_access_logs](/configuration/rack-parameters/aws/syslog_access_logs) | Also forwards the public router's access logs to the `syslog` endpoint. |
@@ -172,6 +174,7 @@ Parameters are grouped by category below. Every parameter links to its own refer
 |:-------------------------------------|:-------------------------------------------------------------------------|
 | [app_rack_url_disable](/configuration/rack-parameters/aws/app_rack_url_disable) | Stops adding `RACK_URL`, which carries the Rack API password, to App Processes. |
 | [build_imds_block_enabled](/configuration/rack-parameters/aws/build_imds_block_enabled) | Blocks Build pods from the EC2 instance metadata service (IMDS) wherever they run, without changing App pods. |
+| [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) | Sets whether a Build can use the images of every App on the Rack (`rack`, the default) or only its own App's (`app`). |
 | [cert_duration](/configuration/rack-parameters/aws/cert_duration)                   | Specifies the certificate renewal period.                              |
 | [convox_domain_tls_cert_disable](/configuration/rack-parameters/aws/convox_domain_tls_cert_disable) | Disables Convox domain TLS certificate generation for services. |
 | [ebs_volume_encryption_enabled](/configuration/rack-parameters/aws/ebs_volume_encryption_enabled) | Enables encryption for EBS volumes used by primary node disks. |
@@ -191,8 +194,8 @@ Parameters are grouped by category below. Every parameter links to its own refer
 | [sandbox_runtime_classes](/configuration/rack-parameters/aws/sandbox_runtime_classes) | Lists the runtime classes, besides `gvisor`, that sandboxes on the Rack may ask for. |
 | [sandbox_storage_class](/configuration/rack-parameters/aws/sandbox_storage_class) | Sets the StorageClass for sandbox volumes when the sandbox request names none. |
 | [seccomp_default_enabled](/configuration/rack-parameters/aws/seccomp_default_enabled) | Applies the RuntimeDefault seccomp profile to the Convox system deployments (api, atom, resolver, metrics-server). |
-| [ssl_ciphers](/configuration/rack-parameters/aws/ssl_ciphers)                       | Specifies the SSL ciphers to use for Nginx.                              |
-| [ssl_protocols](/configuration/rack-parameters/aws/ssl_protocols)                   | Specifies the SSL protocols to use for Nginx.                            |
+| [ssl_ciphers](/configuration/rack-parameters/aws/ssl_ciphers)                       | Specifies the SSL ciphers for the nginx and Envoy Gateway routers. |
+| [ssl_protocols](/configuration/rack-parameters/aws/ssl_protocols)                   | Specifies the SSL protocols for the nginx and Envoy Gateway routers. |
 | [system_readonly_rootfs_enabled](/configuration/rack-parameters/aws/system_readonly_rootfs_enabled) | Runs the Convox system containers (api, atom, and resolver) with a read-only root filesystem, provisioning the writable scratch space they need. |
 | [webhook_signing_key](/configuration/rack-parameters/aws/webhook_signing_key)       | Sets the per-rack HMAC secret for signing outbound webhook deliveries.   |
 

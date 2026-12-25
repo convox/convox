@@ -79,6 +79,14 @@ Values for these variables will be read from the [Environment](/configuration/en
 ```
 You can also pass build arguments directly via the CLI using the `--build-args` flag (requires rack version 3.22.0+). See [Build Arguments](/reference/primitives/app/build#build-arguments) for the full range of options including Convox-managed build arguments.
 
+## Images of Other Apps
+
+On a Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app` (Rack version 3.26.3 or later), a Build can use its own App's images, public images and images outside the Rack registry. An image in another App's repository of the Rack registry fails the Build, whether it is named in `FROM`, `COPY --from`, `RUN --mount from=` or a `# syntax=` line:
+
+```text
+an image in this build belongs to another app, which is not allowed while build_registry_scope=app: use an image of myapp or one outside the rack registry
+```
+
 ## Dockerfile Compatibility
 
 From Rack version 3.25.13, Builds use a newer Dockerfile frontend and a stricter `RUN` sandbox. These Dockerfiles build differently:

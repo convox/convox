@@ -22,7 +22,7 @@ See [Config Mounts](/configuration/config-mounts) for details.
 
 ## Volumes
 
-Persistent storage is available through AWS EFS volumes, and ephemeral scratch space through emptyDir volumes. Volumes are mounted into services using the `volumes` section of your service definition.
+Persistent storage is available through per-replica disks for stateful Services and through shared NFS volumes on AWS EFS, Azure Files and Google Cloud Filestore. emptyDir volumes give ephemeral scratch space, and service account token volumes mount a token for signing in to an outside service. Each one is declared in the `volumeOptions` section of a Service.
 
 See [Volumes](/configuration/volumes) for details.
 

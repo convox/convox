@@ -37,4 +37,4 @@ $ convox cloud configs -a <app> -i <machine>
 ```
 
 **Options:**
-- `--watch`: Watch for updates
+- `--watch`: Rerun the command every given number of seconds

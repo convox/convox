@@ -141,7 +141,7 @@ Promote a release. If no release ID is specified, the most recent release is pro
 
 | Flag | Description |
 |------|-------------|
-| `--force` | Promote without waiting for an in-flight rollout of the App to finish. The Rack then accepts the promote while the App is updating |
+| `--force` | Promote without waiting for an in-flight rollout of the App to finish. The Rack then accepts the promote while the App is updating. Also skips the checks listed under [Forced Promotes](#forced-promotes) |
 
 ### Examples
 ```bash
@@ -163,6 +163,23 @@ Promote a release. If no release ID is specified, the most recent release is pro
 
 Without `--force` the command waits for an in-flight rollout of the App to finish before it promotes. The Rack refuses a Release created before the active one with `can not promote an older release, try rollback`; use [`convox releases rollback`](#releases-rollback) for that. See [deploy: Failure Messages](/reference/cli/deploy#failure-messages) for the messages a promote prints when its rollout fails, when another promote replaces its Release, and when the rollout it waited behind fails.
 
+### Forced Promotes
+
+`--force` on `convox releases promote`, `convox releases rollback` and `convox deploy` promotes while the App is updating. It also changes which checks the Rack runs on the Release before it promotes:
+
+| Check at promote | With `--force` | Rack version |
+|------------------|----------------|--------------|
+| A Service pinned to a Karpenter node pool the Rack does not have. See [Node Pool Validation](/configuration/scaling/karpenter#node-pool-validation) | Skipped | `3.25.4` or later |
+| Two Resources whose names differ only in digits. See [Resource Names](/reference/primitives/app/resource#resource-names) | Skipped | `3.26.3` or later |
+| A `configuration-snippet` annotation that the nginx router cannot load. See [nginx Snippets](/reference/primitives/app/service#nginx-snippets) | Skipped | `3.26.3` or later |
+| A snippet annotation while `router_user_snippets_disable=true`, or one that uses `subs_filter` | Still runs | `3.26.1` or later |
+| Another App's image while [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) is `app` | Still runs | `3.26.3` or later |
+| The [`scale.autoscale.http`](/configuration/scaling/keda#http-scale-to-zero) checks | Still run | `3.26.3` or later |
+
+A forced promote of a snippet that nginx cannot load stops the router from applying changes for every App on the Rack, so fix the snippet instead where you can. `convox apps params set`, `convox apps lock` and `convox apps unlock` promote the active Release again and skip all of these checks.
+
+`convox env set --promote` and `convox apps import` have no `--force`. After one of them is refused by a check that `--force` skips, run `convox releases promote <release> --force`.
+
 ## releases rollback
 
 Copy an old release forward and promote it. This creates a new release with the same build and environment as the target release, then promotes it.
@@ -176,7 +193,7 @@ Copy an old release forward and promote it. This creates a new release with the 
 
 | Flag | Description |
 |------|-------------|
-| `--force` | Promote the new Release while the App is updating. Without it, a rollback during a rollout fails with `app is currently updating` |
+| `--force` | Promote the new Release while the App is updating. Without it, a rollback during a rollout fails with `app is currently updating`. Also skips the checks listed under [Forced Promotes](#forced-promotes), which a rollback to a Release with two Resources whose names differ only in digits needs |
 | `--id` | Print only the new Release ID on stdout; progress goes to stderr |
 
 ### Examples

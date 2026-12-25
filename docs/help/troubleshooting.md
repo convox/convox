@@ -42,11 +42,15 @@ When you know there is an issue and want to stop a deployment, you can run the `
 
 ### SSL Certificate Issues
 
-Convox uses LetsEncrypt to automatically provision SSL certificates for your App's domains if needed. In order for the provisioning to be successful, the DNS records for all the domains you list in your `convox.yml` for your App must resolve to the router address for your Rack. If you get a certificate warning and see the certificate is listed as a "Kubernetes Ingress Controller Fake Certificate", the certificate has not been issued, most likely because of DNS resolution issues. Correct the DNS records for those domains.
+Convox uses LetsEncrypt to automatically provision SSL certificates for your App's domains if needed. In order for the provisioning to be successful, the DNS records for all the domains you list in your `convox.yml` for your App must resolve to the router address for your Rack. If you get a certificate warning and see the certificate is listed as a "Kubernetes Ingress Controller Fake Certificate" (nginx router) or a "Convox Router Default Certificate" (Envoy Gateway router), the certificate has not been issued, most likely because of DNS resolution issues. Correct the DNS records for those domains.
+
+On a Rack whose traffic runs through Envoy Gateway, the "Convox Router Default Certificate" is also served for a hostname whose certificate has expired or is not valid. `convox rack` lists each hostname served this way on a `warning:` line under `Router Status`, ending in `does not exist yet: served with the default certificate`, `has expired: served with the default certificate` or `is not valid: served with the default certificate`. A certificate with an expired or not yet valid certificate further down its chain is listed as a blocked item instead. See [Ingress Router](/configuration/ingress-router).
 
 A certificate waiting on DNS has not failed, so no retry schedule is running. The Rack holds the challenge open and rechecks it, and the certificate is issued once the records resolve to the router address. Redeploying the App is not required.
 
 When Let's Encrypt rejects a request, the issuance does fail, and the Rack retries it 5 minutes later, then 10, 20, and 40 minutes, doubling to a maximum of 32 hours. Rack version `3.25.7` and later use the 5 minute first retry; earlier Racks wait one hour.
+
+From Rack version `3.26.3`, `convox certs renew` exits with `certificate cert-<service>-domains is missing, promote a new release to create it` when the certificate for a Service's custom domains does not exist. Deploy the App or promote a new Release to create it. On a Rack with `router_type=contour` the command answers `OK` in that case.
 
 ### Health Checks
 
@@ -66,6 +70,21 @@ Promoting RABCDEFGHIJ...
 2026-03-18T14:17:17Z system/k8s/web-56f5d77d7-6gx8z Readiness probe failed: HTTP probe failed with statuscode: 404
 ```
 You should ensure that your App is able to respond to the health check probes to facilitate a successful deployment.
+
+### Resource Names That Differ Only in Digits
+
+From Rack version `3.26.3`, a deploy that adds a [Resource](/reference/primitives/app/resource) whose name differs from another Resource of the App only in digits is refused at promote:
+
+```text
+resources pg14 and pg16 differ only in digits, which are dropped from the names of the objects behind them, so both would get the same URL.
+  If you are adding one of them, give the new one a name that differs in letters. Keep the name of the one already deployed, because renaming it can delete its data.
+  If another app already runs this convox.yml, run "convox resources" on that app first, because renaming or removing either one can delete its data.
+  To go back to a release that already ran both, use "convox releases rollback <release> --force".
+```
+
+Give the Resource you are adding a name that differs in letters, such as `pgnew`, and leave the name of the deployed one as it is. An App whose running Release already has both Resources keeps deploying, with a `WARNING:` in the build output. A name that ends in a dash once its digits are removed, such as `pg-16`, fails the build with `resource name pg-16 invalid, must not end with a dash after digits are removed`. See [Resource Names](/reference/primitives/app/resource#resource-names).
+
+After a refused deploy, `convox env set --promote` is refused the same way, because the new Release uses the newest Build. Deploy again without the pair to clear it.
 
 ## My app deployed but I cannot access it
 
@@ -89,10 +108,6 @@ Or alternatively to restart the `web` service processes, you can perform:
 $ convox services restart web -a app1
 ```
 
-## My CLI commands take a long time to return
-
-If your local Kubernetes setup does not point to a valid cluster, that can slow down your Convox CLI operations as it tries to interrogate the invalid endpoint. In this case, you can set a local env var `$ export CONVOX_LOCAL=disable` to stop the CLI from doing this and speed up your commands.
-
 ## A rack uninstall is stuck or failed
 
 Uninstalling a Rack runs `terraform destroy` against the Rack's Terraform state. The uninstall fails when the cloud provider refuses to delete a resource, typically because another resource still depends on it, such as a network interface or a security group that is still in use.
@@ -110,7 +125,9 @@ Running `convox rack uninstall` against a Console-managed Rack fails with `conso
 
 An uninstall of an AWS Rack with [Karpenter](/configuration/scaling/karpenter) that failed on `helm_release.karpenter_crd` with `context deadline exceeded` succeeds when run again with `convox` CLI `3.26.2` or later (`sudo convox update`), on a Rack of any version. That CLI removes the Rack's Karpenter nodes and resources before `terraform destroy`. For a Console-managed Rack, run the uninstall again from the Console once the Console runs that CLI.
 
-From Rack version 3.26.2, an AWS uninstall deletes the network interfaces and the EKS cluster security group that the cluster delete leaves behind. On a Rack whose VPC Convox created, the uninstall stops with `could not delete <ids> in <vpc id>, delete them and retry the uninstall` when one of them cannot be deleted. See [Leftover Network Interfaces on AWS](/reference/cli/rack#leftover-network-interfaces-on-aws).
+From Rack version 3.26.2, an AWS uninstall deletes the network interfaces and the EKS cluster security group that the cluster delete leaves behind. From Rack version 3.26.3 it also deletes the security groups the AWS Load Balancer Controller created for the Rack, which usually have a name starting with `k8s-traffic-`. On a Rack whose VPC Convox created, the uninstall stops with `could not delete <ids> in <vpc id>, delete them and retry the uninstall` when one of them cannot be deleted. See [Leftover Network Interfaces on AWS](/reference/cli/rack#leftover-network-interfaces-on-aws).
+
+A controller security group that cannot be deleted is usually still attached to a load balancer: one created for a [balancer](/configuration/load-balancers) with `awsLoadBalancerController: true` whose App was on the Rack when the uninstall started. Delete that load balancer, then the security group, then run the uninstall again. On a Rack on version 3.26.2 or older, delete the `k8s-traffic-` security group yourself before running the uninstall again. A security group named in [`nlb_security_group`](/configuration/rack-parameters/aws/nlb_security_group) is yours and is never deleted.
 
 `convox rack uninstall` has no force option. In the Console, **Force Remove Rack from Console** removes only the Console's record of the Rack and leaves every cloud resource in place for you to delete yourself.
 
@@ -159,7 +176,7 @@ The scope of this recovery is deliberately narrow:
 
 - AWS Racks only. It does not run on GCP, Azure, Digital Ocean, Equinix Metal, or Local Racks.
 - Racks whose Kubernetes API is reached through a private endpoint host are covered from `3.25.5`. Earlier versions skip them.
-- Convox-owned releases only, matched on both release name and namespace: `aws-lbc`, `karpenter`, `karpenter-crd`, `keda`, `vpa`, `dcgm-exporter`, `nvidia-device-plugin`, `contour`, and `contour-internal`. Helm releases you installed yourself are never touched, and neither is a release that shares one of those names in a namespace Convox does not own.
+- Convox-owned releases only, matched on both release name and namespace: `aws-lbc`, `karpenter`, `karpenter-crd`, `keda`, `keda-add-ons-http` (from `convox` `3.26.3`), `vpa`, `dcgm-exporter`, `nvidia-device-plugin`, `contour`, and `contour-internal`. Helm releases you installed yourself are never touched, and neither is a release that shares one of those names in a namespace Convox does not own.
 - Only releases that have been stranded for more than fifteen minutes, so an apply that is still working is never interrupted. The clearing after a failed apply, below, is the one exception.
 - Only when the `convox` binary running the apply meets the version in the table above. For a self-managed Rack that is the CLI on your machine. For a Console-managed Rack it is the CLI bundled in the Console deploy, which means a Rack version update on its own does not deliver it. See [CLI Rack Management](/management/cli-rack-management) for the full version rule.
 
@@ -192,6 +209,23 @@ ERROR: cannot update directly from 3.24.9 to 3.26.1, the Terraform plan fails on
 ```
 
 On a self-managed Rack that already failed a direct jump, the next `convox rack params set`, or `convox rack update` with no version, plans the same jump again. Run `convox rack update` with the first version in the list to clear it.
+
+## A Rack does not switch to Envoy Gateway
+
+After `convox rack params set router_type=envoy-gateway`, `convox rack` keeps showing `nginx (envoy-gateway building)` as its `Router Type`, and traffic stays on nginx. The line under the route counts in `Router Status` says what the Rack is waiting for. These lines need Rack version `3.26.3` and CLI version `3.26.3`. A count of one is written in the singular, such as `1 blocked item`, and a line about the internal router starts with `internal: `.
+
+| `Router Status` line | Meaning | What to do |
+|----------------------|---------|------------|
+| `envoy-gateway controller not available`, `proxies <ready>/<total> ready`, `<n> ingresses not translated`, `settling` | Envoy Gateway is starting, or routes are still being built or changed in the last 30 seconds | Wait |
+| `proxies <n>, need <m> to match nginx` | Envoy Gateway runs at least as many proxies as nginx before it takes traffic | Wait. If the count does not rise, check that the nodes have room for the proxy pods |
+| `<n> blocked items` | An item listed below the line would stop working on Envoy Gateway. Each item starts with `<app>/<service>:` or `rack:` | Fix or remove what the item names, or set `router_migration=force` to switch without it |
+| `<n> routes not accepted` | Envoy Gateway has not accepted every route yet, or it refused one | Wait. A refused route is listed as an item with Envoy Gateway's reason |
+| `live request failed: <error>` | The Rack's own request through Envoy Gateway did not answer as expected. `<error>` says how it failed, for example `status 503` or `dial: connection refused` | The Rack repeats the request on its own. Wait |
+| `envoy-gateway install: <error>` | The install stopped, and the Rack stays on nginx and retries it. `crd <name> exists and was not installed by this rack` means something other than the Rack installed the Gateway API CRDs on the cluster | For the CRD case, set `router_type=nginx` to clear the line |
+
+A Rack whose `Router Type` reads `nginx (envoy-gateway on hold)` has `router_migration=hold` and stays on nginx until `router_migration` is set to `auto` or `force`. No waiting line is shown while it is on hold. It is ready to switch when `Router Status` reads `<n>/<n> routes ready` with nothing blocked.
+
+See [Moving to Envoy Gateway](/configuration/ingress-router#moving-to-envoy-gateway) for every status line, the blocked items and the steps.
 
 ## Raising a node group minimum fails EKS validation
 
@@ -276,47 +310,81 @@ On a self-managed Rack the value is stored before the Rack's configuration is bu
 
 ## A Build stays running and never finishes
 
-`convox builds` shows the Build as `running` long past the time the App normally takes to build, and `convox builds logs` returns `unable to read logs for build: <build>`.
+`convox builds` shows the Build as `running` long past the time the App normally takes to build. There are two causes:
+
+| Cause | Rack versions | What you see |
+|-------|---------------|--------------|
+| The build pod cannot be scheduled | Every version | `convox builds logs` prints `waiting for build pod to be scheduled...` every 15 seconds, and after 10 minutes `build pod did not start within 10 minutes -- check cluster resources and node availability` |
+| The build pod was lost before the Build reported a result: its node failed, the pod was evicted, or it ran out of memory | Before `3.26.3`. From `3.26.3` only when the pod was lost while no Rack API pod was running | `convox builds logs` returns without printing anything |
 
 A build pod that cannot be scheduled leaves the Build at `running` indefinitely. Nothing on the Rack times it out. The usual cause is a placement constraint no node satisfies: [BuildLabels](/configuration/app-parameters/aws/BuildLabels) naming labels the cluster does not carry, or [BuildArch](/configuration/app-parameters/aws/BuildArch) selecting an architecture with no build node of that architecture on a Rack with [build_node_enabled](/configuration/rack-parameters/aws/build_node_enabled) set to `true`.
 
-**Resolution:** clear the Build, then fix the constraint.
+**Resolution:** clear the Build with `convox builds cancel`, which works for both causes. For a pod that could not be scheduled, fix the constraint afterwards.
 
 ```bash
 $ convox builds cancel BABCDEFGHIJ -a myapp
 Cancelling build BABCDEFGHIJ... OK
 ```
 
-Cancelling deletes the build pod and sets the Build to `failed`. It does not change the configuration that left the pod unschedulable, so correct `BuildLabels` or `BuildArch` before the next Build. See [builds](/reference/cli/builds#builds-cancel).
+Cancelling deletes the build pod and sets the Build to `failed`. From Rack version `3.26.3`, `convox builds logs` on the cancelled Build returns `build failed: cancelled by <user>`. Cancelling does not change the configuration that left the pod unschedulable, so correct `BuildLabels` or `BuildArch` before the next Build. See [builds](/reference/cli/builds#builds-cancel).
 
 `convox builds cancel` requires Rack version `3.25.7` or later. The subcommand ships in the `convox` CLI at `3.25.7`, so run [`sudo convox update`](/reference/cli/update) if your CLI does not recognize it. This is a different command from [apps cancel](/reference/cli/apps#apps-cancel), which cancels a deploy in progress and does not affect Builds.
 
+### A Build fails because its pod was lost
+
+From Rack version `3.26.3`, a Build whose pod is removed before the Build reports a result is marked `failed` with a reason. `convox build` and `convox deploy` end with `ERROR: build failed: <reason>`, `convox builds info` shows the reason as `Reason`, and `convox builds logs` returns `build failed: <reason>` because the Build stored no logs.
+
+| Reason | Cause |
+|--------|-------|
+| `build pod was deleted before the build reported a result: Taint manager: deleting due to NoExecute taint` | The node running the Build stopped responding, often because the Build used up the node's memory. Kubernetes removes the pod about 5 minutes after the node is lost, and the Build is marked `failed` then |
+| `build pod was deleted before the build reported a result: OOMKilled, exit code 137` | The build container was killed for running out of memory |
+| `build pod was deleted before the build reported a result: <message>` | The pod was evicted. `<message>` is the text Kubernetes recorded, such as `The node was low on resource: memory` |
+| `build pod was deleted before the build reported a result` | The pod was removed and Kubernetes recorded no cause |
+
+When a Build runs out of memory, raise [BuildMem](/configuration/app-parameters/aws/BuildMem) or, on AWS, run Builds on larger nodes with [build_node_type](/configuration/rack-parameters/aws/build_node_type).
+
+Two messages can appear in the output of `convox build` and `convox deploy` while a Build runs:
+
+| Message | Meaning |
+|---------|---------|
+| `log stream interrupted, retrying...` | The log stream reconnects on its own and the Build is not affected. Before Rack version `3.26.3` the message read `build log stream interrupted, retrying...` and the output stopped there |
+| `pod <name> no longer exists` | The build pod was deleted while its output was being followed |
+
 ## My environment variables disappear after deploying
 
-This happens because of how Convox manages state through [Releases](/reference/primitives/app/release). Running `convox env set` creates a new, unpromoted release. Running `convox deploy` creates a release based on the **currently active** release's environment, not the latest unpromoted one.
+Every [Release](/reference/primitives/app/release) carries its own environment. `convox env set` and `convox env unset` create a new Release, which is not promoted unless you pass `--promote`. A Build creates its Release from the environment of the App's newest Release, whether or not that Release was promoted.
 
-If you set an environment variable but deploy before promoting it, the deployment overwrites your change:
+A variable disappears from the running App when the newest Release does not have it at the time of the Build:
 
-1. `R1` is active.
-2. `convox env set FOO=bar` creates `R2` (not promoted). `R1` is still active.
-3. `convox deploy` creates `R3` based on `R1`'s environment. `FOO=bar` is lost.
+1. `R1` is active and has `FOO=bar`.
+2. `convox env unset FOO` creates `R2` without `FOO`. `R2` is not promoted, so the running Processes still have `FOO`.
+3. `convox deploy` creates `R3` from `R2`'s environment and promotes it. `FOO` is no longer set.
 
-**To avoid this**, promote your environment changes before deploying:
+The same applies in the other direction: a variable set with `convox env set` and not promoted takes effect with the next deploy, because the Build starts from the Release that has it.
 
-```bash
-$ convox env set FOO=bar -a myapp
-# Creates release R2
-$ convox releases promote R2 -a myapp
-# Now R2 is active
-$ convox deploy -a myapp
-# New release inherits FOO=bar from R2
-```
+From CLI version `3.25.1`, `convox build`, `convox deploy` and `convox test` check for this before a Build and report the variables that would be dropped. See [Environment Drop Guard](/reference/cli/build#environment-drop-guard).
 
-Or use the `--promote` flag to set and promote in one step:
+**To avoid this**, apply each environment change when you make it, with `--promote`:
 
 ```bash
 $ convox env set FOO=bar --promote -a myapp
+Setting FOO... OK
+Release: RCDEFGHIJKL
+Promoting RCDEFGHIJKL...
+...
+OK
 ```
+
+To see what the next Build starts from, list the Releases. The first row is the newest Release, and `active` marks the running one:
+
+```bash
+$ convox releases -a myapp
+ID           STATUS  BUILD        CREATED        DESCRIPTION
+RBCDEFGHIJK          BABCDEFGHIJ  2 minutes ago  env remove:FOO
+RABCDEFGHIJ  active  BABCDEFGHIJ  1 hour ago
+```
+
+Here the next Build drops `FOO`. Run `convox releases info RBCDEFGHIJK -a myapp` to see the environment it would use.
 
 See [Environment Variables](/configuration/environment) for more details.
 

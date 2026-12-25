@@ -23,13 +23,15 @@ A CLI installed Rack will have a Rack name with no organization prefix:
 You can transfer the Rack state to the Console by using the `rack mv` command. Use the organization name you created in the Console as the prefix before the Rack name you wish to move to:
 ```bash
     $ convox rack mv staging acme/staging
-    moving rack staging to acme/staging
+    moving rack staging to acme/staging... OK
 
     $ convox racks
     NAME               PROVIDER  STATUS
     acme/staging       gcp       running
 ```
 The Rack now appears in the Convox Console, and teammates logged into the same organization see it from their own CLI. Teammates with write access to the Rack can update it from their CLI or the Console and view its update logs. See [Rack Read and Rack Write](/management/rbac#rack-read-and-rack-write) for what read access allows.
+
+Before the Console can update the Rack, attach a runtime integration to it in **Rack Settings**. See [Attach a Runtime Integration](/management/import-rack#attach-a-runtime-integration).
 
 ### Moving an AWS Rack
 
@@ -52,13 +54,16 @@ Due to an underlying issue with the way that AWS manages permissions when instal
 You can move any Console-managed Rack back to being locally managed only with the same command. Moving a Rack out of the Console needs write access to the Rack:
 ```bash
     $ convox rack mv acme/staging staging
-    moving rack acme/staging to staging
+    moving rack acme/staging to staging... OK
 
     $ convox racks
     NAME               PROVIDER  STATUS
     staging            gcp       running
 ```
 Terraform state will be transferred to your local machine for exclusive management.
+
+The Rack must be a V3 Rack with no Workflows attached, and the CLI must not already have a Rack of that name on your machine. See [Moving a Rack Back to CLI](/management/import-rack#moving-a-rack-back-to-cli) for every requirement and [rack mv Errors](/management/import-rack#rack-mv-errors) for what each refusal means.
+
 ## Access rack cluster in the EKS UI (AWS only)
 You can view the Kubernetes resources deployed to your cluster with the AWS Management Console.
 

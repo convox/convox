@@ -72,7 +72,8 @@ Updating parameters... OK
 - Setting an appropriate memory allocation is critical for successful builds:
   - Too low: Builds may fail with out-of-memory errors
   - Too high: May waste resources or prevent builds from being scheduled if nodes don't have sufficient capacity
-- This parameter sets a request (minimum guaranteed allocation) for memory resources. Unlike CPU, memory is a hard limit, and exceeding it will cause the build process to be terminated.
+- On a Rack, `BuildMem` sets a memory request, not a limit. The build pod is scheduled onto a node with at least that much memory unreserved, and the Build can use more than the request when the node has it free.
+- A Build that uses more memory than its node has can be killed, or can make the node stop responding, which fails the Build with one of the reasons listed under [builds info](/reference/cli/builds#builds-info). Raising `BuildMem` places the build pod on a node with more room.
 - Common symptoms of insufficient build memory include:
   - Build failures during dependency installation
   - Node.js or Yarn reporting heap out-of-memory errors

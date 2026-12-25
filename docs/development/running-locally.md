@@ -86,8 +86,8 @@ convox services
 ```
 
 ```text
-SERVICE  DOMAIN                                PORTS
-web      web.myapp.dev.localdev.convox.cloud  443:3000
+SERVICE  DOMAIN                               PORTS     SCALE
+web      web.myapp.dev.localdev.convox.cloud  443:3000  1
 ```
 
 Navigate to the domain shown in your browser. You will see a certificate warning because the local Rack uses self-signed certificates.

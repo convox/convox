@@ -27,7 +27,8 @@ Rolling back to an old [Release](/reference/primitives/app/release) will make a 
 of that [Release](/reference/primitives/app/release) and promote the copy.
 ```bash
 $ convox releases rollback RBCDEFGHIJ -a myapp
-Rolling back to RBCDEFGHIJ...
+Rolling back to RBCDEFGHIJ... OK, RZYXWVUTSR
+Promoting RZYXWVUTSR...
 2026-01-15T14:30:49Z system/k8s/atom/app Status: Running => Pending
 2026-01-15T14:30:51Z system/k8s/web Scaled up replica set web-745f845dc to 1
 2026-01-15T14:30:51Z system/k8s/web-745f845dc Created pod: web-745f845dc-rzl2q
@@ -37,22 +38,26 @@ Rolling back to RBCDEFGHIJ...
 2026-01-15T14:30:55Z system/k8s/web-745f845dc-rzl2q Successfully pulled image "registry.host/convox/myapp:web.BABCDEFGHI"
 2026-01-15T14:30:56Z system/k8s/web-745f845dc-rzl2q Created container main
 2026-01-15T14:30:56Z system/k8s/web-745f845dc-rzl2q Started container main
-OK, RZYXWVUTSR
+OK
 ```
+
+The first line names the new Release, `RZYXWVUTSR` here, which is the copy that gets promoted:
 
 ```bash
 $ convox releases -a myapp
 ID          STATUS  BUILD       CREATED         DESCRIPTION
-RZYXWVUTSR  active  BABCDEFGHI  1 minute ago    build 0a1b2c3d4e5f my commit message
+RZYXWVUTSR  active  BABCDEFGHI  1 minute ago    env remove:FOO
 RCDEFGHIJK          BABCDEFGHI  5 minutes ago   env add:FOO
 RBCDEFGHIJ          BABCDEFGHI  10 minutes ago  build 0a1b2c3d4e5f my commit message
 ```
 
 ## How Rollbacks Work
 
-Rolling back creates a new Release with the same build and environment as the target release. The original release is not modified. Environment variables from the target release are preserved in the new release.
+Rolling back creates a new Release with the same Build and environment as the target Release. The target Release is not modified. Environment variables from the target Release are preserved in the new Release, so a variable added or changed after the target Release, such as a rotated secret, goes back to what the target Release had.
 
-Database migrations are not automatically reverted during a rollback. If you have applied destructive database changes since the target release, you may need to handle the migration rollback separately.
+`convox releases promote` does not roll back. Promoting a Release older than the active one fails with `can not promote an older release, try rollback`.
+
+Database migrations are not automatically reverted during a rollback. If you have applied destructive database changes since the target Release, you may need to handle the migration rollback separately.
 
 ## See Also
 

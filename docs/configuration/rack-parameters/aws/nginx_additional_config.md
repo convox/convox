@@ -10,7 +10,13 @@ url: /configuration/rack-parameters/aws/nginx_additional_config
 ## Description
 The `nginx_additional_config` parameter passes additional key-value configuration pairs to the nginx ingress controller's ConfigMap. This provides fine-grained control over nginx behavior beyond the standard Rack parameters.
 
-This parameter applies when [router_type](/configuration/rack-parameters/aws/router_type) is `nginx`, the default for AWS Racks. When `router_type=contour`, the parameter has no effect and the CLI prints a warning.
+This parameter applies to the nginx router, the default for AWS Racks. What it does depends on [router_type](/configuration/rack-parameters/aws/router_type):
+
+| `router_type` | `nginx_additional_config` |
+|:--------------|:--------------------------|
+| `nginx` | applied to the public router |
+| `envoy-gateway` | not applied by Envoy Gateway. While it is set, traffic does not move from nginx to Envoy Gateway by itself. See [Envoy Gateway](#envoy-gateway) |
+| `contour` | no effect. The CLI prints `WARNING: nginx_additional_config has no effect when router_type=contour` |
 
 ## Default Value
 The default value is an empty string (`""`).
@@ -40,7 +46,7 @@ Updating parameters... OK
 
 Each `convox rack params set` replaces the whole value, so include the keys already set when you add one.
 
-A value that contains spaces or semicolons needs shell quoting. For example, from Rack version `3.26.1` the router refuses requests with more than 1000 header lines, and an `http-snippet` raises that limit (see [Ingress Router](/configuration/ingress-router#request-header-limit)):
+A value that contains spaces or semicolons needs shell quoting. For example, from Rack version `3.26.1` the nginx router refuses requests with more than 1000 header lines, and an `http-snippet` raises that limit (see [Ingress Router](/configuration/ingress-router#request-header-limit)):
 
 ```bash
 $ convox rack params set 'nginx_additional_config=http-snippet=max_headers 2000;' -r rackName
@@ -70,8 +76,20 @@ From Rack version `3.25.13`, when a request carries an `X-Forwarded-Host` header
 
 Refer to the [nginx ingress controller documentation](https://kubernetes.github.io/ingress-nginx/user-guide/nginx-configuration/configmap/) for available configuration options.
 
+### Envoy Gateway
+
+With `router_type=envoy-gateway` (Rack version `3.26.3` or later), Envoy Gateway applies none of the entries in `nginx_additional_config`, the keys described on this page included. While the parameter is set:
+
+| Where | What you see |
+|:------|:-------------|
+| every `convox rack params set` | `WARNING: nginx_additional_config is not applied by envoy-gateway. Traffic does not switch while it is set, unless router_migration=force` |
+| `convox rack`, under `Router Status` | the blocked item `rack: nginx_additional_config is not applied by envoy-gateway` |
+
+A Rack that has not moved yet keeps its traffic on nginx, where the entries still apply. To move it to Envoy Gateway, clear the parameter, or set [`router_migration=force`](/configuration/rack-parameters/aws/router_migration) to move without the entries. On a Rack that Envoy Gateway already serves, setting the parameter does not return traffic to nginx, and the entries have no effect. See [Ingress Router](/configuration/ingress-router#moving-to-envoy-gateway).
+
 ## See Also
 - [router_type](/configuration/rack-parameters/aws/router_type)
+- [router_migration](/configuration/rack-parameters/aws/router_migration)
 - [proxy_protocol](/configuration/rack-parameters/aws/proxy_protocol)
 - [Ingress Router](/configuration/ingress-router)
 - [ssl_ciphers](/configuration/rack-parameters/aws/ssl_ciphers)

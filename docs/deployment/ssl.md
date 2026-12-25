@@ -29,9 +29,9 @@ To list your current certificates:
 
 ```bash
 $ convox certs --generated
-ID                          DOMAIN                   EXPIRES
-cert-xxxxxxxxxxxxxx         *.example.com            1 year from now
-cert-yyyyyyyyyyyyyy         myapp.example.org        1 year from now
+ID                   DOMAIN             EXPIRES          Status
+cert-xxxxxxxxxxxxxx  *.example.com      1 year from now  Ready
+cert-yyyyyyyyyyyyyy  myapp.example.org  1 year from now  Ready
 ```
 
 To delete an existing certificate:
@@ -42,6 +42,8 @@ Deleting certificate cert-xxxxxxxxxxxxxx... OK
 ```
 
 For a certificate generated with `--issuer letsencrypt`, this deletes the certificate's Secret. The Rack continues to renew that certificate and reissues the Secret, so the certificate reappears in `convox certs --generated`. Imported certificates and self-signed generated certificates are Secrets only, so deleting them removes them.
+
+To request new certificates for an App's custom domains, run `convox certs renew -a <app>`. From Rack version `3.26.3` it exits with `ERROR: certificate cert-<service>-domains is missing, promote a new release to create it` when a Service's custom domain certificate does not exist. See [certs renew](/reference/cli/certs#certs-renew).
 
 ## Advanced SSL Configuration: Let's Encrypt DNS-01 Challenge with Route53 (AWS)
 
@@ -169,6 +171,8 @@ This allows you to securely use the same SSL certificate across multiple apps or
 Certificates generated with `convox certs generate --issuer letsencrypt` live in the rack namespace and are renewed automatically on their normal schedule. When a service references one through the `certificate:` option, the Rack copies the certificate into the app's namespace at deploy time.
 
 Starting with rack version 3.25.1, the Rack also propagates each renewal to those copies as soon as it is observed, so running services always serve the current certificate without requiring a new deploy. Each renewal updates only the copies of that same certificate, and certificates issued per-service from the `domain:` attribute are managed in place and need no propagation.
+
+On a Rack whose router is [Envoy Gateway](/configuration/ingress-router), certificates are issued, renewed and listed by `convox certs` the same way. Envoy Gateway serves the router's default certificate in place of one that is past its end date, with a warning in `convox rack`, where nginx serves the expired certificate as it is. For the other differences in how certificates are served, see [Differences between nginx and Envoy Gateway](/configuration/ingress-router#differences-between-nginx-and-envoy-gateway).
 
 ## Private Key Reuse on Renewal
 
