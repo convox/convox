@@ -7,7 +7,7 @@ url: /cloud/cli-reference/resources
 
 # Resource Management (Cloud Databases)
 
-Cloud Databases are defined in your `convox.yml` using a managed resource type. The CLI provides commands to interact with these managed databases.
+Cloud Databases are defined in your `convox.yml` with `provider: aws`. The CLI provides commands to interact with these managed databases.
 
 ### resources
 
@@ -18,7 +18,7 @@ $ convox cloud resources -a <app> -i <machine>
 ```
 
 **Options:**
-- `--watch`: Watch for updates
+- `--watch`: Rerun the command every given number of seconds
 
 **Example:**
 ```bash
@@ -78,6 +78,12 @@ $ convox cloud resources import <resource> -a <app> -i <machine>
 $ convox cloud resources import database -a myapp -i staging --file backup.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL, as `convox cloud resources export` writes it. A `pg_dump` custom-format file fails with `ERROR: ERROR: import failed`. The application needs a promoted Release before its database can be imported into. Running the import twice loads the data twice. See [resources import](/reference/cli/resources#resources-import) for how an import behaves when the connection drops or the import runs long.
+
+### resources proxy
+
+`convox cloud resources proxy` is not available. The command fails with `resources proxy is not available on Cloud machines`. Use `convox cloud resources console` to reach a database.
 
 ### resources info
 

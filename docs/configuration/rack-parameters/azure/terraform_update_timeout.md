@@ -15,7 +15,7 @@ The default value for `terraform_update_timeout` is `2h` (2 hours).
 
 ## Use Cases
 - **Large Clusters**: Extending the timeout for clusters where node pool updates take longer than 2 hours.
-- **Version Upgrades**: AKS version upgrades on large clusters can exceed default timeouts.
+- **Version Upgrades**: AKS version upgrades on large clusters can exceed default timeouts. That includes a move to a newer Kubernetes patch with [k8s_version_pin](/configuration/rack-parameters/azure/k8s_version_pin), which replaces the nodes of every pool.
 
 ## Setting Parameters
 To set the `terraform_update_timeout` parameter, use the following command:
@@ -31,3 +31,4 @@ The value must be a valid Go duration string (e.g., `2h`, `90m`, `2h30m`). This 
 ## See Also
 - [additional_node_groups_config](/configuration/rack-parameters/azure/additional_node_groups_config) for configuring additional node pools (all respect this timeout)
 - [additional_build_groups_config](/configuration/rack-parameters/azure/additional_build_groups_config) for configuring build node pools
+- [k8s_version_pin](/configuration/rack-parameters/azure/k8s_version_pin) for moving the Rack to a Kubernetes patch

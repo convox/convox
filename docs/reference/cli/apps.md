@@ -110,6 +110,8 @@ With CLI 3.26.1 or later:
 
 With Rack version 3.26.2 or later, or with CLI 3.26.2 or later, if the App's Build cannot be exported, the command stops with the export error and exits 1 before packaging, and with `--file` the file is left empty. See [builds export](/reference/cli/builds#builds-export) for the error each combination prints.
 
+The Build step follows the rules of `convox builds export`. From Rack version 3.26.3 it stays connected through the Console until the images are copied. See [Long Exports and Imports](/reference/cli/builds#long-exports-and-imports).
+
 ## apps import
 
 Import an app
@@ -133,6 +135,14 @@ Import an app
     Promoting RJIHGFEDCB... OK
     Importing resource database... OK
 ```
+
+The import runs its steps in the order shown and stops at the first one that fails. Later Resources and the App's parameters are then not applied.
+
+| Step | Behavior |
+| ---- | -------- |
+| Build | Follows the rules of [`convox builds import`](/reference/cli/builds#builds-import). From Rack version 3.26.3 it stays connected through the Console while the images are copied, and an interrupted import creates no Build and no Release |
+| Promote | Has no `--force`. From Rack version 3.26.3, an App whose `convox.yml` has two Resources with names that differ only in digits stops here, after the Build and the environment are imported. Run `convox releases promote <release> --force`, then load each Resource with `convox resources import`. See [Resource Names](/reference/primitives/app/resource#resource-names) |
+| Resources | Each one follows the rules of [`convox resources import`](/reference/cli/resources#resources-import). A Resource that takes longer than 55 seconds to load through the Console stops the command with `rack api did not respond in time and the request may still be running on the rack, check its result before running it again`, while that Resource's import finishes on the Rack. Load a large Resource on its own with `convox resources import` to avoid that |
 ## apps info
 
 Get information about an app
@@ -149,6 +159,7 @@ Get information about an app
     Generation  3
     Locked      false
     Release     RABCDEFGHI
+    Router      0a1b2c3d4e5f.convox.cloud
 ```
 ## apps lock
 

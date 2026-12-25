@@ -17,7 +17,9 @@ While cost tracking is off, saving a budget fails: the Rack rejects a cap, alert
 
 ## Cost Overview (Organization)
 
-Navigate to **Organization > Cost Overview** to see aggregate spend across all Apps and Racks.
+Navigate to **Infrastructure > Cost Overview** in the Console sidebar to see aggregate spend across all Apps and Racks.
+
+![The Cost Overview page with the range pickers, total spend and the App table](/images/documentation/console/budget-management/cost-overview.png)
 
 The overview displays:
 
@@ -46,7 +48,7 @@ Informational banners surface when:
 
 ## Per-App Budget Configuration
 
-Navigate to **Organization > Rack > App > Budget** to configure an individual App's budget.
+Open **Racks**, select the Rack, select the App, and click the **Budget** tab to configure an individual App's budget. The tab is shown for Apps on V3 Racks.
 
 ### Budget Header
 
@@ -57,6 +59,8 @@ The header card shows:
 - **Last updated** timestamp
 
 ### Configuration Form
+
+![The Budget Configuration card with the cap, alert threshold, at-cap action and pricing adjustment](/images/documentation/console/budget-management/budget-form.png)
 
 | Field | Description | Range |
 |---|---|---|
@@ -72,7 +76,7 @@ The pricing adjustment accounts for Enterprise Discount Programs, Savings Plans,
 | Action | Behavior |
 |---|---|
 | Alert Only | Send notifications (Slack, Discord) when cap is reached. No enforcement. |
-| Block New Deploys | Reject `release promote`, scaling and `convox run` with a 409 error until the cap is raised above current spend or the month rolls over. A budget reset lifts the block only until the next accumulator tick if spend is still at or above the cap. |
+| Block New Deploys | Reject `release promote`, scaling and `convox run` with a 409 error until the cap is raised above current spend or the month rolls over. A budget reset lifts the block only until the next budget check, within 10 minutes, if spend is still at or above the cap. |
 | Auto-Shutdown | Scale all eligible Services to 0 replicas after a countdown set by `budget.notifyBeforeMinutes` in convox.yml, 30 minutes by default. Services listed in the `budget.neverAutoShutdown` array in convox.yml are excluded, and so are agent and stateful Services. See [Budget Caps](/management/budget-caps) for shutdown ordering and eligibility. |
 
 All changes are audit-logged with the acting user's email.
@@ -92,27 +96,33 @@ When the at-cap action is set to Auto-Shutdown, the system follows a state machi
 
 Budget cap reached. A banner displays a countdown timer (default 30 minutes). During this window:
 
-- **Raise Cap:** Opens a dialog to increase the monthly cap above current spend, which cancels the shutdown. On Racks at `3.25.10` or later, the countdown does not arm again unless spend crosses the new cap.
-- **Cancel Shutdown:** Resets the budget state without changing the cap. If spend is still at or above the cap, the next accumulator tick, within 10 minutes, arms a new countdown.
+- **Raise cap:** Opens a dialog to increase the monthly cap above current spend, which cancels the shutdown. On Racks at `3.25.10` or later, the countdown does not arm again unless spend crosses the new cap.
+- **Cancel shutdown:** Resets the budget state without changing the cap. If spend is still at or above the cap, the next budget check, within 10 minutes, starts a new countdown.
+
+![The armed auto-shutdown banner with its countdown and the Raise cap and Cancel shutdown buttons](/images/documentation/console/budget-management/shutdown-armed.png)
 
 ### Active
 
 Countdown expired. All eligible Services have been scaled to 0 replicas. The banner shows how many Services were affected and when shutdown occurred.
 
-- **Restore Now:** Immediately restores all Services to their original replica counts and applies a 24-hour cooldown before auto-shutdown can re-arm.
+- **Restore now:** Immediately restores all Services to their original replica counts and applies a 24-hour cooldown before auto-shutdown can re-arm.
 
 ### Recovered
 
 Services have been restored. A success banner confirms recovery and displays any cooldown period.
 
-- **Dismiss Banner:** Acknowledges the recovery and clears the banner.
+- **Dismiss banner:** Acknowledges the recovery and clears the banner.
 
 ### Failed
 
 Shutdown or restore operation failed. The banner shows the failure reason (Kubernetes API failure, state corruption, admission webhook rejection, etc.).
 
-- **Reset Budget Cap:** Clears the failed state and returns the App to normal.
+- **Reset budget cap:** Clears the failed state and returns the App to normal.
 - **Investigate:** Opens the budget caps documentation.
+
+### Preview Auto-Shutdown
+
+When the at-cap action is Auto-Shutdown, the Budget tab shows a **Preview auto-shutdown** card. **Run simulation** runs a dry run that changes nothing on the App and lists each Service as `stop` or `skip`, with the number of Services that would stop and the estimated savings per hour. Each run sends the `app:budget:auto-shutdown:simulated` event to the Rack's webhook receivers and notification integrations.
 
 ### Cap Raise Dialog
 
@@ -131,7 +141,7 @@ Resets the budget enforcement state:
 - Re-enables normal operations and new deploys
 - For Active (shutdown) state: restores Services to original replica counts with 24-hour cooldown
 - For Armed state: cancels the scheduled shutdown
-- If spend is still at or above the cap, the next accumulator tick, within 10 minutes, blocks deploys again or arms a new countdown. After a restore, the 24-hour cooldown holds off a new shutdown.
+- If spend is still at or above the cap, the next budget check, within 10 minutes, blocks deploys again or starts a new countdown. After a restore, the 24-hour cooldown holds off a new shutdown.
 - The Budget Reset dialog leaves the 24-hour cooldown in place. To clear it, run `convox budget reset --force-clear-cooldown <app>` (Administrator role required), or use **Reset Period** in the Cost Breakdown section below, which also zeroes spend.
 
 ## Per-App Cost Breakdown

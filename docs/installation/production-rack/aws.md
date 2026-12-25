@@ -47,7 +47,7 @@ The table below lists common install-time parameters; the complete reference is 
 
 | Name                     | Default                | Description                                                                                                    |
 | -------------------------|------------------------|----------------------------------------------------------------------------------------------------------------|
-| **access_log_retention_in_days**   |         7          | Passed to Fluentd for the nginx access log output, which goes to log group `/convox/<rack-name>/system`, stream `/nginx-access-logs`. It sets no retention on that log group; use [cloudwatch_retention_in_days](/configuration/rack-parameters/aws/cloudwatch_retention_in_days) for that |
+| **access_log_retention_in_days**   |         7          | Passed to Fluentd for the router access log output, which goes to log group `/convox/<rack-name>/system`, stream `/nginx-access-logs`. It sets no retention on that log group; use [cloudwatch_retention_in_days](/configuration/rack-parameters/aws/cloudwatch_retention_in_days) for that |
 | **availability_zones**   |                        | Comma-separated list of AZ names. When unset, the Rack uses the region's first three standard AZs in alphabetical order (two with `high_availability=false`). List at least that many. See [availability_zones](/configuration/rack-parameters/aws/availability_zones) |
 | **build_node_enabled**   |     false              | Enable a dedicated build node |
 | **build_node_type**      | same as **node_type**  | Node type for the build node |
@@ -76,11 +76,11 @@ The table below lists common install-time parameters; the complete reference is 
 | **schedule_rack_scale_down**   |                        | Rack scale down schedule is specified by the user following the Unix cron syntax format. Example: "0 18 * * 5". The supported cron expression format consists of five fields separated by white spaces: [Minute] [Hour] [Day_of_Month] [Month_of_Year] [Day_of_Week]. More details on the CRON format can be found in [Crontab](https://crontab.guru/) and [examples](https://crontab.guru/examples.html). The time is calculated in **UTC**. |
 | **schedule_rack_scale_up**    |                        | Rack scale up schedule is specified by the user following the Unix cron syntax format. Example: "0 0 * * 0". The supported cron expression format consists of five fields separated by white spaces: [Minute] [Hour] [Day_of_Month] [Month_of_Year] [Day_of_Week]. More details on the CRON format can be found in [Crontab](https://crontab.guru/) and [examples](https://crontab.guru/examples.html). The time is calculated in **UTC**. |
 | **private**              | **true**               | Put nodes in private subnets behind NAT gateways                                                               |
-| **proxy_protocol**       | **false**               | Enable proxy protocol. With this parameter set, the client source ip will be available in the request header `x-forwarded-for` key. **Requires 5 - 10 minutes downtime**. This is not applicable for **internal_router**        |
+| **proxy_protocol**       | **false**               | Enable proxy protocol. With this parameter set, the client source ip will be available in the request header `x-forwarded-for` key. **Requires 5 - 10 minutes downtime** on the nginx router. This is not applicable for **internal_router**. See [proxy_protocol](/configuration/rack-parameters/aws/proxy_protocol) |
 | **region**               | **us-east-1**          | AWS Region                                                                                                     |
 | **syslog**               |                        | Forward logs to a syslog endpoint (e.g. **tcp+tls://example.org:1234**)                                        |
-| **ssl_ciphers**          |                        | SSL ciphers to use for [nginx](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ciphers). They must be separated by colon.|
-| **ssl_protocols**        |                        | SSL protocols to use for [nginx](https://nginx.org/en/docs/http/ngx_http_proxy_module.html#proxy_ssl_protocols) (e.g. **TLSv1.2 TLSv1.3**). They must be separated by spaces.|
+| **ssl_ciphers**          |                        | SSL ciphers for the Rack router, in the [nginx](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_ciphers) format. They must be separated by colon. See [ssl_ciphers](/configuration/rack-parameters/aws/ssl_ciphers) for the names the Envoy Gateway router accepts|
+| **ssl_protocols**        |                        | SSL protocols for the Rack router, in the [nginx](https://nginx.org/en/docs/http/ngx_http_ssl_module.html#ssl_protocols) format (e.g. **TLSv1.2 TLSv1.3**). They must be separated by spaces. See [ssl_protocols](/configuration/rack-parameters/aws/ssl_protocols)|
 | **tags**                 |                        | Custom tags to add with AWS resources (e.g. **key1=val1,key2=val2**)|
 | **user_data**            |                        | Custom user data to pass to the instance to be run when it is added to your Rack |
 | **user_data_url**            |                    | URL for script file containing custom user data to pass to the instance to be run when it is added to your Rack. Enables support for large script file |
@@ -94,36 +94,34 @@ The table below lists common install-time parameters; the complete reference is 
 
 ### Cluster Endpoint Access
 
-Convox allows you to configure access to the Kubernetes API server endpoint for your EKS cluster. This functionality is accessible through the Convox Console under the Rack Settings menu in the Security tab. To configure the cluster endpoint access mode, navigate to your rack, select it, and click the cogwheel in the upper right-hand corner of the screen.
+Convox allows you to configure access to the Kubernetes API server endpoint for your EKS cluster. The setting is in the Convox Console, on the Rack's **Rack Settings** page, in the **Security Settings** card, under **EKS Endpoint Privacy**. It is shown for V3 AWS Racks and needs a Pro plan or higher.
+
+![The Security Settings card with EKS Endpoint Privacy set to public-private and its CIDR list](/images/documentation/installation/production-rack/aws/eks-endpoint-privacy.png)
 
 ### Modes of Cluster Endpoint Access
 
-There are four modes available for configuring the cluster endpoint access:
+The **EKS Endpoint Privacy** list offers these modes, written in lowercase in the list (`public`, `public-private`, `private`, `semi-private`):
 
 - **Public**: The EKS cluster endpoint is accessible from outside the VPC, allowing external connections. This is the default configuration. Although publicly accessible, it is secured through multiple layers of protection to ensure that only authorized access is permitted.
 
-- **Public-Private**: This hybrid mode enables both public and private network access to your EKS cluster API server simultaneously. External clients (such as CI/CD systems and developer machines) can connect via the public endpoint, while in-VPC resources (pods, services, and internal tools) automatically use the private endpoint for improved performance and security. This mode provides a balance between operational flexibility and security, allowing you to maintain external management capabilities while keeping node-to-control-plane communication private. It's ideal for organizations transitioning to more restrictive configurations or those requiring both external tool access and compliance with private network requirements.
-
-- **Semi-Private**: In this mode, the cluster temporarily switches to public access during updates or configuration changes, then reverts to private when complete. This mode is suitable for older racks and any version, but enabling Semi-Private mode will add approximately 15 minutes to each update.
+- **Public-Private**: Clients outside the VPC use the public endpoint, and nodes and pods use the private one. With this mode selected, the card shows **EKS Public-Private CIDR Whitelist**. On Racks at version `3.23.1` or later, it limits which addresses can reach the public endpoint. On a cluster that was never restricted the list holds `0.0.0.0/0`, which allows every address: remove it, then click **Add CIDR** for each public range, up to 35. Private ranges are refused.
 
 - **Private**: The EKS cluster endpoint is restricted to VPC access only, ensuring that only internal traffic can access it. This mode provides the highest level of security by limiting access to within the VPC while maintaining full Convox API functionality.
+
+- **Semi-Private**: In this mode, the cluster temporarily switches to public access during updates or configuration changes, then reverts to private when complete. Semi-Private mode adds approximately 15 minutes to each update. The list offers it only on a Rack that is already set to it.
 
 The mode sets who can reach the API server. The [eks_control_plane_private_subnets](/configuration/rack-parameters/aws/eks_control_plane_private_subnets) parameter sets which subnets hold the API server's network interfaces in your VPC.
 
 ### Requirements
 
-The **Public-Private** mode requires version `3.22.4` or later. The **Semi-Private** mode is available for all rack versions, and **Public** is the default state.
-
-To access these settings:
-
-1. Log in to the Convox Console.
-2. Navigate to your Rack Settings by selecting the rack and clicking the cogwheel in the upper right-hand corner of the screen.
-3. Go to the **Security** tab to configure the cluster endpoint access mode.
+**Public** is the default state. The **Private** mode requires Rack version `3.18.9` or later, and the **Public-Private** mode requires version `3.22.4` or later. The list shows only the modes the Rack's version supports.
 
 ### How to Use or Test the Feature
 
-1. **Access the Security tab in the Rack Settings to configure the cluster endpoint access mode.**
-
-2. **Wait approximately 10 minutes for the update to apply.**
+1. Log in to the Convox Console.
+2. Open **Racks**, select the Rack, and click **Rack Settings** in the Rack's menu.
+3. In the **Security Settings** card, select a mode under **EKS Endpoint Privacy**.
+4. Click **Apply**. The Console starts a Rack update and opens the Rack's **Updates** page.
+5. Wait approximately 10 minutes for the update to apply.
 
 For more details on updating your rack, refer to the [Updating a Rack](/management/cli-rack-management) page.

@@ -38,19 +38,23 @@ To integrate Contentful with your Convox environment, ensure you have:
 #### Step 2: Create a Deploy Key in the Convox Console
 
 1. Log in to the [Convox Console](https://console.convox.com)
-2. Navigate to **Settings** from the left sidebar
-3. Go to the **Deploy Keys** section
-4. Click **Create** to generate a new deploy key
-5. Give your deploy key a descriptive name (e.g., "Contentful Integration")
-6. Copy the generated deploy key value - you will need this in the next step
+2. Open **CI/CD > Deploy Keys** in the left sidebar
+3. Under **Create New Deploy Key**, give your deploy key a descriptive name (e.g., "Contentful Integration")
+4. Click **Create Key** to generate the deploy key
+5. Copy the generated deploy key value. It is displayed only once, and you will need it in the next step
 
-![Convox Deploy Key Creation](/images/documentation/integrations/headless-cms/contentful/convox-deploy-key.png)
+![The Deploy Keys page with the Create New Deploy Key form and the keys table](/images/documentation/management/deploy-keys/create.png)
+
+See [Deploy Keys](/management/deploy-keys) for expiration, roles and plan limits.
 
 #### Step 3: Configure the Convox App in Contentful
 
 1. In Contentful, navigate to **Apps** > **Installed apps**
 2. Find and select the Convox app you installed
 3. In the configuration screen, paste your Convox Deploy Key into the provided field
+
+![The Connect Convox configuration screen in Contentful with the deploy key field](/images/documentation/integrations/headless-cms/contentful/convox-deploy-key.png)
+
 4. Click **Add Workflows** to connect to the Convox API
 
 ![Convox App Configuration](/images/documentation/integrations/headless-cms/contentful/contentful-app-config.png)

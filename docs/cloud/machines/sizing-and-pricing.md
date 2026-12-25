@@ -1,13 +1,13 @@
 ---
 title: "Sizing and Pricing"
-description: "Convox Cloud Machine pricing across the X-Small, Small, Medium, and Large tiers, with fixed monthly rates, resource specs, and X-Small free hours."
+description: "Convox Cloud Machine sizes and prices across the X-Small, Small, Medium, and Large tiers, with resource specs, hourly billing, and X-Small free hours."
 slug: sizing-and-pricing
 url: /cloud/machines/sizing-and-pricing
 ---
 
 # Sizing and Pricing
 
-Convox Cloud offers predictable pricing based on machine size. Choose the right size for your workload and pay a fixed monthly price with no hidden infrastructure costs.
+Convox Cloud prices a machine by its size, with no separate infrastructure costs. Each size has a monthly rate. Machines are billed by the hour for the time they run, totaled and invoiced monthly.
 
 ## Machine Tiers
 
@@ -20,7 +20,7 @@ Convox Cloud offers predictable pricing based on machine size. Choose the right 
 | **Medium** | 2 | 4 GB | $75 | $0.102 | - |
 | **Large** | 4 | 8 GB | $150 | $0.205 | - |
 
-*Hourly pricing for reference; billing is monthly
+*Hourly prices are approximate: the monthly price divided by 730 hours. Machines are metered by the hour and invoiced monthly
 **X-Small tier includes 250 free hours per month
 
 ### Resource Specifications
@@ -125,9 +125,10 @@ See [Database Sizing and Pricing](/cloud/databases/sizing-and-pricing) for detai
 ## Billing Details
 
 ### Billing Cycle
-- Monthly billing
-- Pro-rated for partial months
-- Automatic renewal
+- Machines are metered by the hour and invoiced monthly
+- A machine that exists for part of a month is billed for the hours it ran
+- After a [resize](/cloud/machines/resize), the full hours already run are billed at the old size and the hour in progress at the new size
+- Creating a machine requires a payment method on file
 
 ## Included Features
 
@@ -163,13 +164,16 @@ All machine tiers include:
 ## FAQ
 
 ### What happens if I exceed resource limits?
-Services will be throttled or may experience performance degradation. Consider upgrading your machine size.
+Services will be throttled or may experience performance degradation. Consider [resizing the machine](/cloud/machines/resize) to a larger size.
 
 ### Are there any hidden costs?
 No. The monthly machine price includes all infrastructure, bandwidth (within reasonable limits), storage, and platform features. Database costs are separate and listed clearly.
 
 ### Can I pause a machine to save costs?
-Currently, machines cannot be paused. For temporary environments, use the X-Small tier's free hours. You can create and destroy machines at any time and will be billed on a pro-rated basis.
+Currently, machines cannot be paused. For temporary environments, use the X-Small tier's free hours. You can create and delete machines at any time and are billed for the hours each machine ran.
+
+### Can I change the size of a machine?
+Yes. Resize it in place from the machine's **Settings** tab in the Console. Applications keep running and billing switches to the new size. See [Resize a Cloud Machine](/cloud/machines/resize).
 
 ### How does billing work for autoscaling?
 Autoscaling happens within your machine's resource limits. There are no additional charges for scaling services up or down within your machine.
@@ -180,6 +184,7 @@ Yes. Machines and Cloud Databases are billed separately. See the pricing example
 ## Next Steps
 
 - [Machine Management](/cloud/machines) - Learn how to create and manage machines
+- [Resize a Cloud Machine](/cloud/machines/resize) - Change a machine's size in place
 - [Cloud Databases](/cloud/databases) - Database configuration options
 - [Database Pricing](/cloud/databases/sizing-and-pricing) - Detailed database pricing
 - [Getting Started](/cloud/getting-started) - Deploy your first application

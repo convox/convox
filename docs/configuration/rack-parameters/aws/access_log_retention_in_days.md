@@ -8,7 +8,7 @@ url: /configuration/rack-parameters/aws/access_log_retention_in_days
 # access_log_retention_in_days
 
 ## Description
-The `access_log_retention_in_days` parameter sets `retention_in_days` on the Fluentd output that ships Nginx access logs to CloudWatch Logs. Those logs go to the Rack system group `/convox/<rack>/system`, in the stream `/nginx-access-logs`.
+The `access_log_retention_in_days` parameter sets `retention_in_days` on the Fluentd output that ships the public router's access logs to CloudWatch Logs. Those logs go to the Rack system group `/convox/<rack>/system`, in the stream `/nginx-access-logs`. On a Rack with [`router_type=envoy-gateway`](/configuration/rack-parameters/aws/router_type), the public access lines of the Envoy Gateway proxies go through the same output to the same stream.
 
 The value is not applied to that log group. Fluentd writes a retention policy only for a log group it creates itself, the Rack creates `/convox/<rack>/system` when it writes its first event, and Fluentd's IAM role does not grant `logs:PutRetentionPolicy`. Use [cloudwatch_retention_in_days](/configuration/rack-parameters/aws/cloudwatch_retention_in_days) to control how long CloudWatch keeps the Rack system group.
 

@@ -35,7 +35,7 @@ resources:
 
 | Attribute   | Type   | Default     | Description                                     |
 | ----------- | ------ | ----------- | ----------------------------------------------- |
-| **version** | string | `16-trixie` | The `postgres` Docker image tag. The default applies when the Resource is created |
+| **version** | string | `16-trixie` | The `postgres` Docker image tag. The default applies when the Resource is created. Write it in quotes, see [Quote the Version](/reference/primitives/app/resource#quote-the-version) |
 | **storage** | int    | `10`        | The amount of persistent storage (in GB)        |
 | **cpu**     | int    |             | CPU request and limit for the container, in millicores |
 | **mem**     | int    |             | Memory request and limit for the container, in MiB |
@@ -80,7 +80,7 @@ services:
 | Attribute                     | Type    | Default          | Description                                                                                                   |
 | ----------------------------- | ------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | **class**                     | string  | **Required**     | The compute and memory capacity of the DB instance (e.g., `db.t3.micro`, `db.m5.large`). Required for a primary; a read replica defaults to the source's class |
-| **version**                   | string  | **Required**     | The version of the database engine (e.g., `16`, `15`, `14`). Not accepted on a read replica, which runs the source's version |
+| **version**                   | string  | **Required**     | The version of the database engine (e.g., `16`, `15`, `14`). Write it in quotes: an unquoted `16.10` is read as `16.1`. Not accepted on a read replica, which runs the source's version |
 | **storage**                   | int     | `20`             | The amount of storage (in GB) to allocate for the DB instance. A read replica defaults to the source's storage and cannot be smaller |
 | **encrypted**                 | boolean | `false`          | Whether to enable storage encryption. Immutable after creation                                                |
 | **deletionProtection**        | boolean | `false`          | Whether to enable deletion protection for the DB instance                                                    |
@@ -146,6 +146,8 @@ Type "help" for help.
 database=#
 ```
 
+The console is available for the containerized `postgres` type. On an `rds-postgres` Resource the command returns `console not available for resources of type: rds-postgres`; use [`convox resources proxy`](/reference/cli/resources#resources-proxy) and a local client.
+
 ### Starting a Proxy to a Resource
 ```bash
 $ convox resources proxy database -a myapp
@@ -164,3 +166,5 @@ Exporting resource data... OK
 $ convox resources import database -f /tmp/db.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL, not a `pg_dump` custom-format archive. See [resources import](/reference/cli/resources#resources-import) for large dumps and how to check the result of an import.

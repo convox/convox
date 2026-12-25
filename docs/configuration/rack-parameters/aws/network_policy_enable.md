@@ -33,6 +33,7 @@ An App pod accepts inbound connections from:
 | `convox-monitoring` | Metrics scraping |
 | Namespaces on the same Rack sharing the App namespace's tenant label | Apps grouped under that label |
 | Any source, on a balancer's target ports only | Clients of a [balancer](/configuration/load-balancers), reaching the pods of the Service the balancer points at (Rack version `3.25.14` or later) |
+| The KEDA HTTP Add-on's proxy in the `keda` namespace, on a Rack with [`keda_http_enable=true`](/configuration/rack-parameters/aws/keda_http_enable) | Requests the router sends to a Service with a `scale.autoscale.http` trigger (Rack version `3.26.3` or later) |
 
 Everything else is denied. The tenant-label source applies only where the App namespace carries the label, which an ordinary Rack does not set.
 
@@ -49,6 +50,7 @@ Whether a cross-App call survives depends on the hostname it uses, because the t
 | The hostname `convox services` reports for a Service that is not `internal: true`, such as `web.myapp.0a1b2c3d4e5f.convox.cloud`, or a custom `domain:` | The Rack router | **Works.** The connection arrives from `<rack>-system`, an allowed source |
 | `<service>.<app>.<rack>.local` (the hostname `convox services` reports for an `internal: true` Service), or a pod IP directly | The target Service's ClusterIP, or the pod itself | **Blocked.** The connection arrives carrying the calling pod's own IP, from a namespace that is not an allowed source |
 | `<service>.<rack>-<app>.svc.cluster.local:<port>` | The target Service's ClusterIP | **Blocked**, for the same reason |
+| `<service>-http.<rack>-<app>.svc.cluster.local:8080`, the address that starts a Service with a `scale.autoscale.http` trigger | The KEDA HTTP Add-on's proxy | **Blocked**, also from the Service's own App. No App Process can open a connection to the proxy while the parameter is on |
 
 For a Service that is not `internal: true`, rewriting a blocked call to use the hostname `convox services` reports for that Service is usually the smallest change. On a Rack with [`proxy_protocol=true`](/configuration/rack-parameters/aws/proxy_protocol), the hostname of a Service that is not `internalRouter: true` works from inside the Rack with the Convox resolver on from Rack version `3.26.2`, through the load balancer. Before `3.26.2` it works only with [`disable_convox_resolver=true`](/configuration/rack-parameters/aws/disable_convox_resolver). An `internal: true` Service has no router hostname, so calls to it from other Apps are blocked. See [Service Discovery](/configuration/service-discovery).
 
@@ -116,7 +118,8 @@ Enforcement lags the policy object slightly: a freshly started pod is briefly re
 
 - **A balancer's target ports accept connections from any source.** On Rack version `3.25.14` or later, an App that defines [balancers](/configuration/load-balancers) keeps the policy, and each balancer opens only its own target ports, on the pods of the Service it points at, to every source (see [What the Policy Allows](#what-the-policy-allows)). A cross-App call into such an App on any other port is blocked like a call into any other App.
 - **On Rack versions `3.25.4` through `3.25.13`, an App that defines `balancers:` loses isolation across its whole namespace.** Those versions delete the policy from any namespace holding a balancer Service, so adding a `balancers:` block removes isolation from every Service in that App, not only from the balanced one.
-- **Hand-written KEDA triggers that dial an in-cluster App endpoint stop working.** The `keda` namespace is not an allowed source. This applies to a trigger written under [`scale.autoscale.custom`](/configuration/scaling/autoscaling); every trigger Convox generates reads CPU or memory metrics or a Prometheus endpoint, so generated triggers are unaffected.
+- **Hand-written KEDA triggers that dial an in-cluster App endpoint stop working.** The KEDA operator is not an allowed source. This applies to a trigger written under [`scale.autoscale.custom`](/configuration/scaling/autoscaling); the `cpu`, `memory`, `gpuUtilization` and `queueDepth` triggers Convox generates read CPU or memory metrics or a Prometheus endpoint, so they are unaffected.
+- **A Service with a `scale.autoscale.http` trigger can be started through the router only.** Its hostname keeps working, because the router and the KEDA HTTP Add-on's proxy are allowed sources. Its `-http` address is blocked for every App, so other Services cannot start it from inside the Rack. An `internal: true` Service has no router hostname, and a Release that puts the trigger on one is refused at promote with `service <name>: scale.autoscale.http is not supported on an internal service on a rack with network_policy_enable=true, no app could send the request that starts it`. See [HTTP Scale to Zero](/configuration/scaling/keda#http-scale-to-zero).
 - **A Service running as an agent is covered like any other pod.** `agent: true` runs the Service as a DaemonSet and binds its ports on the node. The policy selects every pod in the namespace, agents included, so confirm what needs to reach an agent's host port first.
 
 ## Disabling
@@ -158,6 +161,7 @@ A downgrade from `3.25.14` or later to a version from `3.25.4` through `3.25.13`
 - [Service Discovery](/configuration/service-discovery) for the hostnames Convox publishes for a Service
 - [Load Balancers](/configuration/load-balancers) for the `balancers:` block and dedicated load balancers
 - [Autoscaling](/configuration/scaling/autoscaling) for KEDA triggers, including `scale.autoscale.custom`
+- [HTTP Scale to Zero](/configuration/scaling/keda#http-scale-to-zero) for the `scale.autoscale.http` trigger and the requests that start a Service
 - [pod_security_standard](/configuration/rack-parameters/aws/pod_security_standard) for Pod Security Admission on App namespaces
 - [Sandbox Isolation](/sandboxes/isolation) for what a sandbox gets at each isolation level
 - [sandbox_runtime_classes](/configuration/rack-parameters/aws/sandbox_runtime_classes) and [sandbox_storage_class](/configuration/rack-parameters/aws/sandbox_storage_class) for the other Rack settings Convox Sandboxes use

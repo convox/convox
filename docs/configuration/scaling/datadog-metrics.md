@@ -127,8 +127,8 @@ ID                    SERVICE  STATUS   RELEASE      STARTED        COMMAND
 web-5bc58fb455-psd9h  web      running  RMOGLKGFMOW  7 minutes ago
 
 $ convox services -a nodejs
-SERVICE  DOMAIN                                    PORTS
-web      web.nodejs.1e5717e816e99649.convox.cloud  443:3000
+SERVICE  DOMAIN                                    PORTS     SCALE  AUTOSCALE
+web      web.nodejs.1e5717e816e99649.convox.cloud  443:3000  1-3    -
 ```
 
 You can simulate some views to make the application scale via:

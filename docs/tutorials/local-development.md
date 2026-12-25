@@ -80,8 +80,8 @@ In a second terminal, find the URL for your application:
 
 ```bash
 $ convox services
-SERVICE  DOMAIN                                PORTS
-web      web.rails.dev.localdev.convox.cloud   443:3000
+SERVICE  DOMAIN                               PORTS     SCALE
+web      web.rails.dev.localdev.convox.cloud  443:3000  1
 ```
 
 Open `https://web.rails.dev.localdev.convox.cloud` in your browser.

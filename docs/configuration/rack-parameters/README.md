@@ -1,6 +1,6 @@
 ---
 title: "Rack Parameters"
-description: "Rack parameters are settings that control a Convox rack, set at install through the Console modal, templates, or a JSON file, and managed with convox rack params."
+description: "Rack parameters control a Convox rack. Set them at install in the Console form, from a template or a JSON file, and manage them with convox rack params."
 slug: rack-parameters
 url: /configuration/rack-parameters
 ---
@@ -20,11 +20,21 @@ During rack installation, you can set any available parameters directly in the i
 
 The Convox Console provides pre-created parameter templates to help you quickly configure racks for common use cases:
 
-- **Production**: Optimized for production workloads with enhanced security and reliability
-- **Staging**: Balanced configuration suitable for staging environments
-- **Minimalist**: Minimal resource configuration for cost-sensitive deployments
-- **CMS**: Optimized for content management systems
-- **Default**: Basic configuration with most features disabled to avoid interference with existing infrastructure
+![Install Rack form in the Console with the Rack name, version, region and the template list](/images/documentation/getting-started/introduction/rack-install.png)
+
+| Template | Providers | Use it for |
+|----------|-----------|------------|
+| **Production** | AWS, GCP, Azure, DigitalOcean | Production workloads that need high availability |
+| **Staging** | AWS, GCP, Azure, DigitalOcean | Staging and pre-production environments |
+| **Minimalist** | AWS, GCP, Azure, DigitalOcean | Quick tests and throwaway environments at the lowest cost |
+| **CMS** | AWS | Content management systems such as WordPress, Drupal or Magento, which need a shared filesystem |
+| **Karpenter Prod** | AWS | Production services on a Rack that provisions nodes with [Karpenter](/configuration/scaling/karpenter) |
+| **Karpenter Stage** | AWS | Pre-production and CI/CD environments on a Karpenter Rack |
+| **GPU Production** | AWS | GPU inference in production |
+| **GPU Starter** | AWS | A first GPU inference workload at low cost |
+| **Default** | AWS, GCP, Azure, DigitalOcean | No template values. Every parameter starts at its default and no optional feature is enabled |
+
+The form starts on **Default**. Choosing a template fills in its parameter values, and the panel beside the list describes the template. When you change a value afterwards, the selection reads **Custom** with the number of edited parameters.
 
 ### Using JSON Parameter Files
 
@@ -60,10 +70,12 @@ This example configuration:
 
 **Note**: You only need to include parameters you want to change from their defaults. Any parameters not specified in your JSON file will use their default values.
 
+**Upload** fills the form from the file. A file that is not valid JSON, names a parameter the form does not have, or holds a value the form does not accept is refused with `The JSON file is invalid. Default parameters were restored.` **Download** saves the values that differ from the defaults as `<rack name>-params.json`, in the same format.
+
 ### Best Practices for Parameter Templates
 
 1. **Start Small**: Begin with minimal changes and add parameters as needed
-2. **Document Your Choices**: Comment your JSON files to explain why specific parameters were chosen
+2. **Document Your Choices**: Record why specific parameters were chosen in a README or commit message beside the file. JSON has no comments, and a file with comments is refused as invalid
 3. **Test First**: Always test parameter configurations in non-production environments first
 4. **Version Control**: Store your parameter JSON files in version control alongside your application code
 5. **Environment-Specific**: Create different parameter files for different environments (dev, staging, production)

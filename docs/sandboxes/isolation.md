@@ -29,7 +29,7 @@ These apply at every level, on every provider:
 
 | Protection | Effect |
 |------------|--------|
-| No Kubernetes API token | The pod mounts no service account token, so code cannot call the cluster API |
+| No Kubernetes API token | The pod does not mount the default service account token, so code cannot call the cluster API. From Rack version 3.26.3, a sandbox run started with `convox run --use-service-volume` on a Service that declares a [`serviceAccountToken`](/configuration/volumes#service-account-token-volumes) volume mounts that token |
 | `RuntimeDefault` seccomp profile | The container runtime's default syscall filter |
 | `NET_RAW` dropped | No raw sockets, so no packet crafting or spoofing |
 | CPU and memory limits | Equal to the sandbox's requested resources |

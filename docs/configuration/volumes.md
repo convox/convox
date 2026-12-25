@@ -1,6 +1,6 @@
 ---
 title: "Volumes"
-description: "Convox volume types for persistent and temporary data: per-replica disks, Azure Files, Google Cloud Filestore and AWS EFS shared NFS volumes, and emptyDir."
+description: "Convox volume types: per-replica disks, Azure Files, Google Cloud Filestore and AWS EFS shared NFS volumes, emptyDir, and service account token volumes."
 slug: volumes
 url: /configuration/volumes
 ---
@@ -277,7 +277,7 @@ convox rack params set efs_csi_driver_enable=true -r rackName
 
 On a Rack installed with `private=false`, EFS requires Rack version `3.25.6` or later. Earlier versions place the mount targets in the Rack's private subnets, so a Rack that has none cannot mount EFS volumes, and `private` cannot be changed after install. A Rack that supplied its own private subnet ids keeps its mount targets there either way. Downgrading a Rack with no private subnets below `3.25.6` removes the mount targets, which leaves the filesystem and its data intact but unmountable until the Rack is updated forward.
 
-Disabling `efs_csi_driver_enable` deletes the EFS filesystem and everything stored on it.
+Disabling `efs_csi_driver_enable` deletes the EFS filesystem and everything stored on it. From CLI version 3.26.3, `convox rack params set` refuses the change while a Service still has an EFS volume and names those Services. See [Disabling the Driver](/configuration/rack-parameters/aws/efs_csi_driver_enable#disabling-the-driver).
 
 ### Configuring AWS EFS Volumes in convox.yml
 
@@ -371,6 +371,7 @@ In this configuration:
 - **emptyDir.id**: The identifier for the volume.
 - **mountPath**: Specifies where the volume is mounted in the service.
 - **medium**: (Optional) Allows setting the volume medium to either the local disk (default) or `Memory` for RAM-based storage.
+- **sizeLimit**: (Optional) A Kubernetes resource quantity such as `2Gi`. Kubernetes evicts the pod when the volume's usage exceeds it.
 
 ### Use Cases for emptyDir Volumes
 
@@ -379,7 +380,105 @@ In this configuration:
 - **Temporary Data Storage**: Useful for non-persistent data that is required only for the lifespan of the service.
 - **High-Speed Access**: When using `Memory` as the medium, it can be used for high-speed access to temporary data.
 
+## Service Account Token Volumes
+
+> Requires Rack version 3.26.3 or later. On an older Rack, the `serviceAccountToken` key is ignored without an error and nothing is mounted.
+
+A `serviceAccountToken` volume mounts a Kubernetes service account token with an audience you choose. A Service uses the token to sign in to an outside service that trusts the cluster's OIDC issuer, such as Snowflake, Vault or another OIDC relying party, without a stored password or key. It works on every provider and needs no Rack parameter.
+
+For AWS APIs, use [`accessControl.awsPodIdentity`](/reference/primitives/app/service#accesscontrol) or an IAM role [annotation](/reference/primitives/app/service#annotations) instead.
+
+### Configuring a Token Volume in convox.yml
+
+```yaml
+services:
+  web:
+    build: .
+    port: 3000
+    volumeOptions:
+      - serviceAccountToken:
+          id: snowflake
+          audience: snowflakecomputing.com
+          mountPath: /var/run/secrets/snowflake
+```
+
+| Option | Required | Description |
+|--------|----------|-------------|
+| `id` | yes | Lowercase letters, digits and `-`, starting with a letter and not ending with `-`, 59 characters or fewer. Unique among the Service's `serviceAccountToken` volumes |
+| `audience` | yes | The `aud` claim of the token. No whitespace. `${VAR}` interpolation works as elsewhere in `convox.yml` |
+| `mountPath` | yes | An absolute path with no `.` or `..` segments. A directory, not a file, and a different one for each token |
+| `expirationSeconds` | no | Lifetime of the token in seconds, `600` or more. Defaults to `3600`. The cluster can cap the lifetime below the value set |
+
+The token is the file `<mountPath>/token`, and the mount is read-only. The default token that Kubernetes mounts for the cluster API stays where it is. An invalid entry fails the Build. See [`serviceAccountToken`](/reference/primitives/app/service#volumeoptionsserviceaccounttoken) for the `mountPath` values that are refused.
+
+### Which Processes Get the Token
+
+| Process | Token mounted | `sub` claim |
+|---------|---------------|-------------|
+| Service, Agent, stateful Service | Yes | `system:serviceaccount:<rack>-<app>:<service>` |
+| [Timer](/reference/primitives/app/timer) | Yes, every token of the Service it runs as | `system:serviceaccount:<rack>-<app>:timer-<timer>` |
+| [`initContainer`](/reference/primitives/app/service#initcontainer) | Only with its own entry: the same `id` and a `mountPath` | The Service's |
+| [`convox run <service> --use-service-volume`](/reference/cli/run#service-volume-support) | Yes, except on a stateful Service, where the flag is refused | The Service's |
+| `convox run` without the flag | No | |
+
+A Timer has a different `sub` from its Service, so it needs its own user or role in the outside service.
+
+### Token Refresh
+
+Kubernetes rewrites the file when the token reaches about 80% of its lifetime, or when it is 24 hours old, whichever comes first. Read the file each time the App signs in, not once at start.
+
+### Issuer
+
+The outside service validates the token against the cluster's OIDC issuer, so it has to reach the issuer URL. EKS, AKS and GKE publish the issuer at a public URL, also when the cluster API is private. On a Rack whose cluster has no public issuer the volume still mounts, and an outside service cannot validate the token.
+
+### Example: Signing In to Snowflake
+
+1. Deploy the App with the volume shown above.
+
+2. Read the `iss` and `sub` claims from a mounted token instead of building them by hand. The Rack name in the namespace is lowercase, and on a Convox Cloud Machine the namespace has another form.
+
+   ```bash
+   $ convox exec <pid> "cat /var/run/secrets/snowflake/token" -a myapp
+   ```
+
+   The output is three parts separated by dots. The middle part is base64url-encoded JSON that holds `iss`, `sub` and `aud`.
+
+3. Create a Snowflake user for that issuer and subject:
+
+   ```sql
+   CREATE USER my_app
+     WORKLOAD_IDENTITY = (
+       TYPE = OIDC
+       ISSUER = '<iss>'
+       SUBJECT = '<sub>'
+     )
+     TYPE = SERVICE;
+   ```
+
+4. Connect with the token file. With the Snowflake Connector for Python, version 3.17.0 or later:
+
+   ```python
+   conn = snowflake.connector.connect(
+       account='<snowflake_account>',
+       authenticator='WORKLOAD_IDENTITY',
+       workload_identity_provider='OIDC',
+       token_file_path='/var/run/secrets/snowflake/token',
+   )
+   ```
+
+   These setting names are the Python connector's. For other drivers, see Snowflake's [workload identity federation](https://docs.snowflake.com/en/user-guide/workload-identity-federation) page.
+
+`snowflakecomputing.com` is the audience Snowflake accepts by default, for every Snowflake account. For a token that only your account accepts, set your own value in `audience` and add `OIDC_AUDIENCE_LIST = ('<audience>')` to the `WORKLOAD_IDENTITY` block of the user.
+
+### Updating and Downgrading
+
+| Case | Behavior |
+|------|----------|
+| An App built with the key on a Rack older than 3.26.3, and the Rack then updated | The volume appears at the App's next promote, which includes `convox apps params set` |
+| Downgrade below 3.26.3 | Running Processes keep the token until the App's next promote, which removes the volume |
+
 ## See Also
 
 - [convox.yml](/configuration/convox-yml) for the full configuration reference
+- [Service](/reference/primitives/app/service#volumeoptions) for the attributes of each `volumeOptions` entry
 - [Scaling](/configuration/scaling) for how volumes interact with scaling

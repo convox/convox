@@ -15,11 +15,11 @@ When set to `true` (the default), `internalRouter` Services serve HTTPS using a 
 
 When set to `false`, `internalRouter` Services serve plain HTTP, and the Rack does not create the self-signed CA or certificate resources.
 
-This parameter is AWS only and applies only when `router_type=contour`. It has no effect on Racks using the nginx router, and no effect on non-AWS Racks, regardless of its value.
+This parameter is AWS only and applies only when `router_type=contour`. It has no effect on Racks using the nginx router or Envoy Gateway (`router_type=envoy-gateway`), and no effect on non-AWS Racks, regardless of its value.
 
 ## Default Value
 
-The default value is `true`. With Contour active, `internalRouter` Services serve HTTPS from the per-Rack self-signed CA. This default preserves existing behavior: the internal router serves HTTPS using a non-verified certificate, the same posture provided by the nginx internal router.
+The default value is `true`. With Contour active, `internalRouter` Services serve HTTPS from the per-Rack self-signed CA. This default preserves existing behavior: the internal router serves HTTPS using a certificate that is not publicly trusted, as the nginx internal router does.
 
 ## Use Cases
 
@@ -30,8 +30,8 @@ The default value is `true`. With Contour active, `internalRouter` Services serv
 
 ```bash
 $ convox rack params set contour_internal_tls=false -r rackName
-```
 Updating parameters... OK
+```
 
 ## Viewing Current Configuration
 
@@ -41,9 +41,9 @@ $ convox rack params -r rackName
 
 ## Additional Information
 
-The internal router sits behind a private NLB. Public ACME (HTTP-01) certificates cannot be issued for a private domain, so the Rack uses a self-signed CA instead. When `contour_internal_tls=true`, the Rack provisions a self-signed CA `ClusterIssuer` through cert-manager and issues a certificate that matches the internal hostname.
+The internal router sits behind a private NLB. Public ACME (HTTP-01) certificates cannot be issued for a private domain, so the Rack uses a self-signed CA instead. When `contour_internal_tls=true`, the Rack provisions a self-signed CA `ClusterIssuer` through cert-manager and issues the certificates of each `internalRouter` Service from it: one for the internal hostname and, when the Service has custom domains, one for those domains.
 
-The trust posture is skip-verify HTTPS: traffic is encrypted in transit, but the certificate is not publicly verified trust. In-cluster callers either skip verification or trust the Rack CA. This mirrors the nginx internal router, which already serves HTTPS with a non-verified certificate, so clients that did not verify the prior nginx certificate continue to skip-verify the Contour certificate.
+Traffic is encrypted in transit, and the certificate is not publicly trusted. In-cluster callers either skip verification or trust the Rack CA. The nginx internal router already serves HTTPS with a certificate that is not publicly trusted, so clients that did not verify the prior nginx certificate continue to skip-verify the Contour certificate.
 
 Setting `contour_internal_tls=false` removes the CA and certificate resources and serves `internalRouter` Services over plain HTTP. Choose this only when you do not want the added CA and certificate resources and accept unencrypted internal traffic.
 

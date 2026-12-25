@@ -42,7 +42,7 @@ For a recommendation by team type, see [Recommendation Summary](#recommendation-
 | **Best For** | Rapid deployment, predictable costs | Full control, compliance needs |
 | **Setup Time** | < 1 minute | 10-20 minutes |
 | **Expertise Required** | Minimal | Moderate to Advanced |
-| **Cost Model** | Fixed monthly per machine/database | Variable infrastructure costs |
+| **Cost Model** | Per machine and per database, metered by the hour and invoiced monthly | Variable infrastructure costs |
 | **Control Level** | Platform-managed | Full control |
 | **Maintenance** | Zero | Regular updates required |
 
@@ -165,6 +165,8 @@ For a recommendation by team type, see [Recommendation Summary](#recommendation-
 
 Enabling `durable: true` doubles the database cost.
 
+Machines are billed by the hour for the time they run, so the monthly cost above is for a machine that runs the whole month. A machine can be [resized in place](/cloud/machines/resize) when the workload changes.
+
 ### Self-Hosted Rack Costs (AWS)
 
 Variable costs based on usage:
@@ -242,7 +244,8 @@ Consider using both Cloud and Rack:
 ### Example Setup
 ```bash
 # Development - Create machine via Console first
-$ convox cloud deploy -i dev
+$ convox cloud apps create my-app -i dev
+$ convox cloud deploy -a my-app -i dev
 
 # Production
 $ convox rack install aws production

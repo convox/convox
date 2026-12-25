@@ -36,14 +36,15 @@ resources:
 
 | Attribute   | Type   | Default  | Description                              |
 | ----------- | ------ | -------- | ---------------------------------------- |
-| **version** | string | `8.4`    | The MySQL Docker image tag. The default applies when the Resource is created |
+| **version** | string | `8.4`    | The MySQL Docker image tag. The default applies when the Resource is created. Write it in quotes, see [Quote the Version](/reference/primitives/app/resource#quote-the-version) |
 | **storage** | int    | `10`     | The amount of persistent storage (in GB) |
 | **cpu**     | int    |          | CPU request and limit for the container, in millicores |
 | **mem**     | int    |          | Memory request and limit for the container, in MiB |
 
 > On Rack version `3.26.0` or later, a new Resource without `version` runs `8.4`. An existing Resource keeps the version it runs, which is `5.7.23` for a Resource created with the earlier default. See [Containerized Versions](/reference/primitives/app/resource#containerized-versions) to move to a newer version.
 
-- MySQL 8.4 creates the root user with `caching_sha2_password`, where 5.7 used `mysql_native_password`. Clients without `caching_sha2_password` support, such as the Node `mysql` package, cannot connect; `mysql2` and current connectors can.
+- MySQL 8.0 and 8.4 create the root user with `caching_sha2_password`, where 5.7 used `mysql_native_password`. Clients without `caching_sha2_password` support, such as the Node `mysql` package, cannot connect; current connectors can.
+- The Node `mysql2` package, from version `3.26.0`, does not fetch the server's RSA public key over a connection without TLS. The connection fails with an error that starts `Server requested authentication using caching_sha2_password, which needs the server's RSA public key`. Set `allowPublicKeyRetrieval: true` in the connection options, pass the key in `serverPublicKey`, or connect with TLS through the `ssl` option. This applies to MySQL 8.0 and 8.4 alike, on any Rack version.
 - When `mem` is set, give MySQL 8.4 about `512`. At `256` or `384` it is killed for running out of memory during initialization.
 - `convox resources console`, `export` and `import` cannot connect to `5.7.23`, which offers only TLS 1.0 and 1.1. On an existing Resource still on `5.7.23`, set `version: "5.7"` first: the Resource moves to 5.7.44 on the same volume, and those commands then work.
 
@@ -81,7 +82,7 @@ services:
 | Attribute                     | Type    | Default          | Description                                                                                                   |
 | ----------------------------- | ------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | **class**                     | string  | **Required**     | The compute and memory capacity of the DB instance (e.g., `db.t3.micro`, `db.m5.large`). Required for a primary; a read replica defaults to the source's class |
-| **version**                   | string  | **Required**     | The version of the database engine (e.g., `8.0`, `8.4`). Not accepted on a read replica, which runs the source's version |
+| **version**                   | string  | **Required**     | The version of the database engine (e.g., `8.0`, `8.4`). Write it in quotes: an unquoted `8.0` is read as `8`. Not accepted on a read replica, which runs the source's version |
 | **storage**                   | int     | `20`             | The amount of storage (in GB) to allocate for the DB instance. A read replica defaults to the source's storage and cannot be smaller |
 | **encrypted**                 | boolean | `false`          | Whether to enable storage encryption. Immutable after creation                                                |
 | **deletionProtection**        | boolean | `false`          | Whether to enable deletion protection for the DB instance                                                    |
@@ -129,6 +130,8 @@ Server version: 8.0.36 MySQL Community Server (GPL)
 Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
 ```
 
+The console is available for the containerized `mysql` type. On an `rds-mysql` Resource the command returns `console not available for resources of type: rds-mysql`; use [`convox resources proxy`](/reference/cli/resources#resources-proxy) and a local client.
+
 ### Starting a Proxy to a Resource
 ```bash
 $ convox resources proxy database -a myapp
@@ -147,5 +150,7 @@ Exporting resource data... OK
 $ convox resources import database -f /tmp/db.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL. See [resources import](/reference/cli/resources#resources-import) for large dumps and how to check the result of an import.
 
 A file exported on a Rack before `3.26.0` starts with the line `mysqldump: [Warning] Using a password on the command line interface can be insecure.`, and importing it fails at that line. Delete the line before importing. Files exported on Rack version `3.26.0` or later import as they are.

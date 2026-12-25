@@ -27,7 +27,7 @@ has been completely rolled back.
     Uploading source... OK
     Starting build... OK
     ...
-    Build: BABCDEFGHI
+    Build:   BABCDEFGHI
     Release: RBCDEFGHIJ
 ```
 #### On Environment Change
@@ -56,39 +56,50 @@ has been completely rolled back.
 
 The `convox releases create-from` command allows you to create a new release by combining the build from one release with the environment variables from another release. This provides flexibility in managing deployments by letting you mix and match builds and environments from different releases.
 
-The `create-from` command is useful for promoting a known-good release from one app to another, or for creating a release with a specific build and environment combination. Common use cases include cross-app deployments and build-once-deploy-many workflows.
+The `create-from` command is useful for pairing a known-good build with a newer environment, or the reverse. Both source Releases must belong to the App the command targets, so it cannot copy a Release from one App to another.
 
 #### Basic Usage
 Create a new release using build from one release and environment from another:
 ```bash
-    $ convox releases create-from --build-from=RXXXXXXXXXXX --env-from=RYYYYYYYYYY -a myapp
-    Creating release... OK
-    Release: RNEWRELEASE
+    $ convox releases create-from --build-from=RABCDEFGHI --env-from=RCDEFGHIJK -a myapp
+    Using build from release: RABCDEFGHI
+    Using env from release: RCDEFGHIJK
+    Created release: RDEFGHIJKL
+    OK
 ```
 
 #### With Auto-Promotion
 Create and automatically promote the new release:
 ```bash
-    $ convox releases create-from --build-from=RXXXXXXXXXXX --env-from=RYYYYYYYYYY -a myapp --promote
-    Creating release... OK
-    Release: RNEWRELEASE
-    Promoting RNEWRELEASE... OK
+    $ convox releases create-from --build-from=RABCDEFGHI --env-from=RCDEFGHIJK -a myapp --promote
+    Using build from release: RABCDEFGHI
+    Using env from release: RCDEFGHIJK
+    Created release: RDEFGHIJKL
+    Promoting RDEFGHIJKL...
+    ...
+    OK
 ```
 
 #### Using Active Release Components
 Use the currently active release's build with environment from a specific release:
 ```bash
-    $ convox releases create-from --use-active-release-build --env-from=RYYYYYYYYYY -a myapp
-    Creating release... OK
-    Release: RNEWRELEASE
+    $ convox releases create-from --use-active-release-build --env-from=RCDEFGHIJK -a myapp
+    Using build from release: RBCDEFGHIJ
+    Using env from release: RCDEFGHIJK
+    Created release: RDEFGHIJKL
+    OK
 ```
 
 Use the currently active release's environment with build from a specific release:
 ```bash
-    $ convox releases create-from --build-from=RXXXXXXXXXXX --use-active-release-env -a myapp
-    Creating release... OK
-    Release: RNEWRELEASE
+    $ convox releases create-from --build-from=RABCDEFGHI --use-active-release-env -a myapp
+    Using build from release: RABCDEFGHI
+    Using env from release: RBCDEFGHIJ
+    Created release: RDEFGHIJKL
+    OK
 ```
+
+Each command needs one build source (`--build-from` or `--use-active-release-build`) and one environment source (`--env-from` or `--use-active-release-env`). Without one the command fails with `must specify either --build-from or --use-active-release-build` or `must specify either --env-from or --use-active-release-env`.
 
 #### Available Flags for create-from
 
@@ -105,7 +116,7 @@ Use the currently active release's environment with build from a specific releas
 #### Common Use Cases
 
 - **Rollback with updated environment**: Use a previous stable build with current environment variables
-- **Environment promotion**: Apply production environment settings to a development build
+- **Environment reuse**: Apply the environment of one Release of the App to the build of another
 - **Selective updates**: Update only the build or only the environment without affecting the other
 - **Release composition**: Create custom release combinations for testing or deployment strategies
 
@@ -117,23 +128,26 @@ Use the currently active release's environment with build from a specific releas
     ID          STATUS  BUILD       CREATED        DESCRIPTION
     RCDEFGHIJK          BABCDEFGHI  1 minute ago   env add:FOO
     RBCDEFGHIJ  active  BABCDEFGHI  5 minutes ago  build 0a1b2c3d4e5f
-    RABCDEFGHI          AABCDEFGHI  1 hour ago     build 1b2c3d4e5f6g
+    RABCDEFGHI          AABCDEFGHI  1 hour ago     build 1b2c3d4e5f60
 ```
 
 2. Create a new release combining specific build and environment:
 ```bash
     $ convox releases create-from --build-from=RABCDEFGHI --env-from=RCDEFGHIJK -a myapp
-    Creating release... OK
-    Release: RDEFGHIJKL
+    Using build from release: RABCDEFGHI
+    Using env from release: RCDEFGHIJK
+    Created release: RDEFGHIJKL
+    OK
 ```
 
 3. Verify the new release was created:
 ```bash
     $ convox releases -a myapp
     ID          STATUS  BUILD       CREATED        DESCRIPTION
-    RDEFGHIJKL          AABCDEFGHI  5 seconds ago  created-from
+    RDEFGHIJKL          AABCDEFGHI  5 seconds ago  Created from build release: RABCDEFGHI and environment release: RCDEFGHIJK
     RCDEFGHIJK          BABCDEFGHI  2 minutes ago  env add:FOO
     RBCDEFGHIJ  active  BABCDEFGHI  6 minutes ago  build 0a1b2c3d4e5f
+    RABCDEFGHI          AABCDEFGHI  1 hour ago     build 1b2c3d4e5f60
 ```
 
 4. Promote if not using the `--promote` flag:
@@ -169,6 +183,7 @@ Use the currently active release's environment with build from a specific releas
 ```bash
     $ convox releases rollback RBCDEFGHIJ -a myapp
     Rolling back to RBCDEFGHIJ... OK, RDEFGHIJKL
+    Promoting RDEFGHIJKL...
     2026-01-15T14:30:49Z system/k8s/atom/app Status: Running => Pending
     2026-01-15T14:30:51Z system/k8s/web Scaled up replica set web-32f41a279 to 1
     2026-01-15T14:30:51Z system/k8s/web-32f41a279 Created pod: web-32f41a279-rzl2q

@@ -113,6 +113,8 @@ resources:
     options:
       storage: 200
 ```
+Give each Resource a name that differs from the others in letters: from Rack version 3.26.3, a deploy that adds two Resources whose names differ only in digits, such as `pg14` and `pg16`, is refused. See [Resource Names](/reference/primitives/app/resource#resource-names).
+
 See [Resource](/reference/primitives/app/resource) for configuration options.
 
 ## services
@@ -195,7 +197,7 @@ See [Balancer](/reference/primitives/app/balancer) and [Load Balancers](/configu
 
 The `budget` section declares the schema for monthly cost caps and the action taken when an app exceeds them. See [Budget Caps](/management/budget-caps) for the operational guide and [Cost Tracking](/management/cost-tracking) for how spend is computed.
 
-Persistence: enforcement-bearing fields (`monthlyCapUsd`, `alertThresholdPercent`, `atCapAction`, `pricingAdjustment`) take effect only when set at runtime via `convox budget set` or the Console budget tab; a deploy never writes the values in this block to the app's budget. The build validates the `budget:` block, and while cost tracking is off a promote is rejected with HTTP 422 if the block sets `monthlyCapUsd`, `alertThresholdPercent` or `atCapAction`. Auto-shutdown runtime fields (`atCapWebhookUrl`, `notifyBeforeMinutes`, `shutdownGracePeriod`, `recoveryMode`, `shutdownOrder`, `neverAutoShutdown`) are read fresh from the current release's manifest each accumulator tick and take effect on the next deploy.
+The cap fields (`monthlyCapUsd`, `alertThresholdPercent`, `atCapAction`, `pricingAdjustment`) take effect only when set with `convox budget set` or on the Console Budget tab; a deploy never writes the values in this block to the app's budget. The build validates the `budget:` block, and while cost tracking is off a promote is rejected with HTTP 422 if the block sets `monthlyCapUsd`, `alertThresholdPercent` or `atCapAction`. The auto-shutdown fields (`atCapWebhookUrl`, `notifyBeforeMinutes`, `recoveryMode`, `shutdownOrder`, `neverAutoShutdown`) are read from the running Release every 10 minutes and take effect on the next deploy.
 
 ```yaml
 budget:
@@ -204,7 +206,6 @@ budget:
   atCapAction: auto-shutdown
   atCapWebhookUrl: https://hooks.example.com/budget
   notifyBeforeMinutes: 15
-  shutdownGracePeriod: 30s
   recoveryMode: auto-on-reset
   shutdownOrder: largest-cost
   neverAutoShutdown:
@@ -219,7 +220,7 @@ budget:
 | `atCapWebhookUrl` | (auto-shutdown only) Optional label for your receiver. Convox sends no request to it; it is copied into the `:armed` and `:fired` event payloads as `webhook_url` (scheme and host only) and shown by `convox budget simulate-shutdown`. Builds of an `auto-shutdown` manifest without it fail on Racks before 3.26.1. Route budget events with a Rack [webhook](/configuration/webhooks) or a Console integration. |
 | `pricingAdjustment` | Accepted but not read. Set the spend multiplier with `convox budget set --pricing-adjustment` or in the Console. From Rack version 3.26.1 the build prints `WARNING: budget.pricingAdjustment in convox.yml is not read; set it with convox budget set --pricing-adjustment`. |
 | `notifyBeforeMinutes` | (auto-shutdown only) Minutes between `:armed` and `:fired`. |
-| `shutdownGracePeriod` | (auto-shutdown only) Pod terminationGracePeriod for shutdown. |
+| `shutdownGracePeriod` | Accepted but has no effect, on any Rack version. At auto-shutdown each Process gets its Service's [`termination.grace`](/reference/primitives/app/service#termination), 30 seconds by default. From Rack version 3.26.3 the build prints `WARNING: budget.shutdownGracePeriod in convox.yml has no effect; auto-shutdown uses each service's termination.grace`. |
 | `recoveryMode` | (auto-shutdown only) `auto-on-reset` or `manual`. |
 | `shutdownOrder` | (auto-shutdown only) `largest-cost` or `newest`. |
 | `neverAutoShutdown` | (auto-shutdown only) List of services that must remain up. |

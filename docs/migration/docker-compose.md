@@ -198,13 +198,13 @@ Once your `convox.yml` and `Dockerfile` are in place:
 
    ```bash
    $ convox services -a myapp
-   SERVICE  DOMAIN                                PORTS
-   web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000
+   SERVICE  DOMAIN                               PORTS     SCALE
+   web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000  1
    ```
 
 4. Verify the new deployment over that hostname before sending real traffic. Run any one-off data migration with [`convox run`](/management/run) against the new Release.
 
-**Minimize downtime by cutting DNS over last.** Deploy on Convox and validate it fully against the Convox-assigned hostname while your existing Compose host keeps serving production. Only after the Convox deployment is confirmed healthy do you point your custom domain at it (see [Custom Domains](/configuration/networking)). This keeps the old environment as a fallback until the cutover is complete.
+**Minimize downtime by cutting DNS over last.** Deploy on Convox and validate it fully against the Convox-assigned hostname while your existing Compose host keeps serving production. Point your custom domain at the Convox deployment only once it is healthy (see [Custom Domains](/configuration/networking)). This keeps the old environment as a fallback until the cutover is complete.
 
 ## Gotchas and What Is Different
 

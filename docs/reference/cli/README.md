@@ -35,7 +35,8 @@ For a quick overview of some commonly used commands, you may find this [blog pos
 | [exec](/reference/cli/exec)      | Execute a command in a running process.                                                         |
 | [instances](/reference/cli/instances) | List instances or manage specific instance operations.                                         |
 | [letsencrypt](/reference/cli/letsencrypt) | Manage Let's Encrypt configurations and certificates.                                          |
-| [login](/reference/cli/login)    | Authenticate with a rack.                                                                       |
+| [login](/reference/cli/login)    | Log in to a Convox Console.                                                                     |
+| [logout](/reference/cli/logout)  | Remove a saved Console login from this machine.                                                 |
 | [logs](/reference/cli/logs)      | Get logs for an app.                                                                            |
 | [proxy](/reference/cli/proxy)    | Proxy a connection inside the rack.                                                             |
 | [ps](/reference/cli/ps)          | List app processes or manage process-specific operations like stopping processes.               |

@@ -48,16 +48,21 @@ kubectl config set-context --current --namespace=my-rack-my-app
 | **App** | `Namespace` | N/A | `<rack-name>-<app-name>` | `kubectl get ns -l type=app` |
 | **Web Service** | `Deployment`, `Service`, `Ingress`, `HPA` | App | `<service-name>` | `kubectl get deploy,svc,ing,hpa -l service=<web>` |
 | **Worker Service** | `Deployment`, `Service` (if ports) | App | `<service-name>` | `kubectl get deploy -l service=<worker>` |
+| **Stateful Service** | `StatefulSet`, headless `Service` | App | `<service-name>`, `<service-name>-headless` | `kubectl get sts -l service=<service>` |
 | **Agent Service** | `DaemonSet`, `Service` (if ports) | App | `<service-name>` | `kubectl get ds -l service=<agent>` |
 | **Service Pod** | `Pod` | App | `<service-name>-<rs-hash>-<pod-hash>` | `kubectl get pods -l service=<web>` |
-| **Database Resource** | `Deployment`, `Service`, `PVC`, `ConfigMap` | App | `resource-<resource-name>` | `kubectl get all -l resource=<postgres>` |
-| **Cache Resource** | `Deployment`, `Service`, `ConfigMap` | App | `resource-<resource-name>` | `kubectl get all -l resource=<redis>` |
+| **Database Resource** | `Deployment`, `Service`, `PVC`, `ConfigMap` | App | `resource-<resource-name>`, without the digits of the name | `kubectl get all -l resource=<postgres>` |
+| **Cache Resource** | `Deployment`, `Service`, `ConfigMap` | App | `resource-<resource-name>`, without the digits of the name | `kubectl get all -l resource=<redis>` |
 | **Timer** | `CronJob` | App | `timer-<timer-name>` | `kubectl get cronjob -l system=convox` |
 | **Environment** | `Secret` | App | `env-<service-name>` | `kubectl get secret env-<service-name>` |
 | **Release** | `Label` on resources, `Image Tag` | App | `release=<release-id>` | `kubectl get pods -l release=<RABC1234DEF>` |
 | **Custom Balancer** | `Service` (type: `LoadBalancer`) | App | `balancer-<balancer-name>` | `kubectl get svc -l type=balancer` |
 | **EFS Volume** | `PersistentVolumeClaim` | App | `efs-<service-name>-<volume-id>` | `kubectl get pvc -l system=convox` |
+| **Azure Files Volume** | `PersistentVolumeClaim` | App | `azurefiles-<service-name>-<volume-id>` | `kubectl get pvc` |
+| **Filestore Volume** | `PersistentVolumeClaim` | App | `filestore-<service-name>-<volume-id>` | `kubectl get pvc` |
+| **Per-replica Volume** | `PersistentVolumeClaim` from the `StatefulSet` claim template | App | `pvc-<volume-id>-<service-name>-<ordinal>` | `kubectl get pvc` |
 | **emptyDir Volume** | `Pod.spec.volumes` | App | `ed-<volume-id>` | `kubectl describe pod <pod-name>` |
+| **Service Account Token Volume** | `Pod.spec.volumes` (projected) | App | `sat-<volume-id>` | `kubectl describe pod <pod-name>` |
 | **Init Container** | `Pod.spec.initContainers` | App | `init` | `kubectl describe pod <pod-name>` |
 | **Pod Identity (AWS)** | `ServiceAccount`, linked to an IAM role by an EKS Pod Identity association | App | `<service-name>` | `kubectl get sa <service-name> -o yaml` |
 
@@ -249,7 +254,7 @@ Convox translates each section of the example above into Kubernetes resources in
 | `analytics-db` | `rds-postgres` | `ConfigMap` only | Cloud-managed. The provider runs the instance; Convox exposes it through the ConfigMap and env vars. |
 | `sessions` | `elasticache-redis` | `ConfigMap` only | Cloud-managed. |
 
-Containerized resources are named `resource-<name>` (for example `resource-database`, `resource-cache`). Find their components with `kubectl get deploy,svc,pvc,configmap -l resource=<name>`. Managed resources (`rds-*`, `elasticache-*`) are provisioned in the cloud provider and exposed to the app through the same ConfigMap and env var pattern.
+Containerized resources are named `resource-<name>` (for example `resource-database`, `resource-cache`). Digits in the Resource name are left out of the object names, so a Resource named `pg16` gets `resource-pg`; the `resource` label keeps the full name. See [Resource Names](/reference/primitives/app/resource#resource-names). Find their components with `kubectl get deploy,svc,pvc,configmap -l resource=<name>`. Managed resources (`rds-*`, `elasticache-*`) are provisioned in the cloud provider and exposed to the app through the same ConfigMap and env var pattern.
 
 **`services`** map to different workload types based on their configuration:
 
@@ -267,7 +272,7 @@ Service-level settings on `web` generate further Kubernetes detail:
 | `convox.yml` field | Kubernetes effect |
 | :--- | :--- |
 | `annotations` | `metadata.annotations` on the Pod and the ServiceAccount |
-| `ingressAnnotations` | `metadata.annotations` on the Ingress |
+| `ingressAnnotations` | `metadata.annotations` on the Ingress. What a `nginx.ingress.kubernetes.io/*` key does depends on the Rack's router (see [ingressAnnotations](/reference/primitives/app/service#ingressannotations)) |
 | `labels` | Custom labels on all generated resources |
 | `environment` | Merged into the `env-web` Secret |
 | `health` | `readinessProbe` on the container |
@@ -462,7 +467,7 @@ Convox can provision containerized or cloud-managed (e.g., AWS RDS) backing serv
 #### Stateful Resources (e.g., Postgres, MySQL)
 
 -   **K8s Resources**: `Deployment`, `Service` (type `NodePort`), `PersistentVolumeClaim` (PVC), and a `ConfigMap` for connection details.
--   **Naming Pattern**: `resource-<resource-name>` (e.g., `resource-main-pg`).
+-   **Naming Pattern**: `resource-<resource-name>` (e.g., `resource-main-pg`). Digits in the Resource name are left out, so `pg16` gives `resource-pg`. The `resource` label keeps the full name.
 -   **YAML Snippet (`Deployment`)**:
     ```yaml
     apiVersion: apps/v1
@@ -570,11 +575,17 @@ Environment variables are stored as Kubernetes Secrets and injected into pods.
 
 ### Volumes
 
-Convox supports both ephemeral (`emptyDir`) and persistent (`awsEfs`) volumes.
+Each `volumeOptions` entry of a Service maps to a volume in the Pod spec. See [Volumes](/configuration/volumes) for the `convox.yml` side.
 
--   **`emptyDir`**: Maps directly to an `emptyDir` volume in the Pod spec.
--   **`awsEfs`**: Creates a `PersistentVolumeClaim` (PVC) which is then mounted by the Pod.
--   **Naming Pattern (PVC)**: `efs-<service-name>-<volume-id>`
+| `volumeOptions` key | Kubernetes resource | Naming pattern |
+| :--- | :--- | :--- |
+| `emptyDir` | `emptyDir` volume in the Pod spec | volume `ed-<volume-id>` |
+| `awsEfs` | `PersistentVolumeClaim` mounted by the Pod | claim `efs-<service-name>-<volume-id>` |
+| `azureFiles` | `PersistentVolumeClaim` mounted by the Pod | claim `azurefiles-<service-name>-<volume-id>` |
+| `gcpFilestore` | `PersistentVolumeClaim` mounted by the Pod | claim `filestore-<service-name>-<volume-id>` |
+| `persistentVolumeClaim` | One `PersistentVolumeClaim` per replica, from the claim template of the Service's `StatefulSet` | claim `pvc-<volume-id>-<service-name>-<ordinal>` |
+| `serviceAccountToken` | Projected service account token volume in the Pod spec, mounted read-only (Rack version 3.26.3 or later) | volume `sat-<volume-id>`, file `token` |
+
 -   **YAML Snippet (`Pod` spec for EFS)**:
     ```yaml
     spec:

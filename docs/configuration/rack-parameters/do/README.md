@@ -15,6 +15,7 @@ The following parameters are available for configuring your Convox rack on Digit
 | Parameter                            | Description                                                              |
 |:-------------------------------------|:-------------------------------------------------------------------------|
 | [app_rack_url_disable](/configuration/rack-parameters/do/app_rack_url_disable) | Stops adding `RACK_URL`, which carries the Rack API password, to App Processes. |
+| [build_registry_scope](/configuration/rack-parameters/do/build_registry_scope) | Sets whether a Build can use the images of every App on the Rack (`rack`, the default) or only its own App's (`app`). |
 | [cert_duration](/configuration/rack-parameters/do/cert_duration)         | Certificate renewal period.                                               |
 | [docker_hub_password](/configuration/rack-parameters/do/docker_hub_password) | Docker Hub access token for authenticated image pulls. |
 | [docker_hub_username](/configuration/rack-parameters/do/docker_hub_username) | Docker Hub username for authenticated image pulls. |
@@ -22,6 +23,8 @@ The following parameters are available for configuring your Convox rack on Digit
 | [fluentd_memory](/configuration/rack-parameters/do/fluentd_memory)       | Configures memory allocation for the Fluentd log collector DaemonSet.     |
 | [high_availability](/configuration/rack-parameters/do/high_availability) | Enable high availability mode with multiple nodes.                        |
 | [node_type](/configuration/rack-parameters/do/node_type)                 | Specifies the node instance type.                                         |
+| [pod_security_mode](/configuration/rack-parameters/do/pod_security_mode) | Selects how the Pod Security Standard set by `pod_security_standard` is applied to App namespaces: `warn`, `audit`, or `enforce`. |
+| [pod_security_standard](/configuration/rack-parameters/do/pod_security_standard) | Applies a Kubernetes Pod Security Standard, `baseline` or `restricted`, to every App namespace. |
 | [region](/configuration/rack-parameters/do/region)                       | Specifies the Digital Ocean region for the rack.                          |
 | [registry_disk](/configuration/rack-parameters/do/registry_disk)         | Specifies the size of the registry disk.                                  |
 | [rotate_api_password](/configuration/rack-parameters/do/rotate_api_password) | Generates a new Rack API password in a Rack update. One-shot; does not revoke access tokens. |

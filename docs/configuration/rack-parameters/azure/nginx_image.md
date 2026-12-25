@@ -10,6 +10,8 @@ url: /configuration/rack-parameters/azure/nginx_image
 ## Description
 The `nginx_image` parameter replaces the container image of the Rack's nginx router with an image you name. A Rack with `nginx_image` set keeps that exact image through every Rack update, so it does not receive the router updates and security fixes that later Rack versions ship.
 
+The parameter applies to the nginx router only. With [`router_type=envoy-gateway`](/configuration/rack-parameters/azure/router_type) it has no effect on the Envoy Gateway proxies, and it sets the image of the nginx router for as long as nginx stays installed beside them.
+
 ## Default Value
 The default value is an empty string (`""`), which uses the router image that ships with the Rack version:
 
@@ -60,7 +62,7 @@ The image must be an ingress-nginx controller image. An incompatible image can c
 
 The router's stop hook runs `/bin/sh` and `sleep` inside the router container, so the image must include both. The ingress-nginx controller images do.
 
-From Rack version `3.26.1`, a promote is refused when a Service's `ingressAnnotations` snippet uses `subs_filter` and the router runs the default image or an upstream ingress-nginx controller image of v1.13.0 or later, neither of which supports it. Other images skip this check. On `3.25.13` through `3.26.0` such a deploy succeeds and stops router configuration updates for every App. See [`ingressAnnotations`](/reference/primitives/app/service#ingressannotations).
+From Rack version `3.26.1`, a promote is refused when a Service's `ingressAnnotations` snippet uses `subs_filter` and the router runs the default image or an upstream ingress-nginx controller image of v1.13.0 or later, neither of which supports it. Other images skip this check. On an Envoy Gateway Rack where `router_migration=complete` has removed nginx, such a promote is refused whatever `nginx_image` is set to. On `3.25.13` through `3.26.0` such a deploy succeeds and stops router configuration updates for every App. See [`ingressAnnotations`](/reference/primitives/app/service#ingressannotations).
 
 ## See Also
 - [Ingress Router](/configuration/ingress-router)

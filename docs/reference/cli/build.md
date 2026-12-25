@@ -24,7 +24,7 @@ Create a build
 | `--development` | | bool | Build in development mode |
 | `--external` | | bool | Use external build |
 | `--force` | | bool | Reduce the environment drop guard message to a one-line notice, and bypass the guard when `CONVOX_ENV_DROP_GUARD=strict`. Requires CLI version 3.25.1+ |
-| `--id` | | bool | Output only the build ID |
+| `--id` | | bool | Print only the Release ID on stdout; progress goes to stderr |
 | `--manifest` | `-m` | string | Path to an alternate manifest file, relative to the source directory. A leading `/` also resolves inside the source directory. From Rack version 3.25.14 a path outside the source directory fails with `invalid manifest: <path>`; `--external` builds are not checked |
 | `--no-cache` | | bool | Build without the layer cache. Requires rack version 3.25.11+; earlier racks build with the cache. With `--external` it applies to the local build on any rack version |
 | `--wildcard-domain` | | bool | Use wildcard domain for the build |
@@ -121,7 +121,7 @@ The `--external` flag runs the Docker build on your local machine (or CI runner)
 A standard `convox build` packages the source directory into a tarball, uploads it through the rack's load balancer, and builds the image in-cluster. With `--external`, the flow changes:
 
 1. The CLI creates a Build record on the rack via a small API call
-2. The Rack returns its own API endpoint, `api.<rack domain>`, as the registry to push to, with credentials. From Rack version 3.26.2 the credential is a token that is valid for 24 hours and only for pushing and pulling images
+2. The Rack returns its own API endpoint, `api.<rack domain>`, as the registry to push to, with credentials. From Rack version 3.26.2 the credential is a token that is valid for 24 hours and only for pushing and pulling images. On a Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app` (Rack version 3.26.3 or later), the token works only for the repository of the App being built
 3. The CLI uploads only the `convox.yml` manifest to the rack
 4. Docker builds the image locally using your source directory
 5. The CLI pushes the built image to the Rack API, which forwards it to the App's registry (ECR on AWS, ACR on Azure, Artifact Registry on GCP, and the registry the Rack runs itself on DigitalOcean and metal)
@@ -134,8 +134,18 @@ The source directory is never uploaded. The image push goes to `api.<rack domain
 - Docker must be installed and running on the machine executing the build
 - Docker on the machine must reach `api.<rack domain>` over HTTPS, including when the CLI reaches the Rack through the Console
 - On GCP, Rack version 3.25.12 or later; the CLI version does not matter
+- On a Rack with `build_registry_scope=app`, a separate Docker configuration directory for each external Build that runs at the same time as an external Build of another App on the same machine
 
 On Rack version 3.26.2 or later, a [`convox rack access key rotate`](/reference/cli/rack#rack-access-key-rotation) between the start of an external Build and the end of its push makes the push fail. Run the Build again.
+
+Docker keeps one login for each registry host, and every App of a Rack pushes to the same host, `api.<rack domain>`. With `build_registry_scope=app` each Build's token is limited to its own App, so when two external Builds of different Apps overlap on one machine, the second login replaces the first and a push fails with `this token is limited to the repository of app <app>`. Give each Build its own directory with `DOCKER_CONFIG`:
+
+```bash
+    $ DOCKER_CONFIG=$HOME/.docker-app1 convox build --external -a app1
+    $ DOCKER_CONFIG=$HOME/.docker-app2 convox build --external -a app2
+```
+
+A new directory has no saved logins. If a Dockerfile uses a private base image, run `docker login` for that registry with the same `DOCKER_CONFIG` first.
 
 #### Example
 
@@ -178,3 +188,4 @@ You can pass env vars that will only exist at build time.
 - [Build](/reference/primitives/app/build) for build concepts and build arguments
 - [Deploy](/reference/cli/deploy) for building and promoting in one step
 - [Deploying Changes](/deployment/deploying-changes#external-builds) for the deployment-workflow view of external builds
+- [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) for limiting a Build to the images of its own App

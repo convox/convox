@@ -69,7 +69,7 @@ Installation typically takes 10-20 minutes while DOKS provisions the cluster.
 
 ## Rack Registry
 
-From Rack version 3.25.13 the Rack's built-in registry requires authentication. Convox supplies the credential to Builds, App Processes and `convox run`. To move images between Apps or Racks, use [`convox builds export`](/reference/cli/builds#builds-export) and [`convox builds import`](/reference/cli/builds#builds-import), or [`convox builds import-image`](/reference/cli/builds-import-image).
+From Rack version 3.25.13 the Rack's built-in registry requires authentication. Convox supplies the credential to Builds, App Processes and `convox run`. To move images between Apps or Racks, use [`convox builds export`](/reference/cli/builds#builds-export) and [`convox builds import`](/reference/cli/builds#builds-import), or [`convox builds import-image`](/reference/cli/builds-import-image). From Rack version 3.26.3, on a Rack with [`build_registry_scope=app`](/configuration/rack-parameters/do/build_registry_scope), `convox builds import-image` refuses an image that is in another App's repository on the same Rack.
 
 ## See Also
 

@@ -32,6 +32,8 @@ In this way, you can produce a kubeconfig file for all the Racks you require and
 
 If you remove a user's access to your Convox organization, then they will also lose access to the underlying Kubernetes infrastructure, which is important from a security point of view.
 
+For a Rack in the Console, the kubeconfig file contains your CLI token, so keep the file as safe as the token. [`convox logout`](/reference/cli/logout) does not change or remove the file. To stop a copied file from working, reset your CLI token in the Console.
+
 ## Access Scope
 
 When you connect to the Kubernetes cluster via `convox rack kubeconfig`, your access is scoped to the cluster level. Each Convox app runs in its own Kubernetes namespace (named after the rack and app). You can view resources across namespaces using standard kubectl commands.

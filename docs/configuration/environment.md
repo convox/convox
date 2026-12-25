@@ -118,7 +118,9 @@ Promoting RABCDEFGHI... OK
 
 ### Release-Based Environment Management
 
-You can manage environment variables for a specific release by using the `--release` flag with any `convox env` command. This is useful in workflows where multiple builds may occur between promotions, allowing you to target environment changes to a specific release rather than always applying them to the latest release.
+You can work from a specific Release by using the `--release` flag with any `convox env` command. `convox env` and `convox env get` read that Release's environment. `convox env set`, `convox env unset` and `convox env edit` create a new Release that has the named Release's Build and its environment with your change applied. The named Release itself is not changed. Without `--release`, the new Release starts from the App's newest Release.
+
+This is useful in workflows where multiple builds may occur between promotions, allowing you to base an environment change on a specific Release instead of the latest one.
 
 View environment variables for a specific release:
 ```bash
@@ -128,28 +130,38 @@ COOKIE_SECRET=foo
 QUEUE=main
 ```
 
-Set environment variables for a specific release:
+Set environment variables starting from a specific release. The `Release:` line is the ID of the new Release:
 ```bash
 $ convox env set FEATURE_FLAG=true -a myapp --release RXYZ123
 Setting FEATURE_FLAG... OK
-Release: RXYZ123
+Release: RABCDEFGHI
 ```
 
-Unset environment variables for a specific release:
+Unset environment variables starting from a specific release:
 ```bash
 $ convox env unset LEGACY_MODE -a myapp --release RXYZ123
 Unsetting LEGACY_MODE... OK
-Release: RXYZ123
+Release: RBCDEFGHIJ
 ```
 
-Edit environment variables interactively for a specific release:
+Edit environment variables interactively starting from a specific release:
 ```bash
 $ convox env edit -a myapp --release RXYZ123
 Setting ... OK
-Release: RXYZ123
+Release: RCDEFGHIJK
 ```
 
-This release-specific environment management ensures that environment changes are only applied to the intended release, preventing unintentional modifications to other releases in your workflow.
+Promote the new Release to deploy the change.
+
+### Secret Keys
+
+Each App keeps a list of the environment variable keys whose values are secret. `convox env` and `convox releases info` print `****` for those keys on a terminal, and an [Application Secrets](/management/rbac#application-secrets) policy can hide their values from a role.
+
+Edit the list with [`convox env mask set` and `convox env mask unset`](/reference/cli/env#env-mask-set), or in the Console: open the App's **Environment** page, pick the keys under **Secret keys** and click **Save**. The picker shows to users who can write the App. Saving changes the list at once and creates no Release.
+
+![Secret keys picker on an App's Environment page](/images/documentation/configuration/environment/secret-keys.png)
+
+The list requires Rack version `3.19.7` or later.
 
 ## System Variables
 
@@ -173,4 +185,5 @@ The following environment variables are automatically set by Convox.
 - [Deploying Changes](/deployment/deploying-changes) for how environment changes create new releases
 - [App Settings](/configuration/app-settings) for app-level configuration
 - [EnvironmentScope](/configuration/app-parameters/aws/EnvironmentScope) for limiting each Service to the variables it declares
-- [env mask](/reference/cli/env#env-mask) for masking sensitive env values in terminal output
+- [env mask](/reference/cli/env#env-mask) for marking keys as secret, which masks them in terminal output
+- [Application Secrets](/management/rbac#application-secrets) for hiding secret values from a role

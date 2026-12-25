@@ -26,13 +26,16 @@ A Machine is a slice of compute resources (vCPU and RAM) that hosts your Convox 
 To create a machine:
 
 1. Log into the [Convox Console](https://console.convox.com)
-2. Navigate to the Cloud Machines page
-3. Click the "New Machine" button
+2. Open **Cloud Machines** in the sidebar
+3. Click **New Machine**
 4. Configure your machine:
-   - **Name**: Choose a descriptive name
+   - **Machine name**: Lowercase letters, digits and hyphens
    - **Size**: Select from X-Small, Small, Medium, or Large
-   - **Region**: Choose your AWS region (us-east-1, us-west-2, eu-west-1, etc.)
-5. Click "Create Machine"
+5. Click **Create Machine**
+
+![The Create Machine dialog with the Machine name field and the four sizes](/images/documentation/cloud/machines/create-machine.png)
+
+The organization needs a payment method on file before it can create a machine. Without one, **New Machine** opens the Billing page so you can add a card. The dialog does not ask for a region.
 
 The machine will be provisioned and ready for use within a few moments.
 
@@ -43,13 +46,15 @@ View all your machines using the CLI:
 ```bash
 $ convox cloud machines
 NAME                          CPU   MEMORY  AGE
-mycompany/production-api      4000  8192    2w3d
-mycompany/production-db       4000  8192    1mo2d
-mycompany/staging-backend     2000  4096    5d12h
-mycompany/staging-workers     1000  2048    3d8h
-mycompany/dev-environment     500   1024    12h45m
-mycompany/feature-testing     500   1024    2h30m
+mycompany/production-api      4000  8192    412h6m31s
+mycompany/production-db       4000  8192    770h18m2s
+mycompany/staging-backend     2000  4096    132h40m9s
+mycompany/staging-workers     1000  2048    80h3m55s
+mycompany/dev-environment     500   1024    12h45m20s
+mycompany/feature-testing     500   1024    2h30m11s
 ```
+
+`NAME` is the organization and the machine name, `CPU` is in millicores and `MEMORY` is in MB.
 
 ## Machine Sizes
 
@@ -64,14 +69,16 @@ Machines come in four pre-configured sizes:
 
 ## Upgrading and Downgrading Machines
 
-To change your machine size, follow this migration process:
+A machine is resized in place from the Console. It keeps its name and its applications, and the applications keep running:
 
-1. Create a new machine with your desired size through the [Convox Console](https://console.convox.com)
-2. Deploy your application to the new machine
-3. Verify your application is running correctly on the new machine
-4. Remove the old machine once you've confirmed everything is working
+1. In the [Convox Console](https://console.convox.com), open **Cloud Machines** and click the machine
+2. Open the **Settings** tab
+3. On the **Resize Machine** card, click **Resize Machine**
+4. Under **Select Size**, pick a size and click **Resize to** followed by the size name
 
-This ensures zero downtime during the transition.
+A machine can move to any other size in one step. A smaller size can be picked only when the machine's declared CPU and memory usage fit in it. Billing switches to the new size at once. The CLI has no resize command.
+
+See [Resize a Cloud Machine](/cloud/machines/resize) for the size rules, billing and the messages a refused resize shows.
 
 ## Resource Allocation
 
@@ -137,7 +144,7 @@ See [Cloud Databases](/cloud/databases) for configuration details.
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: small
       version: "17.5"
@@ -247,17 +254,18 @@ Each machine has the following operational limits:
 To delete a machine:
 
 1. Log into the [Convox Console](https://console.convox.com)
-2. Navigate to the Cloud Machines page
-3. Select the machine you want to delete
-4. Click "Delete Machine"
-5. Confirm the deletion
+2. Open **Cloud Machines** in the sidebar
+3. Click the delete button on the machine's row, or click the machine, open the **Settings** tab and click **Delete Machine**
+4. Type the machine name to confirm and click **Delete**
 
-**Warning**: Deleting a machine will:
-- Remove all applications running on it
-- Delete all associated data
-- Cannot be undone
+A machine that a Workflow deploys to cannot be deleted. The Console answers `cannot delete machine "<name>", it is used by workflow "<name>"`. Change or delete the Workflow first.
 
-Note: Cloud Databases are managed separately and are not deleted when a machine is deleted.
+**Warning**: Deleting a machine cannot be undone. It removes:
+- Every application running on it
+- Their Resources, Cloud Databases included
+- All associated data
+
+Export the data you need first with [`convox cloud resources export`](/cloud/cli-reference/resources).
 
 ## Best Practices
 
@@ -265,7 +273,7 @@ Note: Cloud Databases are managed separately and are not deleted when a machine 
 
 1. **Start small**: Begin with an X-Small or Small machine
 2. **Monitor usage**: Track CPU and memory utilization
-3. **Scale gradually**: Upgrade only when consistently near limits
+3. **Scale gradually**: [Resize the machine](/cloud/machines/resize) only when consistently near limits
 4. **Use autoscaling**: Let services scale within machine limits
 
 ### Resource Planning
@@ -300,13 +308,14 @@ Note: Cloud Databases are managed separately and are not deleted when a machine 
 ### Performance Issues
 
 - Monitor CPU and memory usage
-- Consider upgrading machine size
+- Consider [resizing the machine](/cloud/machines/resize) to a larger size
 - Optimize application resource requests
 - Enable autoscaling for variable loads
 
 ## Next Steps
 
 - [Sizing and Pricing](/cloud/machines/sizing-and-pricing) - Detailed pricing information
+- [Resize a Cloud Machine](/cloud/machines/resize) - Change a machine's size in place
 - [Cloud Databases](/cloud/databases) - Database configuration options
 - [Limitations](/cloud/machines/limitations) - Understand machine constraints
 - [CLI Reference](/cloud/cli-reference) - Complete command documentation

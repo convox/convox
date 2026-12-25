@@ -17,7 +17,7 @@ $ convox cloud env -a <app> -i <machine>
 
 **Options:**
 - `--release`: Specific release
-- `--watch`: Watch for updates
+- `--watch`: Rerun the command every given number of seconds
 
 **Example:**
 ```bash

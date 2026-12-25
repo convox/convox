@@ -145,8 +145,10 @@ The breakdown populates from the first accumulator tick after rack upgrade to 3.
 The `convox cost` read path returns 200 whether or not cost tracking is on, so dashboards and scripts polling the endpoint do not break. When `cost_tracking_enable` is `false`, the response is the last snapshot the Rack stored: empty on a Rack that never tracked, and non-zero if the Rack tracked earlier in the month. The CLI prints this notice before the table:
 
 ```text
-Cost tracking is disabled on this rack. Values shown are the most-recent persisted snapshot and may be empty or stale. To enable: convox rack params set cost_tracking_enable=true
+Cost tracking is disabled on this rack. Values shown are the most-recent persisted snapshot and may be empty or stale. To enable on an AWS, Azure or GCP rack: convox rack params set cost_tracking_enable=true
 ```
+
+CLI versions before `3.26.3` end the notice with `To enable: convox rack params set cost_tracking_enable=true`.
 
 Spend only accumulates while the rack parameter is set:
 

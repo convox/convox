@@ -88,7 +88,7 @@ A Build that failed or was cancelled also prints a `Reason` row.
 
 > Cancelling a Build requires rack version 3.25.7 or later.
 
-Cancelling deletes the build pod and sets the Build to `failed`; `convox builds info` then carries a `Reason` of `cancelled by <actor>`. Only a Build the Rack is running in a build pod can be cancelled. A cancelled Build has no logs, because a Build uploads its logs when it finishes. See [builds](/reference/cli/builds#builds-cancel).
+Cancelling deletes the build pod and sets the Build to `failed`; `convox builds info` then carries a `Reason` of `cancelled by <actor>`. Only a Build the Rack is running in a build pod can be cancelled. A cancelled Build has no logs, because a Build uploads its logs when it finishes. From Rack version 3.26.3, `convox builds logs` on a cancelled Build prints `build failed: cancelled by <actor>`. On earlier Racks it prints `unable to read logs for build: <build>`. See [builds](/reference/cli/builds#builds-cancel).
 
 ### Exporting a Build
 
@@ -118,7 +118,7 @@ Starting from version 3.22.0, Convox provides the following managed build argume
 | Argument | Description |
 |----------|-------------|
 | `BUILD_APP` | The application name |
-| `BUILD_AUTH` | Docker registry authentication credentials (contains sensitive data). From Rack version 3.26.2, on Azure, GCP, DigitalOcean, local and metal Racks it holds only the registries added with [`convox registries add`](/reference/cli/registries). See [Security Warning for BUILD_AUTH](/reference/primitives/app/build#security-warning-for-build_auth). Not available on Convox Cloud |
+| `BUILD_AUTH` | Docker registry authentication credentials (contains sensitive data). From Rack version 3.26.2, on Azure, GCP, DigitalOcean, local and metal Racks it holds only the registries added with [`convox registries add`](/reference/cli/registries). From Rack version 3.26.3, on an AWS Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app`, it leaves out the Rack's own ECR login too. See [Security Warning for BUILD_AUTH](/reference/primitives/app/build#security-warning-for-build_auth). Not available on Convox Cloud |
 | `BUILD_DEVELOPMENT` | Development environment flag |
 | `BUILD_GENERATION` | Build generation identifier |
 | `BUILD_ID` | Unique build identifier |
@@ -176,7 +176,8 @@ The registries in `BUILD_AUTH` depend on the provider:
 
 | Rack | `BUILD_AUTH` holds |
 |------|--------------------|
-| AWS | The registries added with [`convox registries add`](/reference/cli/registries) and the Rack's own registry |
+| AWS, `build_registry_scope=rack` (the default) | The registries added with [`convox registries add`](/reference/cli/registries) and the Rack's own registry |
+| AWS, `build_registry_scope=app`, Rack version 3.26.3 or later | The registries added with `convox registries add` that have a username of their own, or `{}` when there is none. The Rack's own ECR login is left out |
 | Azure, GCP, DigitalOcean, local and metal, Rack version 3.26.2 or later | The registries added with `convox registries add` only, or `{}` when none was added |
 | Convox Cloud | Not available |
 
@@ -269,3 +270,4 @@ This will list the current parameters for the rack, including the Docker credent
 - `convox builds cancel`: Version 3.25.7+
 - Registry Build cache on Azure: Rack version 3.25.12 or later
 - `BUILD_AUTH` with only the added registries outside AWS, `RACK_URL` not passed by name, and `$(RACK_URL)` and `$(BUILD_AUTH)` passed as text: Rack version 3.26.2 or later
+- `BUILD_AUTH` without the Rack's own ECR login on an AWS Rack with `build_registry_scope=app`: Rack version 3.26.3 or later

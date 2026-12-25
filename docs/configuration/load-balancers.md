@@ -10,6 +10,8 @@ url: /configuration/load-balancers
 
 Each Rack contains a built-in HTTPS load balancer, using AWS NLB or GCP Load Balancer based on the cloud provider.
 
+The load balancer sends traffic to the Rack's [ingress router](/configuration/ingress-router): nginx by default, or Envoy Gateway or Contour where you select one. SSL termination, custom domains, end-to-end encryption and `whitelist` on this page work the same on nginx and Envoy Gateway.
+
 For an app named `myapp` with a `convox.yml` like this:
 
 ```yaml
@@ -22,8 +24,8 @@ Convox will automatically set up HTTPS load balancing to this Service when it is
 
 ```bash
 $ convox services
-SERVICE  DOMAIN                                PORTS
-web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000
+SERVICE  DOMAIN                               PORTS     SCALE
+web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:3000  1
 ```
 
 You can then access the `web` Service of this App using `https://web.myapp.0a1b2c3d4e5f.convox.cloud`.
@@ -138,8 +140,8 @@ You would see the following at the CLI:
 
 ```bash
 $ convox services
-SERVICE  DOMAIN                                PORTS
-web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:4000
+SERVICE  DOMAIN                               PORTS          SCALE
+web      web.myapp.0a1b2c3d4e5f.convox.cloud  443:4000 4001  1
 
 $ convox balancers
 BALANCER  SERVICE  ENDPOINT
@@ -269,6 +271,8 @@ Each of those rejects the deploy and leaves the live balancer's Kubernetes objec
 balancer custom: awsLoadBalancerController is only supported on AWS racks
 ```
 
+Before you uninstall a Rack, delete the Apps that have a balancer with `awsLoadBalancerController: true`, or remove those balancers and deploy. A load balancer that is still there holds its security group in the Rack's VPC, and from Rack version `3.26.3` the uninstall of a Rack that created its own VPC stops with `could not delete <ids> in <vpc id>, delete them and retry the uninstall`. See [Leftover Network Interfaces on AWS](/reference/cli/rack#leftover-network-interfaces-on-aws).
+
 ### Switching an Existing Balancer
 
 The attribute cannot be added to a balancer that already has a load balancer. Switching an existing balancer over would leave its old load balancer running in your AWS account with nothing in Kubernetes referencing it, so Convox rejects the promote:
@@ -354,7 +358,7 @@ A balancer that had an address and shows `(pending)` right after `awsLoadBalance
 
 ## See Also
 
-- [Ingress Router](/configuration/ingress-router) for choosing between the nginx and Contour (Envoy) routers
+- [Ingress Router](/configuration/ingress-router) for choosing between the nginx, Envoy Gateway and Contour routers
 - [Custom Domains](/deployment/custom-domains) for routing custom domains to your services
 - [SSL](/deployment/ssl) for configuring SSL certificates
 - [Health Checks](/configuration/health-checks) for configuring health check endpoints

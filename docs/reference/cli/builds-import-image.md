@@ -10,6 +10,12 @@ Import a prebuilt container image into a new Build. The Rack pulls the image fro
 
 This command requires a `convox.yml` manifest to define the App's Services. By default it reads `convox.yml` from the current directory.
 
+On a Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app` (Rack version 3.26.3 or later), a source image in another App's repository of the Rack registry is refused. So is a Service `image` in the manifest that names one. The error names the Build or the Service:
+
+```text
+build BABCDEFGHIJ: image <image> belongs to another app, which is not allowed while build_registry_scope=app
+```
+
 When the source image is a multi-architecture index, the platform the Rack copies depends on the Rack and the App. The first matching row applies:
 
 | Rack and App | Platform copied |

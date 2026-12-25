@@ -35,7 +35,7 @@ resources:
 
 | Attribute   | Type   | Default  | Description                              |
 | ----------- | ------ | -------- | ---------------------------------------- |
-| **version** | string | `11.4`   | The MariaDB Docker image tag. The default applies when the Resource is created |
+| **version** | string | `11.4`   | The MariaDB Docker image tag. The default applies when the Resource is created. Write it in quotes, see [Quote the Version](/reference/primitives/app/resource#quote-the-version) |
 | **storage** | int    | `10`     | The amount of persistent storage (in GB) |
 | **cpu**     | int    |          | CPU request and limit for the container, in millicores |
 | **mem**     | int    |          | Memory request and limit for the container, in MiB |
@@ -78,7 +78,7 @@ services:
 | Attribute                     | Type    | Default          | Description                                                                                                   |
 | ----------------------------- | ------- | ---------------- | ------------------------------------------------------------------------------------------------------------- |
 | **class**                     | string  | **Required**     | The compute and memory capacity of the DB instance (e.g., `db.t3.micro`, `db.m5.large`). Required for a primary; a read replica defaults to the source's class |
-| **version**                   | string  | **Required**     | The version of the database engine (e.g., `10.11`, `10.6`). Not accepted on a read replica, which runs the source's version |
+| **version**                   | string  | **Required**     | The version of the database engine (e.g., `10.11`, `10.6`). Write it in quotes: an unquoted `10.10` is read as `10.1`. Not accepted on a read replica, which runs the source's version |
 | **storage**                   | int     | `20`             | The amount of storage (in GB) to allocate for the DB instance. A read replica defaults to the source's storage and cannot be smaller |
 | **encrypted**                 | boolean | `false`          | Whether to enable storage encryption. Immutable after creation                                                |
 | **deletionProtection**        | boolean | `false`          | Whether to enable deletion protection for the DB instance                                                    |
@@ -100,7 +100,7 @@ services:
 ```bash
 $ convox resources -a myapp
 NAME      TYPE         URL
-database  rds-mariadb  mariadb://username:password@host.name:port/database
+database  rds-mariadb  mysql://username:password@host.name:port/database
 ```
 
 ### Getting Information about a Resource
@@ -108,14 +108,16 @@ database  rds-mariadb  mariadb://username:password@host.name:port/database
 $ convox resources info database -a myapp
 Name  database
 Type  rds-mariadb
-URL   mariadb://username:password@host.name:port/database
+URL   mysql://username:password@host.name:port/database
 ```
 
 ### Getting the URL for a Resource
 ```bash
 $ convox resources url database -a myapp
-mariadb://username:password@host.name:port/database
+mysql://username:password@host.name:port/database
 ```
+
+The URL of a `mariadb` or `rds-mariadb` Resource uses the `mysql://` scheme.
 
 ### Launching a Console
 ```bash
@@ -125,6 +127,8 @@ Your MariaDB connection id is 1
 Server version: 10.11.6-MariaDB MariaDB Server
 Type 'help;' or '\h' for help. Type '\c' to clear the current input statement.
 ```
+
+The console is available for the containerized `mariadb` type. On an `rds-mariadb` Resource the command returns `console not available for resources of type: rds-mariadb`; use [`convox resources proxy`](/reference/cli/resources#resources-proxy) and a local client.
 
 ### Starting a Proxy to a Resource
 ```bash
@@ -144,6 +148,8 @@ Exporting resource data... OK
 $ convox resources import database -f /tmp/db.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL. See [resources import](/reference/cli/resources#resources-import) for large dumps and how to check the result of an import.
 
 Importing into an `rds-mariadb` Resource requires Rack version `3.26.0` or later; earlier Racks return `import not available for resources of type: rds-mariadb`.
 

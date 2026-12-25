@@ -37,6 +37,15 @@ High availability clusters provide increased resilience and uptime by using redu
 
 The router's zone spread is a preference applied when a pod is scheduled, not a guarantee. See [Ingress Router](/configuration/ingress-router#router-replicas-and-placement).
 
+On a Rack with [`router_type=envoy-gateway`](/configuration/rack-parameters/aws/router_type), the Router and Internal router rows apply to the Envoy Gateway proxies:
+
+| Envoy Gateway component | `true` | `false` |
+|:------------------------|:-------|:--------|
+| Proxies of the router, and of the internal router with `internal_router=true` | 2 to 10 replicas, scaled on CPU and spread across availability zones. While nginx stays installed, at least as many as nginx has pods | 1 replica |
+| Envoy Gateway controller | 2 replicas | 1 replica |
+
+While nginx stays installed as the standby, both routers run: on the system nodes with [`karpenter_enabled=true`](/configuration/rack-parameters/aws/karpenter_enabled), and on any node without a taint otherwise. See [Ingress Router](/configuration/ingress-router#moving-to-envoy-gateway).
+
 With `false`, a node failure interrupts the router, Rack API and resolver until replacement pods run. From Rack version `3.26.1`, a node drain does not:
 
 | Event on a `false` Rack | From `3.26.1` |
@@ -45,7 +54,7 @@ With `false`, a node failure interrupts the router, Rack API and resolver until 
 | a cluster autoscaler scale-down, with Karpenter off | the autoscaler does not remove a node while it holds the router, internal router, API or resolver pod |
 | `convox instances terminate` on the node that holds one of those pods | the replacement pod starts on another node before the old one is evicted. See [Instance](/reference/primitives/rack/instance#termination-behavior) |
 
-The replacement needs another node that can run the pod, and the Rack starts it only for a node older than five minutes. App Services with one replica are not covered: a node roll evicts their pod. A Service needs two or more replicas to stay up through a node roll.
+The replacement needs another node that can run the pod, and the Rack starts it only for a node older than five minutes. On an Envoy Gateway Rack the single proxy of each router is covered the same way. App Services with one replica are not covered: a node roll evicts their pod. A Service needs two or more replicas to stay up through a node roll.
 
 Before setting `high_availability` to `false`, consider the potential impact on service reliability and downtime.
 

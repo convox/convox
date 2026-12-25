@@ -54,7 +54,7 @@ With CLI version `3.26.1` or later (run [`sudo convox update`](/reference/cli/up
 
 ### What happens during an update
 
-When you run `convox rack update`, Convox applies infrastructure changes (Terraform), updates internal services, and may roll Kubernetes components. The rack status changes from `running` to `updating` and back to `running` when complete. Your application containers continue running during the update, because rack updates are designed for zero downtime.
+When you run `convox rack update`, Convox applies infrastructure changes (Terraform), updates internal services, and may roll Kubernetes components. The rack status in `convox racks` changes from `running` to `updating` and back to `running` when complete. Your application containers continue running during the update, because rack updates are designed for zero downtime.
 
 ### Downgrading and rolling back
 
@@ -69,24 +69,34 @@ A few guardrails apply:
 
 - **Minor-version downgrades are not supported.** Rolling a v3 rack back across a minor version (for example `3.24.x` to `3.23.x`) is blocked, because each minor version can change Kubernetes components or cluster configuration in ways that cannot be cleanly reversed. The CLI rejects it with `Downgrade from minor version is not supported for v3 rack`. If you need to recover from a bad minor update, contact Convox support: the team can often work out a manual recovery, but it is a hands-on operation, not a self-service rollback. Where possible, prefer rolling **forward** to a newer patch over downgrading.
 - **Switch off Contour before downgrading.** If `router_type=contour` is set, a downgrade is blocked with `cannot downgrade to <version> while router_type=contour is set.` Set `router_type=nginx` and let the Rack finish updating before you downgrade.
+- **Return to nginx before downgrading below 3.26.3.** With CLI `3.26.3` or later, a downgrade below `3.26.3` is blocked with `cannot downgrade to <version> while router_type=envoy-gateway is set.` while that parameter is set, and `--force` does not override it. Set `router_type=nginx` and let the Rack finish updating. The downgrade then stays blocked with `cannot downgrade to <version> while Envoy Gateway is installed or serving.` until `convox rack` no longer shows a `Router Type` line, about 15 minutes after traffic returns to nginx. `--force` skips that wait once `convox rack` shows `Router Type  nginx (removing envoy-gateway)`, and prints `WARNING: Envoy Gateway stays installed and nothing below 3.26.3 manages or removes it. Update to 3.26.3 or later to remove it`. After a forced downgrade, Envoy Gateway stays on the cluster serving nothing, and `convox rack ps` fails with `ERROR: no containers found`, until the Rack is back on `3.26.3` or later. See [Downgrading below 3.26.3](/configuration/ingress-router#downgrading-below-3263).
 - **Raise the instance metadata hop limit before downgrading below 3.26.1.** On an AWS Rack on `3.26.1` or later with `imds_http_hop_limit=1` and `imds_http_tokens=required`, CLI `3.26.1` or later blocks a downgrade below `3.26.1` with `cannot downgrade to <version> while imds_http_hop_limit=1 and imds_http_tokens=required are set.` Set [`imds_http_hop_limit`](/configuration/rack-parameters/aws/imds_http_hop_limit) to `3` and let the Rack finish updating before you downgrade.
 - **Parameters are reconciled automatically.** Any rack parameter the older version does not recognize is removed before the apply runs (see [Pre-Apply Reconciliation](#pre-apply-reconciliation) below). Re-apply those parameters after you update forward again.
 
 ### Pre-Apply Reconciliation
 
-Convox runs a set of checks immediately before every `terraform apply`, whether the apply comes from an install, a parameter change, or a version update. Each check resolves a condition that is known to fail the apply, and each prints a `NOTICE` to stderr so you can match it against the Rack logs.
+Convox runs a set of checks immediately before every `terraform apply`, whether the apply comes from an install, a parameter change, or a version update. Each check resolves a condition that is known to fail the apply or to leave the Rack without a router, and each prints a `NOTICE` to stderr so you can match it against the Rack logs.
 
 | Check | What it does | Example NOTICE |
 |-------|--------------|----------------|
 | Parameter reconciliation | Removes stored parameters the target version does not declare | `NOTICE: removing parameters not supported by version 3.24.1: fluentd_memory` |
 | Stranded Helm release clearing (AWS) | Deletes a Convox-owned Helm revision left pending by an interrupted apply | `NOTICE: cleared stuck Helm release karpenter (pending-upgrade, revision 4) before apply` |
 | Node group desired size (AWS) | Raises a node group's running size to meet a newly raised minimum | `NOTICE: raising node group my-rack-additional-0-a1b2c3d4e5f60718 desired size to 3 before apply` |
+| Router migration | Applies a stored `router_migration=complete` as `auto` when Envoy Gateway does not serve all traffic, so the apply does not remove nginx | `NOTICE: router_migration=complete was applied as auto: the rack API did not answer. nginx stays installed; set router_migration=complete again once convox rack shows Router Type envoy-gateway (nginx standby)` |
 
 **Parameter reconciliation.** Starting with `3.24.2`, Convox reconciles Rack parameters during version transitions. After downloading the target version's Terraform module, Convox scans it for declared variables and compares them against the Rack's stored parameters. Any parameters not accepted by the target version are removed before `terraform apply`, preventing failures from unrecognized arguments. This handles rolling back to a version that predates a parameter, pinning to a release that does not include a recently added parameter, and applying a patch built from an older code base. If no unrecognized parameters are found, the check is a no-op.
 
 **Stranded Helm release clearing.** Starting with `3.25.3`, an apply that was killed while Helm was mid-operation no longer blocks every later apply. Convox deletes the pending revision of the affected Convox-owned release so the next apply can proceed. It runs on AWS Racks only, and a Rack whose Kubernetes API is reached through a private endpoint host is covered from `3.25.5`. See [Troubleshooting](/help/troubleshooting) for the releases it covers, the age threshold it applies, and the messages it prints.
 
 **Node group desired size.** Starting with `3.25.3`, raising `min_size` on an entry in `additional_node_groups_config` no longer fails when the pool has autoscaled below the new floor. Convox raises the pool's desired size to the new minimum and waits for the scale-up before the apply runs, which makes the update take longer when the increase is large. From `3.25.6` the same handling covers the build node group (`build_node_min_count`) and, on a Rack with `node_capacity_type=mixed`, the on-demand system node group (`min_on_demand_count`); those two are skipped when `karpenter_enabled` is `true`, while additional node groups are still covered. From `3.25.7` a Karpenter Rack's per-zone system node groups are covered as well, keyed on [karpenter_system_node_min_count_per_az](/configuration/rack-parameters/aws/karpenter_system_node_min_count_per_az). This runs on AWS Racks only.
+
+**Router migration.** With CLI version `3.26.3` or later, an apply on a Rack with `router_type=envoy-gateway` and a stored [`router_migration=complete`](/configuration/rack-parameters/aws/router_migration) first asks the Rack API which router serves traffic. When Envoy Gateway serves all traffic, `complete` is applied as stored. Otherwise Convox stores `router_migration=auto` and applies that, so nginx stays installed, or is installed again, as a standby. Unlike the other checks, its `NOTICE` prints after the apply ends. Set `router_migration=complete` again once `convox rack` shows `Router Type  envoy-gateway (nginx standby)`.
+
+| Reason in the NOTICE | When |
+|----------------------|------|
+| `Envoy Gateway does not serve every router Service yet` | Traffic is still on nginx, or the public and the internal router are on different routers |
+| `the rack API did not answer` | The Rack API returned an error or did not answer within 30 seconds |
+| `the rack has no API endpoint yet` | A new install |
 
 **After a failed apply.** With CLI version `3.26.1` or later, when `terraform apply` fails on an AWS Rack with an error on one of Convox's Helm charts, Convox deletes the pending revision that the failed run itself left on that chart before the command exits, so a rerun is not blocked by `another operation (install/upgrade/rollback) is in progress`. A pending revision that existed before the run is cleared only by the check before apply, once it is more than fifteen minutes old. The command still returns the apply's error. When the cluster cannot be reached after the failure, Convox retries for up to a minute, so the command can take that much longer to return. See [Troubleshooting](/help/troubleshooting#a-rack-update-keeps-failing-with-a-helm-another-operation-in-progress-error) for the lines it prints.
 
@@ -110,10 +120,13 @@ Re-running the same command is safe and is the first thing to try, because the m
     ```bash
     $ convox rack logs -r <rack_name>
     ```
-    The update is complete when the rack status returns to `running`:
+    The update is complete when `convox racks` shows the rack as `running` again. On a v3 rack, `convox rack` prints `Status  running` during an update too, so do not use it for this check:
     ```bash
-    $ convox rack -r <rack_name>
+    $ convox racks
+    NAME          PROVIDER  STATUS
+    acme/staging  aws       updating
     ```
+    `convox rack params -r <rack_name>` also tells you: on a Console-managed rack it fails with `state is locked for rack: <rack> reason: rack is updating` until the update is done.
 6. **Update step-wise through minor versions.** A rack on `3.21.x` should update to the latest `3.22.x` before proceeding to `3.23.x`. Never skip minor versions. On AWS, also go through the [required intermediate versions](/management/cli-rack-management#required-intermediate-versions-on-aws).
 
 ## Managing Parameters
@@ -184,6 +197,8 @@ For detailed descriptions and instructions, visit the [AWS Rack Parameters](/con
 | **private_subnets_ids**                   |                        |
 | **proxy_protocol** (2)                    | **false**              |
 | **public_subnets_ids**                    |                        |
+| **router_migration**                      | **auto**               |
+| **router_type**                           | **nginx**              |
 | **schedule_rack_scale_down**              |                        |
 | **schedule_rack_scale_up**                |                        |
 | **ssl_ciphers**                           |                        |
@@ -195,7 +210,7 @@ For detailed descriptions and instructions, visit the [AWS Rack Parameters](/con
 
 (1) Parameter cannot be changed after rack creation
 
-(2) Setting **proxy_protocol** in an existing rack will require a 5 - 10 minutes downtime window.
+(2) Changing **proxy_protocol** on an existing Rack interrupts traffic: 5 to 10 minutes on the nginx router, up to about a minute for new connections on Envoy Gateway. See [proxy_protocol](/configuration/rack-parameters/aws/proxy_protocol).
 
 (3) To avoid CIDR block collision with existing VPC subnets, add a new CIDR block to your VPC to separate rack resources. Also, remember to pass the **internet_gateway_id** attached to the VPC. If the VPC doesn't have an IG attached, the rack installation will create one automatically, which will also be destroyed if you delete the rack.
 
@@ -229,6 +244,8 @@ For detailed descriptions and instructions, visit the [Google Cloud Platform Rac
 | **node_type**           | **n1-standard-2** |
 | **preemptible**         | **true**          |
 | **region**              | **us-east1**      |
+| **router_migration**    | **auto**          |
+| **router_type**         | **nginx**         |
 | **syslog**              |                   |
 | **telemetry**           | **false**         |
 
@@ -242,6 +259,8 @@ For detailed descriptions and instructions, visit the [Microsoft Azure Rack Para
 | **elasticsearch_disk**  | **5Gi**           |
 | **node_type**           | **Standard_D2_v3**|
 | **region**              | **eastus**        |
+| **router_migration**    | **auto**          |
+| **router_type**         | **nginx**         |
 | **syslog**              |                   |
 | **telemetry**           | **false**         |
 

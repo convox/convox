@@ -33,6 +33,8 @@ To list all certificates
 
 On a V3 Rack, the `Status` column shows `Ready` for issued certificates and `Not Ready` for generated certificates that are still pending issuance.
 
+From Rack version `3.26.3`, a certificate whose stored data does not parse is left out of the list, and every other certificate is listed. On an earlier version one such certificate fails the whole command. The certificates an Envoy Gateway router creates for itself are not listed.
+
 On a V2 Rack on version 20261021234916 or later, the `Status` column shows how ACM validates each certificate. Older V2 Racks show `Ready`.
 
 | Status | Meaning |
@@ -124,6 +126,14 @@ Delete a certificate.
 
 For a certificate generated with `--issuer letsencrypt`, this deletes the certificate's Secret. The Rack continues to renew that certificate and reissues the Secret, so the certificate reappears in `convox certs --generated`. Imported certificates and self-signed generated certificates are Secrets only, so deleting them removes them.
 
+From Rack version `3.26.3` on a V3 Rack, the command deletes certificates only, whatever the CLI version:
+
+| ID | Result |
+| -- | ------ |
+| An imported, generated or self-signed certificate | Deleted |
+| Any other name | `ERROR: secrets "<id>" not found`, the answer for an ID that does not exist |
+| One of the router's own certificates | `ERROR: certificate <id> belongs to the router` |
+
 ## certs import
 
 Import a certificate.
@@ -149,6 +159,8 @@ Import a certificate.
     Importing certificate... OK, cert-0a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d
 ```
 
+From Rack version `3.26.3`, a V3 Rack refuses a certificate file whose first PEM block is not a certificate that parses, with `ERROR: invalid certificate`. Nothing is stored. The key is not checked at import. When a Service uses a certificate whose key does not match, the router serves its default certificate for that hostname, and on an [Envoy Gateway](/configuration/ingress-router#warnings) Rack `convox rack` shows an `is not valid` warning.
+
 ## certs renew
 
 Trigger re-issuance of the certificates covering an App's custom domains. Certificates for Convox-generated hostnames are not affected.
@@ -169,6 +181,21 @@ Trigger re-issuance of the certificates covering an App's custom domains. Certif
     $ convox certs renew --app myapp
     Renewing certificate myapp... OK
 ```
+
+From Rack version `3.26.3`, the command reports a custom domain certificate that does not exist. It still renews the App's other custom domain certificates, then exits 1:
+
+```text
+ERROR: certificate cert-web-domains is missing, promote a new release to create it
+```
+
+| Case | Result |
+| ---- | ------ |
+| A Service has custom domains and its certificate `cert-<service>-domains` does not exist | The error above. Several names are separated by commas |
+| An App without custom domains | `OK` |
+| A Service with `certificate.id` | Not reported. The Rack does not issue a certificate for it |
+| A Rack with `router_type=contour` | `OK`, also when a certificate is missing |
+
+To create the missing certificate, create a new Release with `convox deploy`, or with `convox env set <KEY>=<value> --promote`. On a Rack with `router_type=nginx` or `envoy-gateway`, promoting the current Release again does not create it. On `router_type=contour` it does.
 
 ## certs dns
 

@@ -125,11 +125,11 @@ Setting environment variables creates a new [Release](/reference/primitives/app/
 $ convox releases promote RABCDEFGHI -a myapp
 ```
 
-Differences worth noting:
+Differences from Beanstalk environment properties:
 
 - A variable declared at the top level of `convox.yml` is available to every service, like an environment-wide property. A variable declared under a single service is scoped to that service only.
 - You can set a default in the manifest (`DATABASE_POOL=10`); a bare name (`SECRET_KEY_BASE`) must be set with `convox env set` before the release will promote.
-- Convox stores values as Kubernetes Secrets in your cluster. There is no separate "save and apply" step in a console; the change rides along with the release.
+- Convox stores values as Kubernetes Secrets in your cluster. There is no separate "save and apply" step in a console; a change is applied when its Release is promoted.
 
 ## Datastores
 
@@ -214,13 +214,13 @@ If your background work scales with queue depth rather than a fixed schedule, Co
 
    ```bash
    $ convox services -a myapp
-   SERVICE  DOMAIN                                PORTS
-   web      web.myapp.0a1b2c3d.convox.cloud       443:3000
+   SERVICE  DOMAIN                           PORTS     SCALE
+   web      web.myapp.0a1b2c3d.convox.cloud  443:3000  1
    ```
 
    Exercise the app against that hostname (and migrate or restore your database if needed) while Beanstalk continues to serve production traffic.
 
-6. **Cut over DNS last.** Once the Convox-hosted app is verified, point your domain at the Convox web service and attach your custom domain. See [Custom Domains](/deployment/custom-domains) and [SSL](/deployment/ssl). Because you only move DNS at the end, you can roll back by pointing DNS back at Beanstalk if anything looks wrong.
+6. **Cut over DNS last.** Once the Convox-hosted app works, point your domain at the Convox web service and attach your custom domain. See [Custom Domains](/deployment/custom-domains) and [SSL](/deployment/ssl). Because you only move DNS at the end, you can roll back by pointing DNS back at Beanstalk if anything looks wrong.
 
 7. After traffic has shifted and you are confident, terminate the Beanstalk environments to stop paying for them.
 

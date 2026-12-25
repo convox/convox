@@ -11,6 +11,8 @@ Convox is an open-source Platform as a Service (PaaS) that you can install on yo
 
 ## First Steps
 
+The first time you log in, the Console offers two ways to start: **Convox Cloud**, which needs no cloud account of your own, or a Rack in **Your Own Cloud Provider**. This page follows the second. For the first, see [Getting Started with Convox Cloud](/cloud/getting-started) and [Projects](/console/projects).
+
 Here are some helpful tutorials to get started with Convox:
 
 - [Create a Free Convox Account](#create-a-free-convox-account)
@@ -25,15 +27,22 @@ Here are some helpful tutorials to get started with Convox:
 
 To create a Convox account, sign up [here](https://console.convox.com/signup). We recommend using your company or organization's email address.
 
-The first time you log in, you will be prompted to create an Organization. An Organization can have multiple users, such as colleagues or project collaborators, who you can invite to join. You can rename your Organization at any time from the Console Settings page.
+The first time you log in at console.convox.com, an Organization is created for you and onboarding opens. An Organization can have multiple users, such as colleagues or project collaborators, who you can invite to join. The Organization starts with a generated name. You can rename it at any time under **Organization > Settings** in the Console sidebar, with the edit button beside **Name**. On a self-hosted Enterprise Console, you are prompted to create the Organization instead.
 
-![Organization Create](/images/documentation/getting-started/introduction/signup_org.png)
+Onboarding opens on **Welcome to Convox** and asks where to deploy your applications:
+
+| Choice | What it sets up |
+|--------|-----------------|
+| **Convox Cloud** | An App on a [Cloud Machine](/cloud/machines), on infrastructure Convox manages. You describe an app for Cortex AI to build, or import a GitHub or GitLab repository. See [Projects](/console/projects) |
+| **Your Own Cloud Provider** | A runtime integration and a Rack in your AWS, Google Cloud, Microsoft Azure, or DigitalOcean account |
+
+With **Your Own Cloud Provider**, onboarding takes you through the next two sections: it has a **Create Runtime** step and an **Install Rack** step. The sections below describe the same steps on the Console's own pages. While the Organization has no Rack and no Cloud Machine, **Start Onboarding** in the top bar opens onboarding again.
 
 ## Install a Runtime Integration for Your Cloud Provider
 
-Convox currently supports AWS, Google Cloud, Digital Ocean, and Microsoft Azure. To install a Convox Rack, you need a runtime integration. In the web console, click on the Integrations link, then click the plus sign in the Runtime section to select your cloud provider and create an integration. All integrations use a specific security role created for Convox, which can be removed at any time. Ensure you have an account with sufficient permissions, typically an administrator role, for your cloud provider.
+Convox currently supports AWS, Google Cloud, DigitalOcean, and Microsoft Azure. To install a Convox Rack, you need a runtime integration. In the web console, open **Organization > Integrations** in the sidebar, select the **Runtimes** tab, then click **Create Runtime** and select your cloud provider. On AWS, the integration is an IAM role that a CloudFormation stack creates for Convox, and you can remove it at any time. The other providers take credentials you create for Convox. Ensure you have an account with sufficient permissions, typically an administrator role, for your cloud provider. See [Integrations](/console/integrations) for the fields each provider asks for.
 
-![Runtime Create](/images/documentation/getting-started/introduction/runtime_create.png)
+![The Runtimes tab with the Create Runtime menu open](/images/documentation/console/integrations/create-runtime.png)
 
 ## Install a Rack
 
@@ -43,13 +52,13 @@ A Rack is an isolated set of computing resources, network infrastructure, and st
 
 Many users have two Racks: one for staging and one for production. You can also run a Rack on your local development workstation to develop your app in an environment nearly identical to production.
 
-Once you have set up the runtime integration, it's time to create your first Rack! Click on the Racks link in the web console, then click the cloud Install button, select the runtime integration you just created, and install a Rack. Give your Rack a name like `dev` and select the region you want to install it in.
+Once you have set up the runtime integration, create a Rack. Click on the **Racks** link in the web console, then click the **Install** button and select the runtime integration you just created. In the **Install Rack** dialog, give your Rack a name like `dev` under **Rack Name** and select the **Region** you want to install it in. A Rack name has 3 to 18 characters: lowercase letters, numbers, and hyphens.
 
-You can further customize your Rack configurations with [Rack Parameters](/configuration/rack-parameters). To start, you can choose one of our predefined Rack Templates or fully customize your Rack to your needs. Unless specified, all Rack Parameters can be changed whenever you'd like, so with a single CLI command, you can change most overall configurations on the fly.
+You can further customize your Rack configurations with [Rack Parameters](/configuration/rack-parameters). To start, you can choose one of our predefined Rack Templates under **Template** or fully customize your Rack to your needs. Most Rack Parameters can be changed later with `convox rack params set`.
 
-Finally, click install to begin creating your infrastructure. Rack installation typically takes between 5-20 minutes depending on the cloud provider. If you click on the Rack as it is being installed, you can follow along with the Rack creation progress.
+Finally, click **Install Rack** to begin creating your infrastructure. Rack installation typically takes between 5-20 minutes depending on the cloud provider. If you click on the Rack as it is being installed, you can follow along with the Rack creation progress.
 
-![Rack Install](/images/documentation/getting-started/introduction/rack_install.png)
+![The Install Rack dialog with the Rack name, engine, version, region and template list](/images/documentation/getting-started/introduction/rack-install.png)
 
 ## Install the Convox CLI and Log In
 
@@ -91,19 +100,21 @@ $ sudo mv /tmp/convox /usr/local/bin/convox
 $ sudo chmod 755 /usr/local/bin/convox
 ```
 
-Once you have installed the CLI, you can log in to your Convox account by copying the login command from the Convox Console checklist/tour page.
-
-![CLI Login Checklist](/images/documentation/getting-started/introduction/cli_checklist.png)
-
-If you ever need to log in to the CLI again, you can generate a new CLI key by going to the [account page](https://console.convox.com/account) and clicking on reset button, which will generate a new key and login command.
-
-![CLI Login Account](/images/documentation/getting-started/introduction/cli_account.png)
-
-Alternatively, if you have access to the CLI key and do not wish to reset it, you can run the following and enter your CLI key on the prompt:
+Once you have installed the CLI, log in with a CLI token from the Convox Console. Click the person icon at the top right of the Console to open **Account Settings**, then click the refresh button on the **CLI Token** row. The Console generates a new token and shows the login command to copy:
 
 ```bash
 $ convox login console.convox.com -t 0123456789abcdefghijklmnopqrstuvwxyz
 ```
+
+![The Account Settings dialog with the CLI Token row and its reset button](/images/documentation/getting-started/introduction/account-cli-token.png)
+
+Generating a token replaces your previous one. Use the same button whenever you need to log in to the CLI again and no longer have the token.
+
+Once the Organization has a runtime integration, and until the checklist's Rack, App and CLI steps are complete, the Console opens on **Finish setting up your Rack**, a page with a setup checklist. Its **Connect the CLI** step has a **Generate Token** button that also generates a new token and shows the token on its own. Pass it to `convox login` with `-t`.
+
+![The setup checklist under Finish setting up your Rack, with the Connect the CLI step open on its Generate Token button](/images/documentation/getting-started/introduction/cli-checklist.png)
+
+If you still have your CLI token and do not wish to reset it, pass it with `-t` as above, or run `convox login console.convox.com` on a machine with no saved login and enter it at the `CLI Token:` prompt.
 
 For a quick overview of some commonly used CLI commands, check out this [blog post on common Convox CLI commands](https://www.convox.com/blog/common-convox-cli-commands).
 
@@ -188,8 +199,8 @@ Once the deployment has completed, verify the app is running by running the `con
 
 ```bash
 $ convox services
-SERVICE  DOMAIN                                PORTS
-web      web.nodejs.0a1b2c3d4e5f.convox.cloud  443:3000
+SERVICE  DOMAIN                                PORTS     SCALE
+web      web.nodejs.0a1b2c3d4e5f.convox.cloud  443:3000  1
 ```
 
 In your browser, navigate to the hostname shown for the `web` service.

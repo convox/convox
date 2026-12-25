@@ -28,4 +28,8 @@ This command sets the idle timeout value to 600 seconds (10 minutes).
 ## Additional Information
 The idle timeout setting is crucial for managing the behavior of your load balancer and can impact the performance and efficiency of your applications. Shorter timeouts can help free up resources more quickly, but may also result in more frequent connection establishments. Longer timeouts can keep connections open longer, which might be necessary for applications with longer processing times.
 
-When configuring the `idle_timeout` value, consider your application's specific needs and connection patterns to find the optimal balance between resource utilization and performance.
+With [`router_type=contour`](/configuration/rack-parameters/aws/router_type), the value also sets the idle timeout of Envoy's connections.
+
+## See Also
+- [Ingress Router](/configuration/ingress-router)
+- [Load Balancers](/configuration/load-balancers)

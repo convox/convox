@@ -349,7 +349,16 @@ The `--use-service-volume` flag enables one-off processes to access the same per
 This flag automatically maps all volumes configured in your service definition to the run pod, including:
 - EFS volumes for shared storage
 - emptyDir volumes for temporary storage
+- [Service account token](/configuration/volumes#service-account-token-volumes) volumes, with the Service's `sub` claim (Rack version 3.26.3 or later)
 - Any other volume types configured in your `convox.yml`
+
+The volumes are copied from the Service as it is deployed, so a volume added in a Release that has not been promoted is not mounted. A plain `convox run` without the flag mounts none of these volumes.
+
+The flag is refused on a [stateful](/configuration/volumes#per-replica-persistent-volumes) Service:
+
+```text
+--use-service-volume is not supported for stateful services because each replica has its own volume
+```
 
 ### Volume Use Cases
 - **Database Migrations**: Run migration scripts that need access to shared configuration files
@@ -410,6 +419,7 @@ Running with `--use-service-volume` ensures the `/data` directory is available i
 - `--id`: Handled by the CLI, so it applies to any rack version
 - Failing on a missing exit status: The CLI catches a stream lost in transit on its own; an error the rack raises before the command starts requires rack version >= 3.25.5
 - Sandbox label keys and the default service account for a Service whose account does not exist yet: Requires rack version >= 3.26.2. Both are handled on the rack, so they apply to any CLI version
+- Service account token volumes under `--use-service-volume`: Requires rack version >= 3.26.3
 
 ## See Also
 

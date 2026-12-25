@@ -11,7 +11,7 @@ lifecycle, budget cap fires, auto-shutdown lifecycle). Receivers (Slack,
 Discord, PagerDuty, custom endpoints) subscribe to the relevant events and
 act on them.
 
-This page describes the webhook configuration shape, the event catalog, and
+This page describes how to configure receivers, the event catalog, and
 the delivery semantics. For signature verification details see
 [Webhook Signing](/console/webhook-signing).
 
@@ -32,7 +32,7 @@ Every webhook is delivered as an HTTP POST with `Content-Type: application/json`
 
 ### Receiver addresses
 
-The Rack checks a receiver's URL when the receiver is created and again before each event is sent. The URL must use `http` or `https`, and its host must resolve to public addresses or be a `*.svc.cluster.local` name for a receiver inside the cluster. The check applies to the addresses the host resolves to inside the Rack. The Rack API looks hosts up through the Convox resolver, also on an AWS Rack with [`disable_convox_resolver=true`](/configuration/rack-parameters/aws/disable_convox_resolver).
+The Rack checks a receiver's URL when the receiver is created and again before each event is sent. From Rack version `3.26.3` the rules in the table below apply to every connection the Rack makes for a delivery: the address is checked again when the connection opens, and each redirect the receiver answers with is checked (see [Redirects](#redirects)). The URL must use `http` or `https`, and its host must resolve to public addresses or be a `*.svc.cluster.local` name for a receiver inside the cluster. The check applies to the addresses the host resolves to inside the Rack. The Rack API looks hosts up through the Convox resolver, also on an AWS Rack with [`disable_convox_resolver=true`](/configuration/rack-parameters/aws/disable_convox_resolver).
 
 | Receiver URL | AWS Rack with [`proxy_protocol=true`](/configuration/rack-parameters/aws/proxy_protocol) | Any other Rack |
 |:-------------|:-----------------------------|:---------------|
@@ -51,6 +51,37 @@ ERROR: url: URL resolves to a non-routable address; for an in-cluster target, us
 ```
 
 After a downgrade below the version in the table, a receiver for an App domain on the same Rack stays listed but receives no events.
+
+### Redirects
+
+From Rack version `3.26.3` the Rack follows a redirect only when the receiver answers 307 or 308, and it sends at most ten requests for one event.
+
+| Receiver answers | Result |
+|:-----------------|:-------|
+| 301, 302 or 303 | Not followed. The event is not delivered. Register the URL the receiver redirects to |
+| 307 or 308 to another path or port on the same host | Followed with the same method, body and `Convox-Signature` header |
+| 307 or 308 to another host that resolves to public addresses | Followed the same way |
+| 307 or 308 from one `*.svc.cluster.local` name to another | Followed the same way |
+| 307 or 308 from `https` to `http` | Refused |
+| 307 or 308 to another host that resolves to a private, loopback, link-local or CGNAT address | Refused |
+| 307 or 308 from a receiver outside the cluster to a `*.svc.cluster.local` name | Refused |
+| 307 or 308 from another host to an App domain on the same Rack | Refused. Register the URL the receiver redirects to. On an AWS Rack with `proxy_protocol=true` the App domain resolves to public addresses and the redirect is followed |
+| any other 3xx status | Not followed. The event is not delivered |
+
+A receiver that answers 301, 302 or 303 did not get the event on earlier Rack versions either: the Rack followed the redirect with a GET request that carried no event, usually without a log line. Before Rack version `3.26.3` a 307 or 308 redirect from one App domain to a different App domain on the same Rack, such as the apex domain to `www`, was followed.
+
+### Delivery log lines
+
+The Rack API logs every delivery that fails. Read the lines with `convox rack logs`. `<receiver>` is the host of the receiver's URL, with its port when the URL has one.
+
+| Line | Meaning |
+|:-----|:--------|
+| `ns=event_dispatch at=non2xx url_host=<receiver> status=<code>` | The receiver answered with a status of 300 or higher (400 or higher before Rack version `3.26.3`). A 3xx answer with a `Location` header ends with `location_host="<host>"`, the host the receiver redirects to, without the path. A second line follows: `ns=event_dispatch at=error url_host=<receiver> error="webhook <receiver> returned <code>"` |
+| `ns=event_dispatch at=error url_host=<receiver> error="Post <receiver>: redirect from https to http refused: <host>"` | A 307 or 308 from `https` to `http` |
+| `ns=event_dispatch at=error url_host=<receiver> error="Post <receiver>: address not allowed: <host> (<address>)"` | The connection or a redirect led to an address the Rack does not connect to. The text ends at `<host>` when the host is an IP address |
+| `ns=event_dispatch at=error url_host=<receiver> error="Post <receiver>: stopped after 10 redirects"` | The receiver kept redirecting after ten requests |
+| `ns=event_dispatch at=error url_host=<receiver> error="Post <receiver>: context deadline exceeded"` | The receiver did not answer within its [timeout](#webhook-delivery-hardening). Before Rack version `3.26.3` the text continued with `(Client.Timeout exceeded while awaiting headers)` |
+| `ns=event_dispatch at=ssrf_blocked url_host=<receiver> reason="..."` | The receiver's URL failed the check made before sending. Each Rack API pod logs it once for each URL, not for every event |
 
 ## Event catalog
 
@@ -87,7 +118,7 @@ The actor class for each event is noted alongside the action below.
 | `release:create` | Emitted after a release is created from a successful build (HTTP-handler; JWT actor). |
 | `release:promote` | Emitted at promote start (HTTP-handler; JWT actor). `status: "start"` on this event distinguishes it from later release events. |
 | `app:promote:completed`, `app:promote:errored`, `app:promote:cancelled` | Terminal-state events from the rack-side rollout watcher (see [release watcher](/configuration/rack-parameters/aws/release_watcher_gc_interval)). The watcher tracks the Argo Atom or Deployment rollout that backs `convox release promote` and emits exactly one of the three events per `(app, release-id)` lifecycle. Payload `data.id` is the release identifier, `data.actor` carries the JWT actor captured at promote start, and `data.message` holds error or supersession detail on the `:errored` and `:cancelled` paths. The pre-existing `release:promote` start event is unchanged, so webhook consumers filtering on `action="release:promote"` continue to work without modification (HTTP-handler-launched watcher; JWT actor). |
-| `release:autoscale-disabled` | Emitted at render time when a service requests autoscale on a rack without `keda_enable=true` (accumulator-tick / render-time; `actor: "system"`). |
+| `release:autoscale-disabled` | Emitted when a Release with a Service that uses `scale.autoscale` or `scale.keda` is promoted on a Rack without `keda_enable=true`. From Rack version `3.26.3`, also emitted when the running Release has a Service with a `scale.autoscale.http` trigger and is promoted again on a Rack with `keda_http_enable=false`. `data.reason` names the parameter (accumulator-tick / render-time; `actor: "system"`). |
 | `release:manifest-advisory` | Emitted at render time when a service configuration is invalid (e.g., `scale.min: 0` without autoscale) (render-time; `actor: "system"`). |
 | `release:prometheus-skipped` | Emitted at render time when KEDA's Prometheus-based trigger creation is skipped because `prometheus_url` is empty and the service's autoscale config requires Prometheus (gpu-utilization or queue-depth without an explicit per-trigger prometheusUrl) (render-time; `actor: "system"`; `Status: "skipped"`). |
 | `release:imperative-patch-note` | Emitted when `convox scale` rewrites a KEDA-managed service to patch the ScaledObject instead of the Deployment (HTTP-handler; `actor: "system"`). |
@@ -135,7 +166,7 @@ JWT-derived actor.
 | `app:budget:auto-shutdown:flap-suppressed` | A cap-fire was suppressed by the 24-hour cooldown after a recent recovery (accumulator-tick; `actor: "system"`). |
 | `app:budget:auto-shutdown:noop` | Reconciler ran and decided no action was needed (accumulator-tick; `actor: "system"`). |
 | `app:budget:auto-shutdown:failed` | Shutdown patch retries exhausted (accumulator-tick; `actor: "system"`). |
-| `app:budget:auto-shutdown:simulated` | `convox budget simulate-shutdown --app <app>` was run (HTTP-handler; JWT actor). |
+| `app:budget:auto-shutdown:simulated` | `convox budget simulate-shutdown <app>` was run (HTTP-handler; JWT actor). |
 | `app:budget:auto-shutdown:dismissed` | Emitted when the recovery banner is dismissed via `convox budget dismiss-recovery` or the Console UI (HTTP-handler; JWT actor, falling back to `"system"` if the request was unauthenticated). |
 
 #### Cancel reasons
@@ -205,6 +236,9 @@ handle:
 - **Duplicates**: the rack lock prevents in-process duplication, but a
   receiver behind a load balancer or proxy may see the same event twice on
   retry. Idempotency by `data.tick_id` + `action` is recommended.
+- **Redirects**: the Rack follows a 307 or 308 answer with the same method,
+  body and signature. It does not follow a 301, 302 or 303, so register the
+  URL the receiver redirects to. See [Redirects](#redirects).
 - **Single-shot**: the rack does not retry on receiver-side 5xx. Persistent
   storage of the audit stream lives in the Console's Events tab; the webhook
   feed is the operator notification channel, not a transactional queue.
@@ -236,9 +270,9 @@ data:
 
 The `timeout` field accepts any Go-format duration string (`5s`, `30s`,
 `1m`, `90s`). Invalid or missing timeouts fall back to the 30-second
-default. Per-URL deadlines are enforced by the dispatch goroutine via a
-transient `http.Client` so individual slow receivers can't starve fast
-ones.
+default. Each receiver has its own deadline, which covers the whole
+delivery including redirects, so a slow receiver does not delay delivery
+to the others.
 
 ### Skip-on-bad-config behavior
 
@@ -277,7 +311,7 @@ Some receivers (Slack, Discord) prefer not to be paged on routine events
 
 - `:noop`: the auto-shutdown reconciler ran and decided no action was
   needed. High-volume; usually filtered.
-- `:simulated`: `convox budget simulate-shutdown --app myapp` ran a dry-run.
+- `:simulated`: `convox budget simulate-shutdown myapp` ran a dry-run.
   Audit only; usually filtered.
 - `:flap-suppressed`: a cap-fire was suppressed because the app recently
   recovered. Useful signal for tuning `monthlyCapUsd` but not actionable.

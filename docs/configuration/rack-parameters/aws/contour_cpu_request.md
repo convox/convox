@@ -11,7 +11,7 @@ url: /configuration/rack-parameters/aws/contour_cpu_request
 
 The `contour_cpu_request` parameter sets the CPU request for the Contour control-plane Pods on a Rack. It applies only when `router_type=contour`. The value is a standard Kubernetes CPU quantity (for example `100m` or `250m`).
 
-This parameter has no effect on nginx Racks. On a Rack with `router_type=nginx`, the value is ignored regardless of what it is set to.
+This parameter has no effect on nginx or Envoy Gateway Racks. On a Rack with `router_type=nginx` or `router_type=envoy-gateway`, the value is ignored regardless of what it is set to.
 
 ## Default Value
 
@@ -26,8 +26,8 @@ The default value is `100m`. This default preserves existing behavior: a Rack th
 
 ```bash
 $ convox rack params set contour_cpu_request=250m -r rackName
-```
 Updating parameters... OK
+```
 
 ## Viewing Current Configuration
 

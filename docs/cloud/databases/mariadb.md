@@ -15,7 +15,7 @@ Convox Cloud provides fully managed MariaDB databases through AWS RDS. These are
 resources:
   database:
     type: mariadb
-
+    provider: aws
     options:
       class: small
       version: "11.4.8"
@@ -27,6 +27,8 @@ services:
     resources:
       - database
 ```
+
+`provider: aws` makes the resource a managed Cloud Database. Without it, `type: mariadb` runs a containerized database on the machine.
 
 ## Configuration Options
 
@@ -100,7 +102,7 @@ Enabling `durable: true` doubles the monthly cost.
 resources:
   database:
     type: mariadb
-
+    provider: aws
     options:
       class: dev
       version: "11.4.8"
@@ -119,7 +121,7 @@ services:
 resources:
   database:
     type: mariadb
-
+    provider: aws
     options:
       class: large
       version: "11.4.8"
@@ -139,7 +141,7 @@ services:
 resources:
   primary:
     type: mariadb
-
+    provider: aws
     options:
       class: medium
       version: "11.4.8"
@@ -147,7 +149,7 @@ resources:
 
   legacy:
     type: mariadb
-
+    provider: aws
     options:
       class: small
       version: "10.6.24"
@@ -170,13 +172,15 @@ services:
 When linked to a service, the following environment variables are injected (assuming resource name `database`):
 
 ```text
-DATABASE_URL=mariadb://username:password@host.name:3306/database
+DATABASE_URL=mysql://username:password@host.name:3306/database
 DATABASE_USER=username
 DATABASE_PASS=password
 DATABASE_HOST=host.name
 DATABASE_PORT=3306
 DATABASE_NAME=database
 ```
+
+The URL of a MariaDB database uses the `mysql://` scheme.
 
 ## Command Line Interface
 
@@ -203,6 +207,8 @@ Exporting resource data... OK
 $ convox cloud resources import database -a myapp -i my-machine --file backup.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL. See [resources import](/reference/cli/resources#resources-import) for large dumps and how to check the result of an import.
 
 ## Next Steps
 

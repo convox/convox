@@ -75,8 +75,7 @@ Unlike self-hosted Racks, Cloud machines have limited configuration options:
 - Custom IAM roles
 
 **Available**:
-- Machine size (X-Small, Small, Medium, Large)
-- Region selection
+- Machine size (X-Small, Small, Medium, Large), which can be [changed in place](/cloud/machines/resize)
 - Application-level configurations via `convox.yml`
 
 ### Fixed Resource Ratios
@@ -175,7 +174,7 @@ Convox Cloud provides fully managed RDS databases through Cloud Databases:
 resources:
   database:
     type: postgres
-
+    provider: aws
     options:
       class: small
       version: "17.5"
@@ -200,7 +199,7 @@ services:
 
 ### Containerized Databases
 
-You can also use containerized databases (without a managed database type):
+You can also use containerized databases (without `provider: aws`):
 
 ```yaml
 resources:
@@ -369,7 +368,7 @@ volumes:
 - All services combined cannot exceed machine limits
 
 **Alternatives**:
-- Upgrade to larger machine size
+- [Resize the machine](/cloud/machines/resize) to a larger size
 - Distribute services across multiple machines
 - Optimize resource usage
 
@@ -378,7 +377,7 @@ volumes:
 **Limitation**: A single application cannot automatically scale across multiple machines.
 
 **Alternatives**:
-- Deploy to larger machines
+- [Resize the machine](/cloud/machines/resize) to a larger size
 - Split into microservices on separate machines
 - Implement application-level sharding
 
@@ -445,12 +444,12 @@ volumes:
    Redis is available as a containerized resource but is not a managed Cloud offering. For production workloads requiring Redis, use an external Redis service (such as AWS ElastiCache or Redis Cloud) and set the connection URL as an environment variable:
 
    ```bash
-   $ convox env set REDIS_URL=redis://your-redis-host:6379 -a myapp
+   $ convox cloud env set REDIS_URL=redis://your-redis-host:6379 -a myapp -i my-machine
    Setting REDIS_URL... OK
    Release: RABCDEFGHI
    ```
 
-   Environment variables containing credentials are stored encrypted. Use `convox env` to manage them rather than hardcoding connection strings in your application code.
+   Environment variables containing credentials are stored encrypted. Use `convox cloud env` to manage them rather than hardcoding connection strings in your application code.
 
 2. **Optimize Resource Usage**
    ```yaml
@@ -466,7 +465,7 @@ volumes:
    resources:
      database:
        type: postgres
-   
+       provider: aws
        options:
          class: small
          version: "17.5"

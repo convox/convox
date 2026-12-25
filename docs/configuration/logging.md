@@ -115,10 +115,10 @@ These lines never reach the endpoint:
 
 | Lines | Why |
 |---|---|
-| Containerized Resources such as `postgres` or `redis`, Contour and Envoy on a Rack with `router_type=contour`, Kubernetes add-ons such as CoreDNS or the Cluster Autoscaler, and a Service whose name starts with `fluentd` or `cloudwatch-agent` | Fluentd does not collect them, on any provider, so they are not in CloudWatch or Elasticsearch either |
-| Builds on an AWS Rack with [`pod_security_mode=enforce`](/configuration/rack-parameters/aws/pod_security_mode) | they run in a separate namespace Fluentd does not collect from; `convox builds logs` still shows their output |
+| Containerized Resources such as `postgres` or `redis`, Contour and Envoy on a Rack with `router_type=contour`, Kubernetes add-ons such as CoreDNS or the Cluster Autoscaler, and a Service whose name starts with `fluentd` or `cloudwatch-agent` | Fluentd does not collect them, on any provider, so they are not in CloudWatch or Elasticsearch either. The Envoy Gateway proxies and controller on a Rack with `router_type=envoy-gateway` are collected (see [Router Logs](#router-logs)) |
+| Builds on a Rack with `pod_security_mode=enforce` ([AWS](/configuration/rack-parameters/aws/pod_security_mode), [GCP](/configuration/rack-parameters/gcp/pod_security_mode), [Azure](/configuration/rack-parameters/azure/pod_security_mode), [DigitalOcean](/configuration/rack-parameters/do/pod_security_mode)) | they run in a separate namespace Fluentd does not collect from; `convox builds logs` still shows their output. The parameter requires Rack version `3.26.3` on GCP, Azure, DigitalOcean and metal |
 | Deploy state changes, Kubernetes events and resource provisioning messages | the Rack writes them to CloudWatch or Elasticsearch itself |
-| The public `ingress-nginx` router's access logs, on AWS, unless [`syslog_access_logs`](/configuration/rack-parameters/aws/syslog_access_logs) is `true` | they go only to the `/nginx-access-logs` stream of `/convox/<rack>/system`. The internal router's access logs are forwarded either way |
+| The public router's access logs on AWS, from `ingress-nginx` or from the Envoy Gateway proxies, unless [`syslog_access_logs`](/configuration/rack-parameters/aws/syslog_access_logs) is `true` | they go only to the `/nginx-access-logs` stream of `/convox/<rack>/system`. The internal router's access logs are forwarded either way |
 | Lines written while syslog output is paused for 60 seconds after a `tcp` or `tcp+tls` endpoint failure | they are not resent; CloudWatch or Elasticsearch still receives them, except App lines on AWS while `app_cloudwatch_disable` is `true` |
 | Lines sent to a `udp` endpoint that is down | UDP returns no error, so they are lost without a warning |
 
@@ -156,13 +156,13 @@ On an AWS Rack, [fluentd_disable](/configuration/rack-parameters/aws/fluentd_dis
 
 ## CloudWatch on AWS Racks
 
-On AWS, two writers put data into the same CloudWatch log group for an App, `/convox/<rack>/<app>`. Fluentd ships the container output of the App's Services, Timers, Processes and Builds (see [Log Forwarding](#log-forwarding) for the Pods it does not collect), and the Rack controller writes Kubernetes events, deploy state transitions, and AWS resource provisioning messages. The Rack writes its own events to a separate group, `/convox/<rack>/system`, which is what `convox rack logs` reads. Fluentd writes the container output of Rack system Pods to the same group, including the router's Nginx error log and controller output in the `service/ingress-nginx/<pod>` streams and Nginx access logs in the `/nginx-access-logs` stream. To reduce the warning-level Nginx lines, add `error-log-level=error` to [nginx_additional_config](/configuration/rack-parameters/aws/nginx_additional_config).
+On AWS, two writers put data into the same CloudWatch log group for an App, `/convox/<rack>/<app>`. Fluentd ships the container output of the App's Services, Timers, Processes and Builds (see [Log Forwarding](#log-forwarding) for the Pods it does not collect), and the Rack controller writes Kubernetes events, deploy state transitions, and AWS resource provisioning messages. The Rack writes its own events to a separate group, `/convox/<rack>/system`, which is what `convox rack logs` reads. Fluentd writes the container output of Rack system Pods to the same group, including the router's Nginx error log and controller output in the `service/ingress-nginx/<pod>` streams and Nginx access logs in the `/nginx-access-logs` stream. On a Rack with `router_type=envoy-gateway`, the Envoy Gateway proxies and controller write to the same group (see [Router Logs](#router-logs)). To reduce the warning-level Nginx lines, add `error-log-level=error` to [nginx_additional_config](/configuration/rack-parameters/aws/nginx_additional_config). A Rack with `nginx_additional_config` set does not move to Envoy Gateway by itself (see [Envoy Gateway](/configuration/rack-parameters/aws/nginx_additional_config#envoy-gateway)).
 
 This is why the whole-App view and the per-Service view show different content. `convox logs -a my-app` reads the CloudWatch group, so it returns container output and Rack-side event lines together. `convox logs -a my-app --service web` reads Pod logs directly through Kubernetes, so it returns container output only. CloudWatch applies the `--filter` pattern, which is why `--filter` narrows the whole-App view and is ignored when `--service` is set.
 
 [cloudwatch_disable](/configuration/rack-parameters/aws/cloudwatch_disable) stops the Rack from creating, writing to, and reading its own CloudWatch log groups. While it is on, `convox logs -a my-app` and `convox rack logs` return empty output, and `convox logs -a my-app --service web` keeps working because it does not read CloudWatch. Fluentd is gated separately by [fluentd_disable](/configuration/rack-parameters/aws/fluentd_disable): with Fluentd still running, it continues to create the log groups and write container output into them.
 
-[app_cloudwatch_disable](/configuration/rack-parameters/aws/app_cloudwatch_disable) cuts across the same two writers along the other axis. It stops both of them on the per-App groups and exempts `/convox/<rack>/system`, so the App groups stop being created and filled while `convox rack logs` keeps returning Rack events, Rack system Pod output, and Nginx access logs. Neither parameter is a subset of the other: `cloudwatch_disable` stops one writer on both groups, `app_cloudwatch_disable` stops both writers on one group.
+[app_cloudwatch_disable](/configuration/rack-parameters/aws/app_cloudwatch_disable) stops both writers on the per-App groups and leaves `/convox/<rack>/system` alone, so the App groups stop being created and filled while `convox rack logs` keeps returning Rack events, Rack system Pod output, and router access logs. Neither parameter is a subset of the other: `cloudwatch_disable` stops one writer on both groups, `app_cloudwatch_disable` stops both writers on one group.
 
 ### Event Lines for Apps With a Hyphen in the Name
 
@@ -192,6 +192,46 @@ While Elasticsearch refuses writes, for example after its disk fills, Fluentd re
 
 On a metal Rack whose storage class does not allow volume expansion, raising `elasticsearch_disk` leaves the volumes at their size, and `convox rack logs` shows the refusal as an `ns=elastic at=expand` line with an `error=` field.
 
+## Router Logs
+
+Fluentd collects the nginx router and the Envoy Gateway Pods like other system Pods, so `convox rack logs` shows their lines and `syslog` receives them. Where the lines show depends on the [Ingress Router](/configuration/ingress-router) the Rack uses:
+
+| Router | Collected | On AWS, streams of `/convox/<rack>/system` | On other providers, in `convox rack logs` |
+|---|---|---|---|
+| nginx | yes | public access lines in `/nginx-access-logs`. Error and controller output in `service/ingress-nginx/<pod>`. The internal router's lines, access lines included, in `service/ingress-nginx-internal/<pod>` | every line under `service/ingress-nginx/<pod>` |
+| Envoy Gateway (`router_type=envoy-gateway`, Rack version `3.26.3` or later) | yes, proxies and controller | public access lines in the same `/nginx-access-logs` stream. Other proxy output in `service/envoy-gateway/<pod>`. The internal router's proxies, access lines included, in `service/envoy-gateway-internal/<pod>`. The controller in `service/envoy-gateway-controller/<pod>` | proxy lines, access lines included, under `service/envoy-gateway/<pod>` (GCP, Azure and metal). The controller's lines are there too |
+| Contour (`router_type=contour`, AWS only) | no | none. Contour and its Envoy Pods are in neither CloudWatch nor `syslog` | not available |
+
+The public access lines keep the `/nginx-access-logs` stream name on Envoy Gateway, so a saved query on that stream keeps finding them. On AWS, [`syslog_access_logs`](/configuration/rack-parameters/aws/syslog_access_logs) decides whether those lines also reach `syslog`. Every other router line is forwarded without it. `router_log_redact_params` masks query parameter values in the lines of the nginx router and of the Envoy Gateway proxies.
+
+### Access Log Fields
+
+| Router | Access line |
+|---|---|
+| nginx, the public router on AWS | one JSON object per request |
+| nginx, the internal router on AWS and the router on GCP, Azure, DigitalOcean and metal | the ingress-nginx text format, which also carries the upstream address, status and response time |
+| Envoy Gateway, public and internal, on every provider | one JSON object per request, with the fields of the AWS nginx line and no upstream fields |
+
+The JSON line has 17 fields: `time`, `remote_addr`, `x_forwarded_for`, `request_id`, `remote_user`, `bytes_sent`, `request_time`, `status`, `vhost`, `request_proto`, `path`, `request_query`, `request_length`, `duration`, `method`, `http_referrer` and `http_user_agent`. `x_forwarded_for` holds the same addresses on both routers: the ones the client sent in `X-Forwarded-For`, followed by the address the router saw.
+
+On an AWS Rack that moves from nginx to Envoy Gateway, these parts of the public access line change:
+
+| Field | nginx | Envoy Gateway |
+|---|---|---|
+| `remote_addr` | the PROXY protocol source address, and `-` unless [`proxy_protocol`](/configuration/rack-parameters/aws/proxy_protocol) is `true` | the address the connection came from: the PROXY protocol source address with `proxy_protocol=true`, otherwise a node address |
+| `remote_user` | the user name of HTTP basic authentication, `-` without one | always `-` |
+| `request_time`, `duration` | JSON numbers, such as `0.003` | JSON strings, such as `"0.003"` |
+| `http_referrer`, `http_user_agent` on a request without a `Referer` or `User-Agent` header | `"-"` | `null` |
+| `request_query` on a request without a query string | `"-"` | `""` |
+| `path` on a request for `/a%20b` | `/a b`, decoded | `/a%20b`, as sent |
+| `request_proto` on an HTTP/2 request | `HTTP/2.0` | `HTTP/2` |
+| `vhost` | the hostname without a port | keeps a port the client sent in `Host` |
+| `request_id` when the client sends no `X-Request-ID` | 32 hexadecimal characters | a UUID |
+| `x_forwarded_for` when the client sends `X-Forwarded-For` on two header lines | `1.2.3.4, 5.6.7.8, <address>` | `1.2.3.4,5.6.7.8, <address>` |
+| Layout | fields in the order listed above, with a space after each colon | fields in alphabetical order, with no space after the colon |
+
+A consumer that parses each line as JSON and reads `request_time` and `duration` as numbers needs a change. A filter that matches the line as text, such as `"status": 500`, no longer matches.
+
 ## Log Retention
 
 On an AWS Rack, how long logs survive is a property of each CloudWatch log group. A log group Convox creates starts at 7 days while `cloudwatch_retention_in_days` is unset, and follows that parameter once it is set. A log group Fluentd creates has no retention policy, so it never expires, and neither does the EKS control plane log group.
@@ -218,4 +258,5 @@ For long-term storage and analysis beyond CloudWatch or the Rack's Elasticsearch
 - [syslog](/configuration/rack-parameters/aws/syslog) and [syslog_tls_verify](/configuration/rack-parameters/aws/syslog_tls_verify) for forwarding logs from an AWS Rack
 - [syslog_access_logs](/configuration/rack-parameters/aws/syslog_access_logs) for forwarding public router access logs from an AWS Rack
 - [router_log_redact_params](/configuration/rack-parameters/aws/router_log_redact_params) for masking query parameter values in router logs
+- [Ingress Router](/configuration/ingress-router) for the routers a Rack can use
 - [elasticsearch_disk](/configuration/rack-parameters/gcp/elasticsearch_disk) ([Azure](/configuration/rack-parameters/azure/elasticsearch_disk), [DigitalOcean](/configuration/rack-parameters/do/elasticsearch_disk)) for the size of the Elasticsearch log volumes

@@ -19,8 +19,11 @@ Restart an app
 ### Examples
 ```bash
     $ convox restart
-    Restarting app... OK
+    Restarting web... OK
+    Restarting worker... OK
 ```
+
+The command prints one line for each Service, in name order.
 
 ## See Also
 

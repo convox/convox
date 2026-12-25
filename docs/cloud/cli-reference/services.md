@@ -16,14 +16,14 @@ $ convox cloud services -a <app> -i <machine>
 ```
 
 **Options:**
-- `--watch`: Watch for updates
+- `--watch`: Rerun the command every given number of seconds
 
 **Example:**
 ```bash
 $ convox cloud services -a myapp -i production
-SERVICE  DOMAIN                              PORTS
-web      web.myapp.cloud.convox.com            443:3000
-api      api.myapp.cloud.convox.com            443:8080
+SERVICE  DOMAIN                      PORTS     SCALE
+web      web.myapp.cloud.convox.com  443:3000  1
+api      api.myapp.cloud.convox.com  443:8080  1
 ```
 
 ### services restart
@@ -51,8 +51,11 @@ $ convox cloud restart -a <app> -i <machine>
 **Example:**
 ```bash
 $ convox cloud restart -a myapp -i production
-Restarting app... OK
+Restarting api... OK
+Restarting web... OK
 ```
+
+The command restarts the Services one at a time, in alphabetical order. `OK` means the machine accepted the restart, not that the new Processes are healthy.
 
 ### scale
 
@@ -66,7 +69,7 @@ $ convox cloud scale <service> -a <app> -i <machine>
 - `--count`: Number of processes
 - `--cpu`: CPU per process (millicores)
 - `--memory`: Memory per process (MB)
-- `--watch`: Watch scaling progress
+- `--watch`: With no scaling flags, rerun the scale listing every given number of seconds
 
 **Example:**
 ```bash

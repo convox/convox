@@ -623,7 +623,7 @@ When `karpenter_enabled=true`:
 - System nodes get the `convox.io/system-node=true` label
 - The following pods are pinned to system nodes via `nodeSelector`:
   - Rack API server and the atom controller
-  - Router, public and internal. On a [`router_type=contour`](/configuration/rack-parameters/aws/router_type) Rack both the Contour control plane and the Envoy data plane are pinned
+  - Router, public and internal. On a [`router_type=contour`](/configuration/rack-parameters/aws/router_type) Rack both the Contour control plane and the Envoy data plane are pinned. On a `router_type=envoy-gateway` Rack, from Rack version `3.26.3`, the Envoy Gateway proxies and the Envoy Gateway controller are pinned, beside the nginx router while it is still installed. The system nodes need room for both routers until `router_migration=complete` removes nginx: Envoy Gateway proxies that cannot schedule stay pending, and traffic stays on nginx
   - Resolver
   - Metrics server
   - Cluster Autoscaler, which runs on every Karpenter Rack from Rack version `3.26.2`
@@ -634,7 +634,7 @@ When `karpenter_enabled=true`:
   - AWS Load Balancer Controller
   - cert-manager controller, webhook and cainjector
   - Vertical Pod Autoscaler (if [`vpa_enable`](/configuration/rack-parameters/aws/vpa_enable) is `true`)
-  - KEDA (if [`keda_enable`](/configuration/rack-parameters/aws/keda_enable) is `true`)
+  - KEDA (if [`keda_enable`](/configuration/rack-parameters/aws/keda_enable) is `true`), and the KEDA HTTP Add-on (if [`keda_http_enable`](/configuration/rack-parameters/aws/keda_http_enable) is also `true`)
 - Fluentd DaemonSet is **not** pinned; it runs on all nodes for log collection
 
 > The `convox.io/system-node=true` label is tied to `karpenter_auth_mode` (not `karpenter_enabled`) to ensure labels persist during enable/disable transitions.
@@ -686,7 +686,7 @@ $ convox rack karpenter cleanup -r rackName
 Cleaning up Karpenter nodes... OK
 ```
 
-This cordons, drains, and deletes any remaining Karpenter-labeled nodes, terminates their backing EC2 instances, and removes stale NodePool and EC2NodeClass CRD objects. Safe to run multiple times.
+This terminates the EC2 instances behind any remaining Karpenter-labeled nodes, then cordons, drains, and deletes those nodes, and removes stale NodePool and EC2NodeClass CRD objects. Safe to run multiple times.
 
 > `karpenter_auth_mode` cannot be reverted. The EKS access config migration and discovery tags remain. This is safe and has no cost or operational impact. It means the cluster is ready for Karpenter to be re-enabled at any time.
 

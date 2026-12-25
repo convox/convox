@@ -17,7 +17,7 @@ $ convox cloud releases -a <app> -i <machine>
 
 **Options:**
 - `--limit`: Number of releases to show
-- `--watch`: Watch for updates
+- `--watch`: Rerun the command every given number of seconds
 
 **Example:**
 ```bash
@@ -67,12 +67,14 @@ $ convox cloud releases promote <release> -a <app> -i <machine>
 ```
 
 **Options:**
-- `--force`: Force promotion
+- `--force`: Promote without waiting for a rollout of the application that is in progress. See [releases promote](/reference/cli/releases#releases-promote)
 
 **Example:**
 ```bash
 $ convox cloud releases promote RCDEFGHIJK -a myapp -i production
-Promoting RCDEFGHIJK... OK
+Promoting RCDEFGHIJK...
+...
+OK
 ```
 
 ### releases rollback
@@ -84,10 +86,15 @@ $ convox cloud releases rollback <release> -a <app> -i <machine>
 ```
 
 **Options:**
-- `--force`: Force rollback
+- `--force`: Promote the new Release while the application is updating. See [releases rollback](/reference/cli/releases#releases-rollback)
+
+A rollback creates a new Release with the Build and environment of the Release you name, then promotes it.
 
 **Example:**
 ```bash
 $ convox cloud releases rollback RABCDEFGHI -a myapp -i production
-Rolling back to RABCDEFGHI... OK
+Rolling back to RABCDEFGHI... OK, RDEFGHIJKL
+Promoting RDEFGHIJKL...
+...
+OK
 ```

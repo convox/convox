@@ -128,7 +128,7 @@ services:
 | **health**      | string/map | /                   | Health check definition (see below)                                                                                                        |
 | **liveness** | map |      | Liveness check definition (see below). By default it is disabled. If it fails then service will restart |
 | **startupProbe** | map |  | Startup probe definition. Set `path` (HTTP) or `tcpSocketPort` (TCP) to enable. Timing parameters default to the **liveness** check values when left unset, and you can set them explicitly on `startupProbe` to override. See [Health Checks](/configuration/health-checks#startup-probes) |
-| **image**       | string     |                     | An external Docker image to use for this Service (supersedes **build**)                                                                      |
+| **image**       | string     |                     | An external Docker image to use for this Service (supersedes **build**). On a Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app` (Rack version 3.26.3 or later), the Build fails when the image is in another App's repository of the Rack registry |
 | **imagePullSecrets** | list  |                     | Credentials for pulling container images from private registries at runtime (see [imagePullSecrets](#imagepullsecrets) below). Distinct from [Private Registries](/configuration/private-registries) which apply at build time |
 | **ingressAnnotations** | list       |                     | A list of annotation keys and values to add in ingress resource. Check below for reserved annotation keys |
 | **initContainer** | map       |                     | Runs a container to completion before the main service container starts. Use for migrations, dependency checks, or setup tasks (see [initContainer](#initcontainer) below) |
@@ -151,10 +151,10 @@ services:
 | **spreadAcrossNodes** | string |                  | Set to `balanced` or `one-per-node` to require this Service's replicas to run on more than one node (see [spreadAcrossNodes](#spreadacrossnodes) below). Requires Rack version 3.25.10 or later |
 | **spreadAcrossZones** | boolean | false            | Set to **true** to spread this Service's pods across availability zones (see [spreadAcrossZones](#spreadacrosszones) below). Requires rack version 3.25.4 or later |
 | **stateful**    | boolean    | false               | Set to **true** to give each replica stable identity and its own PersistentVolumeClaim. Requires rack version 3.25.4 or later. See [Volumes](/configuration/volumes#per-replica-persistent-volumes) |
-| **sticky**      | boolean    | false               | Set to **true** to enable sticky sessions                                                                                                    |
+| **sticky**      | boolean    | false               | Set to **true** to enable sticky sessions. Cannot be combined with `scale.autoscale.http`                                                    |
 | **termination** | map        |                     | Termination related configuration                                                                                                          |
 | **test**        | string     |                     | A command to run to test this Service when running **convox test**                                                                           |
-| **timeout**     | number     | 60                  | Timeout period (in seconds) for reading/writing requests to/from your service                                                              |
+| **timeout**     | number     | 60                  | Timeout period (in seconds) for reading/writing requests to/from your service. It also limits how long a request waits for a Service with `scale.autoscale.http` to start from zero. See [HTTP scale to zero](/configuration/scaling/keda#http-scale-to-zero) |
 | **tls**         | map        |                     | TLS-related configuration                                                                                                                  |
 | **volumes**        | list    |                     | List of [Volumes](/configuration/volumes) to mount (short-form string syntax, e.g. `/data`) |
 | **volumeOptions**  | list    |                     | List of volumes to attach with service (advanced configuration, see below) |
@@ -211,6 +211,8 @@ services:
 | **policyArns** | list |  | The IAM policy ARNs to attach to the Service's IAM role, AWS managed (`arn:aws:iam::aws:policy/<name>`) or your own (`arn:aws:iam::<account>:policy/<path/name>`). From Rack version 3.26.1, any other value, such as a role ARN, a bare policy name or an empty entry, fails the promote with `service <name>: accessControl.awsPodIdentity.policyArns: "<value>" is not an IAM policy ARN` |
 
 > Pod identity must be enabled on rack before specifying this.
+
+`awsPodIdentity` is for AWS APIs. To sign in to a service outside AWS that trusts the cluster's OIDC issuer, mount a [service account token volume](/configuration/volumes#service-account-token-volumes).
 
 The first Release that adds `awsPodIdentity` to a Service, or adds a [Timer](/reference/primitives/app/timer) that runs on such a Service, waits about 90 seconds before its rollout starts, while AWS propagates the pod identity association. The App shows `updating` during the wait, and the deploy output shows a line such as `Waiting 1m30s for pod identity association to propagate` (except on Racks with [app_cloudwatch_disable](/configuration/rack-parameters/aws/app_cloudwatch_disable) or [cloudwatch_disable](/configuration/rack-parameters/aws/cloudwatch_disable) set to `true`). Several new Services in one Release share one wait. Later Releases of the same Services do not wait, and neither does a change to `policyArns` on a Service that already has them. This applies to Rack version 3.26.1 or later; on earlier versions the promote request itself waits about 90 seconds for each new association, one after another.
 
@@ -282,12 +284,39 @@ Reserved annotation keys:
 - `nginx.ingress.kubernetes.io/ssl-redirect`
 - `nginx.ingress.kubernetes.io/whitelist-source-range`
 
+What a `nginx.ingress.kubernetes.io/*` key does depends on the Rack's [router](/configuration/ingress-router):
+
+| Router | `nginx.ingress.kubernetes.io/*` keys |
+| ------ | ------------------------------------ |
+| nginx | Applied to the Service's Ingress |
+| Contour | `limit-rps` is applied. Keys with no Contour equivalent, such as snippets, `proxy-body-size` and `rewrite-target`, are not applied, and the Rack log names them in a `WARNING:` line |
+| Envoy Gateway (Rack version 3.26.3 or later) | Not applied, except `use-regex`, which has no effect on a Service because its Ingress has no path. While the Rack is moving from nginx, every other key is a [blocked item](/configuration/ingress-router#blocked-items): `convox rack` lists `annotation <key> is not supported`, and traffic stays on nginx until the annotation is removed or `router_migration=force` is set. After the switch, a deploy that adds one succeeds and the annotation has no effect. See [Moving to Envoy Gateway](/configuration/ingress-router#moving-to-envoy-gateway) |
+
 #### nginx Snippets
 
 An annotation whose key starts with `nginx.ingress.kubernetes.io/` and ends in `-snippet`, such as `configuration-snippet` or `auth-snippet`, adds raw nginx configuration to the router that every App on the Rack shares.
 
 - On a Rack with [router_user_snippets_disable](/configuration/rack-parameters/aws/router_user_snippets_disable) set to `true` (Rack version 3.26.1 or later), a deploy whose Services carry a snippet annotation is refused at promote with `service <name>: ingress annotation <key> is not allowed while router_user_snippets_disable=true`. The Build still runs, and `--force` does not bypass the check.
 - The refusal covers `convox deploy`, `convox releases promote`, `convox releases rollback`, `convox env set --promote` and `convox apps import`. An App that already runs snippets keeps them until its next deploy, which is then refused, so remove the annotations first. `convox apps params set`, `convox apps lock` and `convox apps unlock` keep working for such an App.
+
+From Rack version 3.26.3, a promote also tests each Service's `configuration-snippet` against the Rack's running nginx router. When nginx cannot load the snippet, the promote is refused with the nginx error, after the Build and before anything is applied:
+
+```text
+service web: ingress annotation nginx.ingress.kubernetes.io/configuration-snippet is not valid for this rack's router: unknown directive "more_set_headerz"
+```
+
+| Case | Behavior |
+| ---- | -------- |
+| Checked | `convox deploy`, `convox releases promote`, `convox releases rollback`, `convox env set --promote`, `convox apps import`, and a promote from the Console |
+| Not checked | `convox apps params set`, `convox apps lock` and `convox apps unlock` |
+| `--force` | Skips this check on `convox deploy`, `convox releases promote` and `convox releases rollback`. After `convox env set --promote` or `convox apps import`, run `convox releases promote <release> --force`. A snippet that nginx cannot load then stops the router from applying changes for every App. `--force` does not skip the `router_user_snippets_disable` or `subs_filter` refusals |
+| Routers | The nginx router on every provider. Not checked on a Rack with `router_type=contour` or on a local Rack. With `router_type=envoy-gateway`, checked while the nginx router is still installed |
+| Other snippet annotations | `auth-snippet`, `modsecurity-snippet` and `stream-snippet` are not checked |
+| Before 3.26.3 | The deploy succeeds, and the router applies no change for any App until the snippet is fixed or removed |
+
+The check does not catch every snippet nginx rejects: a duplicate directive in a Service that has other nginx annotations, a host name that does not resolve and a missing `include` file all pass. The most common duplicates are `proxy_read_timeout`, `proxy_send_timeout` and `proxy_connect_timeout`, which the Service's `timeout` attribute already sets. Set `timeout` instead of repeating them in a snippet.
+
+Updating a Rack to 3.26.3 changes no running App. An App that already runs a snippet nginx cannot load is refused at its next deploy.
 
 > **`subs_filter` does not work in snippets.** From Rack version 3.25.13 the router has no substitutions module, so `subs_filter` and `subs_filter_types` are unknown directives.
 >
@@ -309,9 +338,17 @@ The init container automatically receives:
 | Attribute | Type   | Default | Description                                                                                |
 | --------- | ------ | ------- | ------------------------------------------------------------------------------------------ |
 | **image**     | string | service image | An external Docker image to run. If not set, uses the service image |
-| **command**  | string |         | The command to run. **Required** for the init container to be created |
+| **command**  | string | **CMD** of the image | The command to run. Optional: without it the init container runs the image's default command |
 | **configMounts** | list |      | Mount configuration files into the init container. See [Config Mounts](/configuration/config-mounts) |
 | **volumeOptions**  | list |         | List of volumes to attach (see [volumeOptions](#volumeoptions)) |
+
+On a Rack with [build_registry_scope](/configuration/rack-parameters/aws/build_registry_scope) set to `app` (Rack version 3.26.3 or later), an `image` in another App's repository of the Rack registry is refused at promote:
+
+```text
+service web: initContainer: image <image> belongs to another app, which is not allowed while build_registry_scope=app
+```
+
+An init container mounts only the volumes listed in its own `volumeOptions`. To mount a [service account token](#volumeoptionsserviceaccounttoken) the Service declares, add a `serviceAccountToken` entry with the same `id` and a `mountPath`. `audience` and `expirationSeconds` come from the Service's entry.
 
 #### Database Migrations
 
@@ -482,12 +519,36 @@ A gRPC Service using `grpcHealthEnabled` gets a liveness probe without **path**,
 | **gpu**     | map    |         | The number/type of GPUs to reserve for [Processes](/reference/primitives/app/process) of this Service  |
 | **memory**  | number | 512     | The number of MB of RAM to reserve for [Processes](/reference/primitives/app/process) of this Service                                |
 | **targets** | map    |         | Target metrics to trigger autoscaling (native HPA, no KEDA required) |
-| **autoscale** | map  |         | Preconfigured autoscale triggers: `cpu`, `memory`, `gpuUtilization`, `queueDepth` (each with a `threshold` value), plus optional `cooldownPeriod` / `pollingInterval`. Requires `keda_enable=true`. See [Autoscaling](/configuration/scaling/autoscaling#event-driven-autoscaling-scaleautoscale). |
+| **autoscale** | map  |         | Preconfigured autoscale triggers: `cpu`, `memory`, `gpuUtilization`, `queueDepth` (each with a `threshold` value) and `http` (see [scale.autoscale.http](#scaleautoscalehttp) below), plus optional `cooldownPeriod` / `pollingInterval`. Requires `keda_enable=true`. See [Autoscaling](/configuration/scaling/autoscaling#event-driven-autoscaling-scaleautoscale). |
 | **keda** | map    |         | KEDA event-driven autoscaling configuration. See [KEDA](/configuration/scaling/keda) |
 | **vpa** | map    |         | Vertical Pod Autoscaler configuration. See [VPA](/configuration/scaling/vpa) |
 | **limit** | map    |         | The maximum cpu or memory usage limit |
 
 > Specifying **scale** as a number will set the **count** and leave the other values as defaults.
+
+### scale.autoscale.http
+
+Scales a Service on its HTTP requests. With `scale.min: 0` the Service stops when it gets no requests and starts again on the next one.
+
+| Attribute | Type   | Default | Description                                                                                |
+| --------- | ------ | ------- | ------------------------------------------------------------------------------------------ |
+| **concurrency** | number |    | Target number of requests in progress per [Process](/reference/primitives/app/process). `1` to `2147483647` |
+| **requestRate** | number |    | Target number of requests per second per [Process](/reference/primitives/app/process). `1` to `2147483647` |
+
+```yaml
+services:
+  web:
+    build: .
+    port: 3000
+    scale:
+      min: 0
+      max: 5
+      autoscale:
+        http:
+          concurrency: 10
+```
+
+Set at least one of the two keys. The trigger is available on AWS Racks from Rack version 3.26.3 and needs both [keda_enable](/configuration/rack-parameters/aws/keda_enable) and [keda_http_enable](/configuration/rack-parameters/aws/keda_http_enable) set to `true`. The Service must have a plain `http` `port`. See [HTTP scale to zero](/configuration/scaling/keda#http-scale-to-zero) for cold starts, what starts a stopped Service, the limits and the behavior on older Racks.
 
 ### scale.gpu
 
@@ -576,7 +637,7 @@ Notes:
 - These settings apply to the service's Deployment pods, its Timer CronJob pods, and one-off containers created by `convox run <service>`. Build containers retain Convox's existing build-time security context (unconfined seccomp, optionally privileged) regardless of manifest configuration.
 - The legacy top-level `privileged: true` flag still renders as `privileged: true` in the pod's security context. When `privileged: true` is set, Kubernetes grants the container all Linux capabilities at runtime; `capabilities.drop` has no effect in that mode. Do not mix `privileged: true` with `securityContext` hardening unless you understand that precedence.
 - `seccompProfile: Localhost` is not currently supported because Convox does not expose the required `localhostProfile` path field.
-- Namespaces with restrictive Kubernetes [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/) labels may reject pods that use `privileged: true` or that omit `runAsNonRoot` / `seccompProfile`. Configure `securityContext` to match the namespace's enforced profile. On AWS Racks, these labels can be applied to every App namespace with the [pod_security_standard](/configuration/rack-parameters/aws/pod_security_standard) and [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) rack parameters (3.24.10 and later); under `enforce`, `securityContext` must satisfy the selected standard.
+- Namespaces with restrictive Kubernetes [Pod Security Admission](https://kubernetes.io/docs/concepts/security/pod-security-admission/) labels may reject pods that use `privileged: true` or that omit `runAsNonRoot` / `seccompProfile`. Configure `securityContext` to match the namespace's enforced profile. These labels can be applied to every App namespace with the [pod_security_standard](/configuration/rack-parameters/aws/pod_security_standard) and [pod_security_mode](/configuration/rack-parameters/aws/pod_security_mode) rack parameters, on AWS Racks from Rack version 3.24.10 and on GCP, Azure and DigitalOcean Racks from 3.26.3; under `enforce`, `securityContext` must satisfy the selected standard.
 - `seccompProfile: RuntimeDefault` requires the kubelet to provide a default seccomp profile. All managed providers Convox supports (EKS, GKE, AKS, DOKS) ship this profile; self-managed bare-metal clusters must provision it themselves.
 - `readOnlyRootFilesystem: true` prevents the container from writing anywhere outside explicitly mounted volumes. Processes that cache to `$HOME` (AWS CLI credential cache, CUDA kernel cache at `~/.nv/ComputeCache`, many language runtimes) need a writable mount. Use `volumeOptions.emptyDir` with a `mountPath` targeting the cache directory.
 
@@ -695,6 +756,8 @@ For a replica Pending because of this attribute, [`convox deploy-debug`](/refere
 | ---------- | ------- | ------- | ------------------------------------------------------------------------------------------------ |
 | **grace**    | number  | 30      | The number of seconds to wait for [Processes](/reference/primitives/app/process) to gracefully exit before killing them |
 
+`termination.grace` applies whenever a Process of the Service stops: on a deploy, on a scale-down and at [budget](/reference/primitives/app/budget) auto-shutdown.
+
 > Starting with rack version 3.25.1, `termination.grace` also applies to [Timer](/reference/primitives/app/timer) pods and `convox run` processes, matching the behavior of service deployments. A single run can override it with the `--termination-grace` flag; see [run](/reference/cli/run).
 
 
@@ -713,7 +776,10 @@ For a replica Pending because of this attribute, [`convox deploy-debug`](/refere
 | ---------- | ------- | ------- | ------------------------------------------------------------------------------------ |
 | **emptyDir** | map |     | Configuration for [emptyDir](https://kubernetes.io/docs/concepts/storage/volumes/#emptydir) volume |
 | **awsEfs** | map |     | Configuration for AWS Efs volume. To use this you have to enable efs csi driver in the rack |
+| **azureFiles** | map |  | Configuration for an Azure Files NFS share. Azure only, requires [azure_files_enable](/configuration/rack-parameters/azure/azure_files_enable) |
+| **gcpFilestore** | map |  | Configuration for a Google Cloud Filestore volume. GCP only, requires [filestore_enable](/configuration/rack-parameters/gcp/filestore_enable) and Rack version 3.26.1 or later |
 | **persistentVolumeClaim** | map | | Per-replica persistent storage for a stateful service |
+| **serviceAccountToken** | map | | A Kubernetes service account token with an audience you choose, for signing in to an outside service. Requires Rack version 3.26.3 or later |
 
 
 
@@ -766,6 +832,28 @@ services:
           mountPath: "/my/data/"
 ```
 
+### []volumeOptions.azureFiles
+
+| Attribute  | Type    | Default | Description                                                                          |
+| ---------- | ------- | ------- | ------------------------------------------------------------------------------------ |
+| **id** | string |     | Required. Id of the volume. Lowercase letters, digits and `-`, starting with a letter |
+| **mountPath** | string |     | Required. Path in the service file system to mount the volume |
+| **accessMode** | string |     | Required. `ReadWriteOnce`, `ReadOnlyMany` or `ReadWriteMany` |
+| **shareSize** | string | `100Gi` | Optional. Size of the NFS share as a Kubernetes resource quantity, `100Gi` or more |
+
+See [Azure Files Volumes](/configuration/volumes#azure-files-volumes) for an example and what changing a volume does.
+
+### []volumeOptions.gcpFilestore
+
+| Attribute  | Type    | Default | Description                                                                          |
+| ---------- | ------- | ------- | ------------------------------------------------------------------------------------ |
+| **id** | string |     | Required. Id of the volume. Lowercase letters, digits and `-`, starting with a letter. The Service name and the `id` together must be 52 characters or fewer |
+| **mountPath** | string |     | Required. An absolute path with no `.` or `..` segments |
+| **accessMode** | string |     | Required. `ReadWriteOnce`, `ReadOnlyMany` or `ReadWriteMany`. `ReadOnlyMany` mounts the volume read-only |
+| **capacity** | string | `1Ti` | Optional. Size of the Filestore instance as a Kubernetes resource quantity, `1Ti` or more |
+
+See [Google Cloud Filestore Volumes](/configuration/volumes#google-cloud-filestore-volumes) for an example, cost and lifecycle.
+
 ### []volumeOptions.persistentVolumeClaim
 
 | Attribute | Type | Default | Description |
@@ -778,6 +866,51 @@ services:
 
 This option requires `stateful: true`. An `initContainer` may mount a claim the service already declares by giving the same `id` and the path the init container should see. See [per-replica persistent volumes](/configuration/volumes#per-replica-persistent-volumes) for an example and limits.
 
+### []volumeOptions.serviceAccountToken
+
+> Requires Rack version 3.26.3 or later. An older Rack ignores the key without an error and mounts nothing.
+
+Mounts a Kubernetes service account token with an audience you choose. Use it to sign in to an outside service that trusts the cluster's OIDC issuer, without a stored password or key. The token is the file `<mountPath>/token`, and the mount is read-only.
+
+| Attribute | Type | Default | Description |
+| --------- | ---- | ------- | ----------- |
+| **id** | string | | Required. Lowercase letters, digits and `-`, starting with a letter and not ending with `-`, 59 characters or fewer. Unique among the Service's `serviceAccountToken` entries |
+| **audience** | string | | Required. The `aud` claim of the token. No whitespace |
+| **mountPath** | string | | Required. An absolute path with no `.` or `..` segments. A directory, not a file, and a different one for each token |
+| **expirationSeconds** | number | `3600` | Optional. Lifetime of the token in seconds, `600` or more. The cluster can cap the lifetime below the value set |
+
+```yaml
+services:
+  web:
+    build: .
+    port: 3000
+    volumeOptions:
+      - serviceAccountToken:
+          id: snowflake
+          audience: snowflakecomputing.com
+          mountPath: /var/run/secrets/snowflake
+```
+
+| `mountPath` | Accepted |
+| ----------- | -------- |
+| `/var/run/secrets/snowflake`, `/run/secrets/snowflake`, `/snowflake` | Yes |
+| `/run` or `/run/secrets` | No |
+| `/var/run/secrets/kubernetes.io` or a path inside it, also when written as `/run/secrets/kubernetes.io` | No. The default token is mounted there |
+| The directory of another `serviceAccountToken` in the same container | No. Both files are named `token` |
+| A directory that a [`configMounts`](/configuration/config-mounts) file is placed in or below, such as `/etc/snowflake` with a config file at `/etc/snowflake/config.toml` | No. Use a directory of its own, such as `/etc/snowflake/token` |
+
+An invalid entry fails the Build with a message that names the field, such as `serviceAccountToken.expirationSeconds must be 600 or more`. `convox build --external` runs the Build checks in the CLI, which needs CLI version 3.26.3. With an older CLI, an invalid field fails the promote.
+
+| Process | Token mounted | `sub` claim |
+| ------- | ------------- | ----------- |
+| Service, [Agent](/configuration/agents), stateful Service | Yes | `system:serviceaccount:<rack>-<app>:<service>` |
+| [Timer](/reference/primitives/app/timer) | Yes, every token of the Service it runs as | `system:serviceaccount:<rack>-<app>:timer-<timer>` |
+| [`initContainer`](#initcontainer) | Only with its own entry for the same `id` | The Service's |
+| [`convox run --use-service-volume`](/reference/cli/run#service-volume-support) | Yes, except on a stateful Service, where the flag is refused | The Service's |
+| `convox run` without the flag | No | |
+
+The Rack name in `sub` is lowercase, and on a Convox Cloud Machine the namespace part has another form, so read `sub` from a mounted token instead of building it by hand. See [Service Account Token Volumes](/configuration/volumes#service-account-token-volumes) for a full example, how the token is refreshed and which Racks publish an issuer.
+
 
 
 ## Command Line Interface
@@ -785,8 +918,8 @@ This option requires `stateful: true`. An `initContainer` may mount a claim the 
 ### Listing Services
 ```bash
     $ convox services -a myapp
-    SERVICE  DOMAIN                                PORTS
-    web      web.convox.0a1b2c3d4e5f.convox.cloud  443:5000
+    SERVICE  DOMAIN                                PORTS     SCALE
+    web      web.convox.0a1b2c3d4e5f.convox.cloud  443:5000  1
 ```
 ### Scaling a Service
 ```bash

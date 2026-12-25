@@ -23,7 +23,7 @@ Rack operators see sandboxes with `convox ps -a convox-sandboxes`. Do not deploy
 
 A Rack that runs sandboxes is a sandbox target. To enable one:
 
-1. Open the Rack in the Console and select **Settings**.
+1. Open the Rack in the Console and click **Rack Settings** in the Rack's menu.
 2. On the **Sandboxes** card, turn on **Enable sandboxes on this rack**.
 3. Set any of the optional fields below.
 4. Click **Save**.

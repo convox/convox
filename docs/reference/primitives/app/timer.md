@@ -77,6 +77,10 @@ On this [App](/reference/primitives/app) the `jobs` [Service](/reference/primiti
 The `cleanup` Timer will spawn a [Process](/reference/primitives/app/process) of the `jobs` [Service](/reference/primitives/app/service) to run
 `bin/cleanup` once every two minutes.
 
+### Service Account Tokens
+
+From Rack version 3.26.3, a Timer mounts every [`serviceAccountToken`](/configuration/volumes#service-account-token-volumes) volume of its [Service](/reference/primitives/app/service). The `sub` claim of the token names the Timer and not the Service: `system:serviceaccount:<rack>-<app>:timer-<timer>`. Give the Timer its own user or role in the outside service.
+
 ## Parallel Timer Execution
 
 Timers support running multiple parallel replicas for increased throughput and distributed processing of scheduled tasks. This is particularly useful for high-volume batch processing, data pipelines, or any scheduled workload that benefits from horizontal scaling.

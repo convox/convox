@@ -23,20 +23,25 @@ For a step-by-step walkthrough, check out the **[Guided Tour](https://app.storyl
 
 ### Prerequisites
 
-Before you begin, make sure the following requirement is met. Quick Apps Drupal uses AWS EFS for shared storage, so this is required on AWS racks.
+Before you begin, make sure the following requirements are met. Quick Apps Drupal uses AWS EFS for shared storage, so it runs on AWS Racks only.
 
 | Requirement | Detail |
 |-------------|--------|
-| EFS storage | Set the rack parameter **`efs_csi_driver_enable=true`** to enable AWS EFS storage. For details, see the [EFS CSI Driver Configuration](/configuration/rack-parameters/aws/efs_csi_driver_enable) page. |
+| Rack | A running V3 Rack on AWS, at Rack version `3.19.7` or later. |
+| EFS storage | Set the rack parameter **`efs_csi_driver_enable=true`** to enable AWS EFS storage. The Console refuses to create a Quick App on a Rack without it. For details, see the [EFS CSI Driver Configuration](/configuration/rack-parameters/aws/efs_csi_driver_enable) page. |
+| Plan | The number of Quick Apps an organization can have depends on its plan. See [Plans and Limits](/management/plans-and-limits). |
+| Access | Read access to Racks to open the page, and write access to the App to create a Quick App. |
 
 > **Important:**
 > You must set the rack parameter **`efs_csi_driver_enable=true`** to enable AWS EFS storage. For details, see the [EFS CSI Driver Configuration](/configuration/rack-parameters/aws/efs_csi_driver_enable) page.
 
 ### Getting Started
 
-1. Navigate to the **Quick Apps** tab in the Convox Console.
-2. Under the **Installation** tab, select **Setup** for Drupal.
+1. Open `https://console.convox.com/organizations/<organization>/quick-apps` in your browser. Replace `<organization>` with the organization id that follows `/organizations/` in the address of any other Console page. Quick Apps has no entry in the Console sidebar.
+2. Under the **Install** tab, select **Setup** for Drupal.
 3. Follow the step-by-step configuration wizard.
+
+On a self-hosted Console the Quick Apps page is not available.
 
 ### Installation Steps
 
@@ -111,9 +116,9 @@ To simplify the deployment of identical configurations across environments, Conv
 After starting an installation, you will be automatically redirected to the **Installation Job** where you can monitor the deployment process in real time. This job logs all actions being executed, including database provisioning, application setup, and service initialization.
 
 #### Monitoring Installation Progress
-- You can track the installation job directly from the **Console Jobs** tab under the job labeled **Create Drupal App / `<Convox App Name>`**.
+- You can track the installation job under **CI/CD > Jobs** in the Console sidebar, as the job labeled **Create Drupal App / `<Convox App Name>`**.
 - At any time, you can navigate back to the installation job by selecting the **wrench icon** next to the active installation in the **Active Apps** tab of the Quick Apps Console Page.
-- Alternatively, you can browse to the **Jobs** tab in the Convox Console and locate the installation job manually.
+- Alternatively, you can open **CI/CD > Jobs** in the Convox Console and locate the installation job manually.
 
 #### After Installation Completion
 - Once the installation job successfully completes, the new site will be listed under **Active Apps** in the Quick Apps section.
@@ -265,3 +270,9 @@ This means that while cron jobs have access to necessary application resources, 
 1. Navigate to the **Delete Site** tab.
 2. Confirm deletion to permanently remove the application.
 3. **Note**: If deletion protection is enabled, the associated RDS database will persist and must be manually removed from AWS.
+
+## See Also
+
+- [Projects](/console/projects) for describing an app in the Console and having Cortex AI build and deploy it
+- [Plans and Limits](/management/plans-and-limits) for the number of Quick Apps each plan allows
+- [efs_csi_driver_enable](/configuration/rack-parameters/aws/efs_csi_driver_enable) for enabling EFS storage on a Rack

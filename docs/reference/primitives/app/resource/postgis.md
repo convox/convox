@@ -37,7 +37,7 @@ resources:
 
 | Attribute   | Type   | Default  | Description                                                       |
 | ----------- | ------ | -------- | ----------------------------------------------------------------- |
-| **version** | string | `16-3.6` | The PostGIS image tag (format: `postgres_version-postgis_version`). The default applies when the Resource is created |
+| **version** | string | `16-3.6` | The PostGIS image tag (format: `postgres_version-postgis_version`). The default applies when the Resource is created. Write it in quotes, see [Quote the Version](/reference/primitives/app/resource#quote-the-version) |
 | **storage** | int    | `10`     | The amount of persistent storage (in GB)                          |
 | **cpu**     | int    |          | CPU request and limit for the container, in millicores            |
 | **mem**     | int    |          | Memory request and limit for the container, in MiB                |
@@ -98,3 +98,5 @@ Exporting resource data... OK
 $ convox resources import geodatabase -f /tmp/db.sql
 Importing resource data... OK
 ```
+
+The file must be plain SQL, not a `pg_dump` custom-format archive. See [resources import](/reference/cli/resources#resources-import) for large dumps and how to check the result of an import.

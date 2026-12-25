@@ -68,6 +68,8 @@ $ convox cloud apps delete oldapp -i production
 Deleting oldapp... OK
 ```
 
+The command deletes the application at once, with no confirmation prompt.
+
 ### apps export
 
 Export an application configuration and data.
@@ -108,6 +110,8 @@ Importing build... OK, RIHGFEDCBA
 Importing env... OK, RJIHGFEDCB
 Promoting RJIHGFEDCB... OK
 ```
+
+The import also loads the data of each database Resource in the archive. Do not run `convox cloud resources import` for the same database afterwards: that loads the data a second time.
 
 ### apps info
 
