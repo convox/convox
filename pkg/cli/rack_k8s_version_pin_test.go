@@ -66,7 +66,7 @@ func TestK8sVersionPinWired(t *testing.T) {
 
 	var file struct {
 		Groups []struct {
-			Params []struct{ Name, Default, Regex string }
+			Params []struct{ Name, Default string }
 		} `yaml:"Groups"`
 	}
 	require.NoError(t, yaml.Unmarshal(mustReadFile(t, "../../assets/provider/azure/params.yaml"), &file))
@@ -74,7 +74,6 @@ func TestK8sVersionPinWired(t *testing.T) {
 		for _, p := range g.Params {
 			if p.Name == k8sVersionPinParam {
 				require.Equal(t, "null", p.Default)
-				require.Equal(t, k8sVersionPinRe.String(), p.Regex)
 				return
 			}
 		}

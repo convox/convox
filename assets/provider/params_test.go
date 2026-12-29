@@ -288,7 +288,7 @@ func TestParamsYAML_RegexAcceptsValidInputs(t *testing.T) {
 		"gcp/fluentd_memory":   fluentdMemoryCases,
 		"azure/fluentd_memory": fluentdMemoryCases,
 		"do/fluentd_memory":    fluentdMemoryCases,
-		// Karpenter disruption window (identical regexes in pkg/cli/rack.go)
+		// Karpenter disruption window (identical regexes in pkg/rackparams)
 		"aws/karpenter_disruption_block_schedule": {
 			{"0 9 * * MON-FRI", true},
 			{"0 9 * * mon-fri", true},
