@@ -8,6 +8,7 @@ Groups:
         regex: ^[a-z]+-[a-z]+\d+$
         description: GCP region where the rack will be deployed. See
           (GCP regions)[https://cloud.google.com/about/locations] for available options.
+        installOnly: true
   - name: Security & Compliance
     order: 2
     params:
@@ -16,19 +17,27 @@ Groups:
         sideNote: "Running processes keep RACK_URL until each app's next deploy."
         type: boolean
         description: "Stops the rack from adding &i RACK_URL &i, which carries the rack API password, to app processes. Apps that call the rack API need their own &i RACK_URL &i, set with &i convox env set &i."
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.1"
       - name: build_registry_scope
         default: rack
         sideNote: "Covers registry access only. Apps are separated further by the other settings in this section."
         type: string
-        description: "Sets how much of the rack's registry a build can use. &l &b rack &b gives a build access to the images of every app on the rack. &l &b app &b limits it to the images of the app being built. Builds and deploys that use another app's image are refused, and external builds of different apps that run at the same time need separate Docker configurations. &l"
+        description: "Sets how much of the rack's registry a build can use. &l &b rack &b gives a build access to the images of every app on the rack. &l &l &b app &b limits it to the images of the app being built. Builds and deploys that use another app's image are refused, and external builds of different apps that run at the same time need separate Docker configurations. &l"
         allowedValues:
               - rack
               - app
+        impact: api
+        since: "3.26.3"
       - name: cert_duration
         default: 2160h
         type: string
         regex: ^\d+h$
         description: Certificate renewal period. The default is 90 days (2160h).
+        valueFormat: duration
+        impact: none
+        since: "3.10.2"
       - name: pod_security_standard
         default: ""
         sideNote: Empty disables Pod Security Admission
@@ -38,6 +47,10 @@ Groups:
         allowedValues:
               - baseline
               - restricted
+        clearable: true
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.3"
       - name: pod_security_mode
         default: warn
         type: string
@@ -46,11 +59,17 @@ Groups:
               - warn
               - audit
               - enforce
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.3"
       - name: router_user_snippets_disable
         default: "false"
         sideNote: "Has no effect on Convox's own router settings."
         type: boolean
         description: "Refuses deploys whose &i ingressAnnotations &i include nginx snippet annotations (keys ending in &i -snippet &i), which add raw configuration to the router shared by every app. Apps that already use them keep working until their next deploy. Set &i app_rack_url_disable &i as well, or apps that call the rack API are not restricted."
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.1"
       - name: docker_hub_username
         default: "null"
         sideNote: Not set by default
@@ -58,6 +77,8 @@ Groups:
         type: string
         description: Docker Hub username for authenticated image pulls. Must be paired
           with &i docker_hub_password &i to avoid Docker Hub rate limits.
+        clearable: true
+        impact: router
       - name: docker_hub_password
         default: "null"
         sideNote: Not set by default
@@ -66,6 +87,9 @@ Groups:
         description: Docker Hub access token for authenticated image pulls. Must be
           paired with &i docker_hub_username &i. Use a read-only access token rather
           than your account password.
+        clearable: true
+        sensitive: true
+        impact: router
   - name: Networking
     order: 3
     params:
@@ -73,26 +97,32 @@ Groups:
         default: nginx
         type: string
         description: |
-          Router that serves the rack's HTTP and HTTPS traffic. &l
-          &b nginx &b: ingress-nginx (default) &l
-          &b envoy-gateway &b: Envoy Gateway, installed beside nginx. Traffic moves to it once every route is ready, with no redeploy. See &i router_migration &i. &l
+          Router that serves the rack's HTTP and HTTPS traffic.
+          &l &b nginx &b: ingress-nginx (default) &l
+          &l &b envoy-gateway &b: Envoy Gateway, installed beside nginx. Traffic moves to it once every route is ready, with no redeploy. See &i router_migration &i. &l
         allowedValues:
           - nginx
           - envoy-gateway
+        impact: router
+        since: "3.26.3"
       - name: router_migration
         default: auto
         type: string
         description: |
-          How the rack moves to Envoy Gateway. Has no effect unless &i router_type &i is envoy-gateway. &l
-          &b auto &b: traffic moves once every route is ready and nothing is blocked. nginx stays as a standby (default) &l
-          &b hold &b: routes are built, traffic stays on nginx &l
-          &b force &b: traffic moves even when routes are blocked &l
-          &b complete &b: removes nginx once Envoy Gateway serves every router Service. Set it on its own, after the switch &l
+          How the rack moves to Envoy Gateway. Has no effect unless &i router_type &i is envoy-gateway.
+          &l &b auto &b: traffic moves once every route is ready and nothing is blocked. nginx stays as a standby (default) &l
+          &l &b hold &b: routes are built, traffic stays on nginx &l
+          &l &b force &b: traffic moves even when routes are blocked &l
+          &l &b complete &b: removes nginx once Envoy Gateway serves every router Service. Set it on its own, after the switch &l
         allowedValues:
           - auto
           - hold
           - force
           - complete
+        impact: outage
+        removes: "The nginx router, when the value is complete"
+        removesWhen: set
+        since: "3.26.3"
   - name: Performance & Scaling
     order: 4
     params:
@@ -102,29 +132,43 @@ Groups:
         description: Enable Google Cloud Filestore NFS volumes for shared persistent
           storage across service replicas. Enables the GKE Filestore CSI driver and
           creates an NFS StorageClass.
+        impact: api
+        removes: "The filestore-rwx StorageClass. Deploys of apps with a gcpFilestore volume fail"
+        removesWhen: "false"
+        since: "3.26.1"
       - name: node_type
         default: n1-standard-2
         type: string
         regex: ^[a-z][a-z0-9]+-[a-z0-9-]+$
         description: GCP (machine type)[https://cloud.google.com/compute/docs/machine-resource]
           used for cluster nodes.
+        impact: nodesReplace
       - name: node_disk
         default: "100"
         type: integer
         description: Node disk size in GB
         allowedMinValue: 10
+        impact: nodesRoll
+        since: "3.21.2"
       - name: preemptible
         default: "true"
         type: boolean
         description: Use (preemptible)[https://cloud.google.com/compute/docs/instances/preemptible]
           instances for cost savings. Preemptible instances can be terminated by
           Google Cloud with short notice.
+        impact: nodesReplace
       - name: additional_node_groups_config
         default: "null"
         sideNote: Not configured by default
         optional: true
         type: string
-        description: "&b Advanced Configuration &b &l Most users leave this off. It adds extra node pools tuned for specific workloads, such as larger machine types, more disk, GPU pools, or single-host Cloud TPU pools. &l &l Accepts a JSON array, base64-encoded JSON, or a path to a .json file. See the full (documentation)[https://docs.convox.com/configuration/rack-parameters/gcp/additional_node_groups_config/] for the format. &l &l GCP racks use regional clusters, so the min_size and max_size counts apply per zone rather than as cluster totals. &l"
+        description: "&b Advanced Configuration &b &l Most users leave this off. It adds extra node pools tuned for specific workloads, such as larger machine types, more disk, GPU pools, or single-host Cloud TPU pools. &l &l Accepts a JSON array or base64-encoded JSON, and from the CLI a path to a .json file. See the full (documentation)[https://docs.convox.com/configuration/rack-parameters/gcp/additional_node_groups_config/] for the format. &l &l GCP racks use regional clusters, so the min_size and max_size counts apply per zone rather than as cluster totals. &l"
+        clearable: true
+        valueFormat: json
+        impact: nodesReplace
+        removes: "The nodes of every group left out of the new value"
+        removesWhen: any
+        since: "3.25.3"
   - name: Logging & Monitoring
     order: 5
     params:
@@ -132,21 +176,31 @@ Groups:
         default: "null"
         sideNote: Not forwarded by default
         type: string
-        regex: ^(tcp|udp|tcp\+tls)://[a-zA-Z\d._-]+(:\d+)?$
-        description: Forward logs to a syslog endpoint  &l &i e.g. &i - tcp+tls://example.org:1234 &l
+        regex: ^(tcp|udp|tcp\+tls)://[a-zA-Z\d._-]+(:\d+)?( *, *(tcp|udp|tcp\+tls)://[a-zA-Z\d._-]+(:\d+)?)*$
+        description: Forward logs to one or more syslog endpoints, separated by commas
+          &l &i e.g. &i - tcp+tls://example.org:1234 &l
         optional: true
+        clearable: true
+        valueFormat: list
+        impact: logging
       - name: syslog_tls_verify
         default: "true"
         type: boolean
         description: "Checks the certificate of a tcp+tls syslog endpoint against the public certificate authorities trusted by the log forwarder. Turn it off for an endpoint with a self-signed or private certificate."
         sideNote: "Only applies to tcp+tls syslog endpoints."
+        impact: logging
+        since: "3.25.11"
       - name: router_log_redact_params
         default: "null"
         sideNote: Router logs are not masked if not set
         optional: true
         type: string
         regex: ^(all|[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*)$
-        description: "Masks query parameter values in router access and error logs before the logs are stored or forwarded. &l &l Set &b all &b to mask every value, or a comma-separated list of parameter names, such as &i reset_password_token,token,api_key &i, to mask only those. Names match in any case. A masked value reads FILTERED; the parameter name is kept. &l"
+        description: "Masks query parameter values in router access and error logs before the logs are stored or forwarded. &l Set &b all &b to mask every value, or a comma-separated list of parameter names, such as &i reset_password_token,token,api_key &i, to mask only those. Names match in any case. A masked value reads FILTERED; the parameter name is kept. &l"
+        clearable: true
+        valueFormat: list
+        impact: logging
+        since: "3.25.11"
       - name: fluentd_memory
         default: 200Mi
         type: string
@@ -155,6 +209,9 @@ Groups:
           if Fluentd pods are experiencing OOMKills. From 3.25.11 Fluentd also sizes
           its buffers from this value, so a larger value holds more logs while
           Elasticsearch is slow or unreachable.
+        valueFormat: quantity
+        impact: logging
+        since: "3.24.1"
       - name: elasticsearch_disk
         default: 5Gi
         type: string
@@ -162,21 +219,33 @@ Groups:
         description: Size of each Elasticsearch log volume in Kubernetes volume format, at
           least 5Gi &l &i e.g. &i - 5Gi, 20Gi &l The volumes can grow but not shrink. When a
           volume passes 80% full, the oldest logs are deleted.
+        valueFormat: quantity
+        impact: system
+        since: "3.25.11"
       - name: gpu_observability_enable
         default: "false"
         type: boolean
         description: "Installs the NVIDIA DCGM exporter, which collects GPU telemetry from the NVIDIA GPU nodes in your rack. &l Metrics are served on port 9400 through a dcgm-exporter service in the kube-system namespace and are also advertised with prometheus.io pod annotations. &l &l Convox does not install a Prometheus on GCP, so point a Prometheus you run yourself at the exporter to collect the metrics. &l"
         sideNote: "Only has an effect when your rack includes NVIDIA GPU machines."
+        impact: system
+        since: "3.25.3"
       - name: gpu_observability_chart_version
         default: "null"
         type: string
         description: "Version of the NVIDIA GPU metrics collector (the DCGM exporter) that Convox installs. Leave empty to use the version that ships with the Rack release; set it only to match a specific GPU driver."
         sideNote: "Only takes effect when GPU metrics collection is enabled."
+        clearable: true
+        impact: system
+        since: "3.25.3"
       - name: dcgm_scrape_interval
         default: 15s
         type: string
         description: "How often you want the DCGM exporter scraped. The value is published as a scrape interval annotation on the exporter pods for your own Prometheus configuration to read; it does not change anything on its own. &l Accepts a duration from &i 15s &i to &i 300s &i. &l"
         sideNote: "Only takes effect when GPU metrics collection is enabled."
+        clearable: true
+        valueFormat: duration
+        impact: system
+        since: "3.25.3"
   - name: Cost & Budget
     order: 7
     params:
@@ -186,8 +255,12 @@ Groups:
         description: |
           Enables the rack-side cost accumulator that attributes estimated
           Compute Engine spend to each app and enforces per-app monthly
-          budget caps configured via &i convox budget set &i. &l &l Off by
-          default, existing users see no change until opted in.
+          budget caps configured via &i convox budget set &i. &l Off by default. Nothing
+          changes until you turn it on. &l
+        impact: api
+        removes: "Cost tracking. App budget caps and alerts stop"
+        removesWhen: "false"
+        since: "3.25.9"
       - name: cost_tracking_history_days
         default: "62"
         type: integer
@@ -195,3 +268,43 @@ Groups:
         sideNote: "Only used when cost_tracking_enable is true."
         allowedMinValue: 31
         allowedMaxValue: 400
+        impact: api
+        removes: "Cost history older than the new number of days"
+        removesWhen: lowered
+        since: "3.25.10"
+EditorGroups:
+  - name: Networking
+    order: 3
+    params:
+      - name: nginx_additional_config
+        optional: true
+        default: "null"
+        sideNote: Not set by default
+        type: string
+        regex: ^(([-._a-zA-Z0-9]+=[^=\s,]+(\s+[^=\s,]+)*)(,[-._a-zA-Z0-9]+=[^=\s,]+(\s+[^=\s,]+)*)*|([A-Za-z0-9+/]{4})*([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==))$
+        description: "Additional Nginx configuration as comma-separated key=value pairs. A value can contain spaces, but not a comma or an equals sign &l &i e.g. &i key1=value1,key2=value2 &l &l Applies to the nginx router. While it is set, traffic does not move from nginx to Envoy Gateway by itself. &l"
+        clearable: true
+        valueFormat: keyValueList
+        impact: router
+        lockout: true
+        since: "3.23.1"
+  - name: Performance & Scaling
+    order: 4
+    params:
+      - name: terraform_update_timeout
+        default: "2h"
+        type: string
+        regex: ^(\d+(\.\d+)?[hms])+$
+        description: "How long a rack update waits for node groups to finish changing. Raise it on racks with many nodes, &i e.g. &i 2h30m."
+        valueFormat: duration
+        impact: none
+        since: "3.24.1"
+  - name: Logging & Monitoring
+    order: 5
+    params:
+      - name: telemetry
+        default: "false"
+        type: boolean
+        description: "Reports to Convox which rack parameters differ from their defaults, with their values. Passwords and signing keys are sent as hashes."
+        impact: none
+        since: "3.12.1"

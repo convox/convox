@@ -1,6 +1,7 @@
 package provider_test
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -13,33 +14,51 @@ import (
 )
 
 type ParamsFile struct {
-	Groups []struct {
-		Name   string `yaml:"name"`
-		Order  int32  `yaml:"order"`
-		Params []struct {
-			Name            string   `yaml:"name"`
-			Default         string   `yaml:"default"`
-			Type            string   `yaml:"type"`
-			Regex           string   `yaml:"regex,omitempty"`
-			SideNote        string   `yaml:"sideNote,omitempty"`
-			Description     string   `yaml:"description"`
-			Optional        bool     `yaml:"optional,omitempty"`
-			AllowedValues   []string `yaml:"allowedValues,omitempty"`
-			AllowedMinValue int32    `yaml:"allowedMinValue,omitempty"`
-			AllowedMaxValue int32    `yaml:"allowedMaxValue,omitempty"`
-		} `yaml:"params"`
-	} `yaml:"Groups"`
+	Groups       []ParamGroup `yaml:"Groups"`
+	EditorGroups []ParamGroup `yaml:"EditorGroups"`
+}
+
+type ParamGroup struct {
+	Name   string `yaml:"name"`
+	Order  int32  `yaml:"order"`
+	Params []struct {
+		Name            string   `yaml:"name"`
+		Default         string   `yaml:"default"`
+		Type            string   `yaml:"type"`
+		Regex           string   `yaml:"regex,omitempty"`
+		SideNote        string   `yaml:"sideNote,omitempty"`
+		Description     string   `yaml:"description"`
+		Optional        bool     `yaml:"optional,omitempty"`
+		AllowedValues   []string `yaml:"allowedValues,omitempty"`
+		AllowedMinValue int32    `yaml:"allowedMinValue,omitempty"`
+		AllowedMaxValue int32    `yaml:"allowedMaxValue,omitempty"`
+		InstallOnly     bool     `yaml:"installOnly,omitempty"`
+		Clearable       bool     `yaml:"clearable,omitempty"`
+		Sensitive       bool     `yaml:"sensitive,omitempty"`
+		ValueFormat     string   `yaml:"valueFormat,omitempty"`
+		Impact          string   `yaml:"impact,omitempty"`
+		OneWay          bool     `yaml:"oneWay,omitempty"`
+		Lockout         bool     `yaml:"lockout,omitempty"`
+		Removes         string   `yaml:"removes,omitempty"`
+		RemovesWhen     string   `yaml:"removesWhen,omitempty"`
+		TakesEffect     string   `yaml:"takesEffect,omitempty"`
+		Since           string   `yaml:"since,omitempty"`
+	} `yaml:"params"`
 }
 
 var providers = []string{"aws", "gcp", "azure", "do"}
 
+// loadParams returns the entries of both keys in Groups.
 func loadParams(t *testing.T, provider string) ParamsFile {
 	t.Helper()
 	path := filepath.Join(provider, "params.yaml")
 	data, err := os.ReadFile(path)
 	require.NoError(t, err, "failed to read %s", path)
 	var params ParamsFile
-	require.NoError(t, yaml.Unmarshal(data, &params), "failed to parse %s", path)
+	dec := yaml.NewDecoder(bytes.NewReader(data))
+	dec.KnownFields(true)
+	require.NoError(t, dec.Decode(&params), "failed to parse %s", path)
+	params.Groups = append(params.Groups, params.EditorGroups...)
 	return params
 }
 
@@ -166,6 +185,58 @@ func TestParamsYAML_RegexAcceptsValidInputs(t *testing.T) {
 		{"512 Mi", false},
 	}
 
+	syslogCases := []struct {
+		input string
+		valid bool
+	}{
+		{"tcp://host:514", true},
+		{"tcp+tls://logs.example.com:5514", true},
+		{"tcp://host_under.com:514", true},
+		{"udp://host:514", true},
+		{"http://x.com:80", false},
+		{"udp+tls://host:514", false},
+		{"tcp://a:514,udp://b:514", true},
+		{"tcp://a:514, tcp+tls://b:6514", true},
+		{"tcp://a:514,", false},
+		{"tcp://a:514 tcp://b:514", false},
+	}
+
+	scheduleCases := []struct {
+		input string
+		valid bool
+	}{
+		{"0 18 * * 5", true},
+		{"0 18 * * 1-5", true},
+		{"*/30 8-18/2 * * 1,3,5", true},
+		{"30 0 1 1,6,12 *", true},
+		{"60 18 * * *", false},
+		{"0 24 * * *", false},
+		{"0 18 * * 1-", false},
+		{"0 18 * *", false},
+		{"", false},
+	}
+
+	nginxConfigCases := []struct {
+		input string
+		valid bool
+	}{
+		{"proxy-read-timeout=300", true},
+		{"proxy-read-timeout=300,proxy-send-timeout=300", true},
+		{"http-snippet=max_headers 2000;", true},
+		{"proxy-read-timeout=300,http-snippet=max_headers 2000;", true},
+		{"proxy-read-timeout=300=1", false},
+		{"nginx.ingress.kubernetes.io/proxy-body-size=100m", false},
+		{"proxy-read-timeout=300 ", false},
+		{"proxy-read-timeout= 300", false},
+		{"proxy-read-timeout=300, proxy-send-timeout=300", false},
+		{"proxy-read-timeout", false},
+		{"proxy-read-timeout=", false},
+		{"proxy-read-timeout=300,", false},
+		{"", false},
+		{"cHJveHktcmVhZC10aW1lb3V0PTMwMA==", true},
+		{"cHJveHktcmVhZC10aW1lb3V0PTMwMA=", false},
+	}
+
 	// Table-driven regex validation with known-good and known-bad inputs
 	testCases := map[string][]struct {
 		input string
@@ -233,14 +304,44 @@ func TestParamsYAML_RegexAcceptsValidInputs(t *testing.T) {
 			{"bottlerocket@latest", false},
 			{"AL2023@latest", false},
 		},
-		// Syslog (all providers share)
-		"aws/syslog": {
-			{"tcp://host:514", true},
-			{"tcp+tls://logs.example.com:5514", true},
-			{"tcp://host_under.com:514", true},
-			{"udp://host:514", true},
-			{"http://x.com:80", false},
-			{"udp+tls://host:514", false},
+		"aws/syslog":                   syslogCases,
+		"gcp/syslog":                   syslogCases,
+		"azure/syslog":                 syslogCases,
+		"do/syslog":                    syslogCases,
+		"aws/schedule_rack_scale_down": scheduleCases,
+		"aws/schedule_rack_scale_up":   scheduleCases,
+		"aws/eks_log_types": {
+			{"api", true},
+			{"api,audit,controllerManager", true},
+			{"api, audit", false},
+			{"API", false},
+			{"", false},
+		},
+		"aws/eks_api_server_private_access_cidrs": {
+			{"10.0.0.0/8", true},
+			{"10.0.0.0/8,192.168.1.0/24", true},
+			{"10.0.0.0", false},
+			{"10.0.0.0/33", false},
+		},
+		"aws/ecr_additional_policy_arn": {
+			{"arn:aws:iam::123456789012:policy/my-policy", true},
+			{"arn:aws-us-gov:iam::aws:policy/path/my-policy", true},
+			{"arn:aws:iam::123456789012:role/my-role", false},
+			{"my-policy", false},
+		},
+		"aws/dcgm_scrape_interval": {
+			{"15s", true},
+			{"2m30s", true},
+			{"1.5m", false},
+			{"30s1m", false},
+			{"", false},
+		},
+		"aws/terraform_update_timeout": {
+			{"2h", true},
+			{"2h30m", true},
+			{"2", false},
+			{"1d", false},
+			{"", false},
 		},
 		"aws/router_log_redact_params": {
 			{"all", true},
@@ -359,21 +460,9 @@ func TestParamsYAML_RegexAcceptsValidInputs(t *testing.T) {
 			{"westus2", true},
 			{"east-us", false},
 		},
-		"azure/nginx_additional_config": {
-			{"proxy-read-timeout=300", true},
-			{"proxy-read-timeout=300,proxy-send-timeout=300", true},
-			{"http-snippet=max_headers 2000;", true},
-			{"proxy-read-timeout=300,http-snippet=max_headers 2000;", true},
-			{"proxy-read-timeout=300=1", false},
-			{"nginx.ingress.kubernetes.io/proxy-body-size=100m", false},
-			{"proxy-read-timeout=300 ", false},
-			{"proxy-read-timeout= 300", false},
-			{"proxy-read-timeout=300, proxy-send-timeout=300", false},
-			{"proxy-read-timeout", false},
-			{"proxy-read-timeout=", false},
-			{"proxy-read-timeout=300,", false},
-			{"", false},
-		},
+		"aws/nginx_additional_config":   nginxConfigCases,
+		"gcp/nginx_additional_config":   nginxConfigCases,
+		"azure/nginx_additional_config": nginxConfigCases,
 		// DO
 		"do/node_type": {
 			{"s-2vcpu-4gb", true},
