@@ -2,7 +2,6 @@ package cli
 
 import (
 	"fmt"
-	"regexp"
 
 	"github.com/convox/convox/pkg/rack"
 	"github.com/convox/convox/sdk"
@@ -11,8 +10,6 @@ import (
 	utilversion "k8s.io/apimachinery/pkg/util/version"
 	"k8s.io/apimachinery/pkg/version"
 )
-
-var k8sVersionPinRe = regexp.MustCompile(`^1\.[1-9][0-9]*\.(0|[1-9][0-9]*)$`)
 
 func checkK8sVersionPin(c *stdcli.Context, r rack.Rack, pin string) error {
 	want, err := utilversion.ParseGeneric(pin)

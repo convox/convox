@@ -109,7 +109,7 @@ func TestParamGroupsCoverage(t *testing.T) {
 }
 
 // TestClearableMatchesPreserveEmpty asserts the rack-side clearableParams
-// (pkg/cli/rack.go) and the writeVars preserveEmpty (pkg/rack/terraform.go)
+// (pkg/rackparams/params.go) and the writeVars preserveEmpty (pkg/rack/terraform.go)
 // stay in sync. Both maps are reflected from their source-of-truth
 // declarations — drift in either direction trips the test.
 //
@@ -136,12 +136,12 @@ func TestClearableMatchesPreserveEmpty(t *testing.T) {
 			continue
 		}
 		if !preserveEmpty[k] {
-			t.Errorf("clearable param %q (rack.go) missing from preserveEmpty (terraform.go)", k)
+			t.Errorf("clearable param %q (params.go) missing from preserveEmpty (terraform.go)", k)
 		}
 	}
 	for k := range clearToModuleDefault {
 		if !clearableParams[k] {
-			t.Errorf("clearToModuleDefault entry %q missing from clearableParams (rack.go)", k)
+			t.Errorf("clearToModuleDefault entry %q missing from clearableParams (params.go)", k)
 		}
 		if preserveEmpty[k] {
 			t.Errorf("clearable param %q must not be in preserveEmpty (terraform.go): a stored empty value reaches an older release's image = \"\" on downgrade", k)
@@ -149,7 +149,7 @@ func TestClearableMatchesPreserveEmpty(t *testing.T) {
 	}
 	for k := range preserveEmpty {
 		if !clearableParams[k] {
-			t.Errorf("preserveEmpty entry %q (terraform.go) missing from clearableParams (rack.go)", k)
+			t.Errorf("preserveEmpty entry %q (terraform.go) missing from clearableParams (params.go)", k)
 		}
 	}
 }
