@@ -50,6 +50,7 @@ var leftOut = map[string]string{
 	"release":                            leftOutIdentity,
 	"secret_key":                         leftOutCredentials,
 	"settings":                           leftOutIdentity,
+	"telemetry":                          "CLI only",
 	"token":                              leftOutCredentials,
 	"vpc_cni_version":                    leftOutVersion,
 	"webhook_signing_key":                "has its own Console flow",

@@ -299,12 +299,3 @@ EditorGroups:
         valueFormat: duration
         impact: none
         since: "3.24.1"
-  - name: Logging & Monitoring
-    order: 5
-    params:
-      - name: telemetry
-        default: "false"
-        type: boolean
-        description: "Reports to Convox which rack parameters differ from their defaults, with their values. Passwords and signing keys are sent as hashes."
-        impact: none
-        since: "3.12.1"
