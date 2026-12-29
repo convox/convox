@@ -1540,12 +1540,6 @@ EditorGroups:
         clearable: true
         impact: api
         since: "3.24.6"
-      - name: telemetry
-        default: "false"
-        type: boolean
-        description: "Reports to Convox which rack parameters differ from their defaults, with their values. Passwords and signing keys are sent as hashes."
-        impact: none
-        since: "3.12.1"
   - name: Karpenter
     order: 6
     params:
