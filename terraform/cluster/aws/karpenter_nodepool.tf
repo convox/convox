@@ -37,11 +37,14 @@ locals {
     }
   ]
 
-  # Parse build NodePool extra labels
-  karpenter_build_extra_labels = {
-    for pair in compact(split(",", var.karpenter_build_node_labels)) :
-    trimspace(split("=", pair)[0]) => trimspace(split("=", pair)[1])
-  }
+  # Karpenter deletes an empty build node before a load balancer drops it as a target
+  karpenter_build_extra_labels = merge(
+    { "node.kubernetes.io/exclude-from-external-load-balancers" = "true" },
+    {
+      for pair in compact(split(",", var.karpenter_build_node_labels)) :
+      trimspace(split("=", pair)[0]) => trimspace(split("=", pair)[1])
+    },
+  )
 
   build_imds_tokens    = var.karpenter_build_imds_tokens != "" ? var.karpenter_build_imds_tokens : var.imds_http_tokens
   build_imds_hop_limit = var.karpenter_build_imds_hop_limit > 0 ? var.karpenter_build_imds_hop_limit : var.imds_http_hop_limit
