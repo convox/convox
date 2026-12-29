@@ -25,19 +25,19 @@ spec:
     tls:
       secretName: {{if .Service.Certificate.Id}}{{ yamlScalar .Service.Certificate.Id }}{{else}}cert-{{.Service.Name}}{{end}}
     {{- end}}
-    {{- if .WhitelistCIDRs}}
-    ipAllowPolicy:
-    {{- range .WhitelistCIDRs}}
-    - cidr: {{ safe . }}
-      source: {{if $.ProxyProtocol}}Remote{{else}}Peer{{end}}
-    {{- end}}
-    {{- end}}
   routes:
   - conditions:
     - prefix: /
     enableWebsockets: true
     {{- if not .Service.Tls.Redirect}}
     permitInsecure: true
+    {{- end}}
+    {{- if .WhitelistCIDRs}}
+    ipAllowPolicy:
+    {{- range .WhitelistCIDRs}}
+    - cidr: {{ safe . }}
+      source: {{if $.ProxyProtocol}}Remote{{else}}Peer{{end}}
+    {{- end}}
     {{- end}}
     services:
     - name: {{.Service.Name}}
@@ -80,19 +80,19 @@ spec:
     tls:
       secretName: {{if $.Service.Certificate.Id}}{{ yamlScalar $.Service.Certificate.Id }}{{else}}cert-{{$.Service.Name}}-domains{{end}}
     {{- end}}
-    {{- if $.WhitelistCIDRs}}
-    ipAllowPolicy:
-    {{- range $.WhitelistCIDRs}}
-    - cidr: {{ safe . }}
-      source: {{if $.ProxyProtocol}}Remote{{else}}Peer{{end}}
-    {{- end}}
-    {{- end}}
   routes:
   - conditions:
     - prefix: /
     enableWebsockets: true
     {{- if not $.Service.Tls.Redirect}}
     permitInsecure: true
+    {{- end}}
+    {{- if $.WhitelistCIDRs}}
+    ipAllowPolicy:
+    {{- range $.WhitelistCIDRs}}
+    - cidr: {{ safe . }}
+      source: {{if $.ProxyProtocol}}Remote{{else}}Peer{{end}}
+    {{- end}}
     {{- end}}
     services:
     - name: {{$.Service.Name}}
