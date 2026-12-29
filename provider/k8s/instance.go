@@ -272,12 +272,18 @@ func (p *Provider) InstanceTerminate(id string) error {
 		}()
 	}
 
-	select {
-	case <-run.done:
-		return run.err
-	case <-time.After(wait):
-		fmt.Printf("ns=instance at=terminate id=%s state=draining\n", id)
-		return nil
+	stopping, answer := p.stopping, time.After(wait)
+
+	for {
+		select {
+		case <-run.done:
+			return run.err
+		case <-stopping:
+			stopping, answer = nil, time.After(instanceTerminateRepeatAnswer)
+		case <-answer:
+			fmt.Printf("ns=instance at=terminate id=%s state=draining\n", id)
+			return nil
+		}
 	}
 }
 
