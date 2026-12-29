@@ -245,6 +245,10 @@ func parseIngressSettings(ing *networkingv1.Ingress) (ingressSettings, []string)
 		case "proxy-read-timeout":
 			s.ReadTimeout = annotationSeconds(value, s.ReadTimeout)
 		case "proxy-send-timeout", "session-cookie-name":
+		case "proxy-next-upstream-timeout":
+			if ing.Name != "api-ing-v1" {
+				blocked = append(blocked, fmt.Sprintf("annotation %s is not supported", key))
+			}
 		case "server-snippet":
 			if !convoxServerSnippet.MatchString(value) {
 				blocked = append(blocked, fmt.Sprintf("annotation %s is not supported", key))

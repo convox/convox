@@ -11,6 +11,7 @@ metadata:
     eks.amazonaws.com/role-arn: arn:aws:iam::123456789012:role/rack-api
     iam.amazonaws.com/role: arn:aws:iam::123456789012:role/rack-api
     nginx.ingress.kubernetes.io/backend-protocol: https
+    nginx.ingress.kubernetes.io/proxy-next-upstream-timeout: "12"
     nginx.ingress.kubernetes.io/proxy-read-timeout: "99999"
     nginx.ingress.kubernetes.io/proxy-send-timeout: "99999"
   labels:
