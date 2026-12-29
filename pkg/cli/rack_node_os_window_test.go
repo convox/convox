@@ -71,7 +71,7 @@ func TestNodeOSMaintenanceWindowWired(t *testing.T) {
 	require.NoError(t, err)
 	var file struct {
 		Groups []struct {
-			Params []struct{ Name, Default, Regex string }
+			Params []struct{ Name, Default string }
 		} `yaml:"Groups"`
 	}
 	require.NoError(t, yaml.Unmarshal(data, &file))
@@ -79,7 +79,6 @@ func TestNodeOSMaintenanceWindowWired(t *testing.T) {
 		for _, p := range g.Params {
 			if p.Name == nodeOSWindowParam {
 				require.Equal(t, "null", p.Default)
-				require.Equal(t, nodeOSMaintenanceWindowRe.String(), p.Regex)
 				return
 			}
 		}

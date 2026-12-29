@@ -7,6 +7,7 @@ Groups:
         type: boolean
         description: Setting this to false will create a cluster with fewer redundant
           resources for cost optimization
+        installOnly: true
       - name: region
         default: nyc3
         type: string
@@ -14,6 +15,7 @@ Groups:
         description: DigitalOcean region slug where the rack will be deployed. See
           (DigitalOcean regions)[https://docs.digitalocean.com/platform/regional-availability/]
           for available options.
+        installOnly: true
   - name: Security & Compliance
     order: 2
     params:
@@ -22,19 +24,27 @@ Groups:
         sideNote: "Running processes keep RACK_URL until each app's next deploy."
         type: boolean
         description: "Stops the rack from adding &i RACK_URL &i, which carries the rack API password, to app processes. Apps that call the rack API need their own &i RACK_URL &i, set with &i convox env set &i."
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.1"
       - name: build_registry_scope
         default: rack
         sideNote: "Covers registry access only. Apps are separated further by the other settings in this section."
         type: string
-        description: "Sets how much of the rack's registry a build can use. &l &b rack &b gives a build access to the images of every app on the rack. &l &b app &b limits it to the images of the app being built. Builds and deploys that use another app's image are refused, and external builds of different apps that run at the same time need separate Docker configurations. &l"
+        description: "Sets how much of the rack's registry a build can use. &l &b rack &b gives a build access to the images of every app on the rack. &l &l &b app &b limits it to the images of the app being built. Builds and deploys that use another app's image are refused, and external builds of different apps that run at the same time need separate Docker configurations. &l"
         allowedValues:
               - rack
               - app
+        impact: api
+        since: "3.26.3"
       - name: cert_duration
         default: 2160h
         type: string
         regex: ^\d+h$
         description: Certificate renewal period. The default is 90 days (2160h).
+        valueFormat: duration
+        impact: none
+        since: "3.10.2"
       - name: pod_security_standard
         default: ""
         sideNote: Empty disables Pod Security Admission
@@ -44,6 +54,10 @@ Groups:
         allowedValues:
               - baseline
               - restricted
+        clearable: true
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.3"
       - name: pod_security_mode
         default: warn
         type: string
@@ -52,11 +66,17 @@ Groups:
               - warn
               - audit
               - enforce
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.3"
       - name: router_user_snippets_disable
         default: "false"
         sideNote: "Has no effect on Convox's own router settings."
         type: boolean
         description: "Refuses deploys whose &i ingressAnnotations &i include nginx snippet annotations (keys ending in &i -snippet &i), which add raw configuration to the router shared by every app. Apps that already use them keep working until their next deploy. Set &i app_rack_url_disable &i as well, or apps that call the rack API are not restricted."
+        impact: api
+        takesEffect: "At each app's next deploy"
+        since: "3.26.1"
       - name: docker_hub_username
         default: "null"
         sideNote: Not set by default
@@ -64,6 +84,8 @@ Groups:
         type: string
         description: Docker Hub username for authenticated image pulls. Must be paired
           with &i docker_hub_password &i to avoid Docker Hub rate limits.
+        clearable: true
+        impact: router
       - name: docker_hub_password
         default: "null"
         sideNote: Not set by default
@@ -72,6 +94,9 @@ Groups:
         description: Docker Hub access token for authenticated image pulls. Must be
           paired with &i docker_hub_username &i. Use a read-only access token rather
           than your account password.
+        clearable: true
+        sensitive: true
+        impact: router
   - name: Performance & Scaling
     order: 4
     params:
@@ -81,12 +106,18 @@ Groups:
         regex: ^[a-z][a-z0-9_]*-[a-z0-9-]+$
         description: DigitalOcean (Droplet size)[https://slugs.do-api.dev/] slug used
           for cluster nodes.
+        impact: outage
+        removes: "The Kubernetes cluster and everything running on it"
+        removesWhen: any
       - name: registry_disk
         default: 50Gi
         type: string
         regex: ^\d+Gi$
         description: Size of the internal registry disk in Kubernetes volume format
           &l &i e.g. &i - 50Gi, 100Gi &l
+        valueFormat: quantity
+        removes: "The registry volume and every image on it"
+        removesWhen: lowered
   - name: Logging & Monitoring
     order: 5
     params:
@@ -94,21 +125,31 @@ Groups:
         default: "null"
         sideNote: Not forwarded by default
         type: string
-        regex: ^(tcp|udp|tcp\+tls)://[a-zA-Z\d._-]+(:\d+)?$
-        description: Forward logs to a syslog endpoint  &l &i e.g. &i - tcp+tls://example.org:1234 &l
+        regex: ^(tcp|udp|tcp\+tls)://[a-zA-Z\d._-]+(:\d+)?( *, *(tcp|udp|tcp\+tls)://[a-zA-Z\d._-]+(:\d+)?)*$
+        description: Forward logs to one or more syslog endpoints, separated by commas
+          &l &i e.g. &i - tcp+tls://example.org:1234 &l
         optional: true
+        clearable: true
+        valueFormat: list
+        impact: logging
       - name: syslog_tls_verify
         default: "true"
         type: boolean
         description: "Checks the certificate of a tcp+tls syslog endpoint against the public certificate authorities trusted by the log forwarder. Turn it off for an endpoint with a self-signed or private certificate."
         sideNote: "Only applies to tcp+tls syslog endpoints."
+        impact: logging
+        since: "3.25.11"
       - name: router_log_redact_params
         default: "null"
         sideNote: Router logs are not masked if not set
         optional: true
         type: string
         regex: ^(all|[A-Za-z0-9_.-]+(,[A-Za-z0-9_.-]+)*)$
-        description: "Masks query parameter values in router access and error logs before the logs are stored or forwarded. &l &l Set &b all &b to mask every value, or a comma-separated list of parameter names, such as &i reset_password_token,token,api_key &i, to mask only those. Names match in any case. A masked value reads FILTERED; the parameter name is kept. &l"
+        description: "Masks query parameter values in router access and error logs before the logs are stored or forwarded. &l Set &b all &b to mask every value, or a comma-separated list of parameter names, such as &i reset_password_token,token,api_key &i, to mask only those. Names match in any case. A masked value reads FILTERED; the parameter name is kept. &l"
+        clearable: true
+        valueFormat: list
+        impact: logging
+        since: "3.25.11"
       - name: fluentd_memory
         default: 200Mi
         type: string
@@ -117,6 +158,9 @@ Groups:
           if Fluentd pods are experiencing OOMKills. From 3.25.11 Fluentd also sizes
           its buffers from this value, so a larger value holds more logs while
           Elasticsearch is slow or unreachable.
+        valueFormat: quantity
+        impact: logging
+        since: "3.24.1"
       - name: elasticsearch_disk
         default: 5Gi
         type: string
@@ -124,3 +168,6 @@ Groups:
         description: Size of each Elasticsearch log volume in Kubernetes volume format, at
           least 5Gi &l &i e.g. &i - 5Gi, 20Gi &l The volumes can grow but not shrink. When a
           volume passes 80% full, the oldest logs are deleted.
+        valueFormat: quantity
+        impact: system
+        since: "3.25.11"

@@ -25,6 +25,7 @@ import (
 	"github.com/aws/aws-sdk-go/service/eks"
 	"github.com/aws/aws-sdk-go/service/eks/eksiface"
 	"github.com/convox/convox/pkg/common"
+	"github.com/convox/convox/pkg/rackparams"
 	"github.com/convox/convox/sdk"
 	"github.com/convox/stdcli"
 )
@@ -42,11 +43,11 @@ const (
 
 // preserveEmpty is the writeVars carve-out: for these TF variables, an empty
 // value is preserved through to vars.json (instead of stripped) because empty
-// is a valid clear operation. Subset of pkg/cli.clearableParams; JSON-config
+// is a valid clear operation. Subset of rackparams.ClearableParams; JSON-config
 // params are excluded because the CLI base64-encodes them before writeVars
 // runs.
 //
-// MAINTENANCE: when adding a new clearable param in pkg/cli/rack.go, add it
+// MAINTENANCE: when adding a new clearable param in pkg/rackparams, add it
 // here too. TestClearableMatchesPreserveEmpty in pkg/cli reflects this map
 // via PreserveEmptyParams() and asserts parity.
 var preserveEmpty = map[string]bool{
@@ -709,7 +710,7 @@ type pendingUpdate struct {
 
 // KarpenterSystemNodeMaxPerAZ is the Karpenter-mode max_size the system node groups
 // render in terraform/cluster/aws/main.tf. A higher minimum makes the apply invalid.
-const KarpenterSystemNodeMaxPerAZ = 100
+const KarpenterSystemNodeMaxPerAZ = rackparams.KarpenterSystemNodeMaxPerAZ
 
 type nodeGroupTargets struct {
 	cluster     string

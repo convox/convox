@@ -138,9 +138,8 @@ func TestKarpenterSystemNodeMaxPerAZMatchesModule(t *testing.T) {
 }
 
 // TestKarpenterSystemNodeMinCountWired asserts the parameter is declared in both
-// modules with the same default and passed through to the cluster module. Nothing
-// ties params.yaml to the CLI maps to the Terraform variables, so a missing
-// declaration or pass-through ships an inert parameter with a green CI run.
+// modules with the same default and passed through to the cluster module. No other
+// test covers the pass-through, and a missing one ships an inert parameter.
 func TestKarpenterSystemNodeMinCountWired(t *testing.T) {
 	for _, path := range []string{"../../terraform/cluster/aws/variables.tf", "../../terraform/system/aws/variables.tf"} {
 		var found bool
