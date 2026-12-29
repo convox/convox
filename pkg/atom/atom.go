@@ -35,6 +35,8 @@ var (
 	templates = templater.New(atomTmpl.TemplatesFS)
 
 	httpRouteDocument = regexp.MustCompile(`(?m)^apiVersion: http\.keda\.sh/`)
+
+	errSuperseded = errors.New("superseded by a newer version or status")
 )
 
 type Client struct {
@@ -118,7 +120,10 @@ func (c *Client) Apply(ns, name string, cfg *ApplyConfig) error {
 		}
 	case err != nil:
 		return errors.WithStack(err)
-	case a.Status != "Pending":
+	case a.Status == "Pending":
+	case a.Spec.PreviousVersion != "" && (a.Status == "Cancelled" || a.Status == "Deadline" || a.Status == "Error"):
+		// not rolled back yet, so PreviousVersion is still the version to return to
+	default:
 		a.Spec.PreviousVersion = a.Spec.CurrentVersion
 	}
 
@@ -420,29 +425,30 @@ func (c *Client) createNamespace(ns string) error {
 	return nil
 }
 
-func (c *Client) rollback(a *aa.Atom) error {
+// rollback returns the atom its caller has to write the resulting status with.
+func (c *Client) rollback(a *aa.Atom) (*aa.Atom, error) {
 	ua, err := c.update(a, func(ua *aa.Atom) {
 		ua.Spec.CurrentVersion = a.Spec.PreviousVersion
 		ua.Spec.PreviousVersion = ""
 		ua.Spec.Dependencies = []string{}
 	})
 	if err != nil {
-		return err
+		return a, err
 	}
 
-	if err := c.apply(ua); err != nil {
-		return err
-	}
-
-	return nil
+	return ua, c.apply(ua)
 }
 
 // use a callback for updates so we can fetch a fresh atom and update
-// immediately
+// immediately, unless it has moved on from the version and status of a
 func (c *Client) update(a *aa.Atom, fn func(ua *aa.Atom)) (*aa.Atom, error) {
 	ua, err := c.Atom.AtomV1().Atoms(a.Namespace).Get(c.ctx, a.Name, am.GetOptions{})
 	if err != nil {
 		return nil, errors.WithStack(err)
+	}
+
+	if ua.Spec.CurrentVersion != a.Spec.CurrentVersion || ua.Status != a.Status {
+		return nil, errSuperseded
 	}
 
 	fn(ua)
@@ -628,6 +634,11 @@ func (c *Client) applyTemplate(namespace string, data []byte, filter string) ([]
 		out, err = kubectlApply(data, "--force")
 		if err != nil {
 			return out, errors.WithStack(err)
+		}
+
+		// --force ran without --prune, a failure here leaves removed resources to the next promote
+		if pout, err := kubectlApply(data, args...); err != nil {
+			fmt.Printf("ns=atom at=applyTemplate ns=%q prune=failed err=%q out=%q\n", namespace, err, redactObjects(pout))
 		}
 	}
 
