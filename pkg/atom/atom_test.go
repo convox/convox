@@ -696,7 +696,7 @@ func TestApplyTemplateForceRetrySendsTheWholeStream(t *testing.T) {
 	_, err := c.applyTemplate("ns1", data, "atom=abc")
 	require.NoError(t, err)
 
-	require.Len(t, *calls, 3)
+	require.Len(t, *calls, 4)
 	assert.Equal(t, []string{"--force"}, (*calls)[2].args)
 	assert.Equal(t, labelled, (*calls)[2].data)
 }

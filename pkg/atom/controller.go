@@ -186,17 +186,25 @@ func (c *AtomController) Update(prev, cur interface{}) error {
 
 	switch ca.Status {
 	case "Cancelled", "Deadline", "Error":
-		if err := c.atom.rollback(ca); err != nil {
-			c.atomStatus(ca, "Failure")
+		ra, err := c.atom.rollback(ca)
+		if errors.Is(err, errSuperseded) {
+			return nil
+		}
+		if err != nil {
+			c.atomStatus(ra, "Failure")
 			return errors.WithStack(err)
 		}
 
-		c.atomStatus(ca, "Rollback")
+		c.atomStatus(ra, "Rollback")
 	case "Pending":
 		if len(ca.Spec.Dependencies) > 0 {
 			c.atomEvent(ca, "Status", "Waiting on dependent resources to be completed")
 		} else {
-			if err := c.atom.apply(ca); err != nil {
+			err := c.atom.apply(ca)
+			if errors.Is(err, errSuperseded) {
+				return nil
+			}
+			if err != nil {
 				c.atomStatus(ca, "Error")
 				return err
 			}
