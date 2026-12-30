@@ -33,3 +33,17 @@ func TestBuildNodeGroupNameSharesTheGroupsLifecycle(t *testing.T) {
 		t.Errorf("random_id.build_node_group needs create_before_destroy")
 	}
 }
+
+// Terraform 0.13 cycles the same way when a group is removed from additional_node_groups_config.
+func TestAdditionalNodeGroupResourcesShareTheGroupsLifecycle(t *testing.T) {
+	path := "../../terraform/cluster/aws/node_groups.tf"
+
+	if !createBeforeDestroy(t, path, "aws_eks_node_group", "cluster_additional") {
+		t.Skip("the additional node groups are no longer create_before_destroy")
+	}
+	for kind, name := range map[string]string{"random_id": "additional_node_groups", "aws_launch_template": "cluster_additional"} {
+		if !createBeforeDestroy(t, path, kind, name) {
+			t.Errorf("%s.%s needs create_before_destroy", kind, name)
+		}
+	}
+}
