@@ -110,7 +110,8 @@ resource "random_id" "additional_node_groups" {
   }
 
   lifecycle {
-    ignore_changes = [keepers["tags"]]
+    create_before_destroy = true
+    ignore_changes        = [keepers["tags"]]
   }
 }
 
@@ -247,6 +248,10 @@ resource "aws_launch_template" "cluster_additional" {
       fast_image_pull           = var.fast_image_pull_enable,
   }))
   key_name = var.key_pair_name != "" ? var.key_pair_name : null
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 module "asg_tags_cluster_additional" {
