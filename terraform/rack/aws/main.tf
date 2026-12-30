@@ -88,6 +88,7 @@ module "api" {
   router_user_snippets_disable              = var.router_user_snippets_disable
   pod_security_standard                     = var.pod_security_standard
   pod_security_mode                         = var.pod_security_mode
+  api_cert_issuer                           = var.api_cert_issuer
   cert_duration                             = var.cert_duration
   proxy_protocol                            = var.proxy_protocol
   pod_imds_block_enabled                    = var.pod_imds_block_enabled
