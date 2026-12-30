@@ -5,11 +5,12 @@ import (
 	"strings"
 
 	"github.com/convox/convox/pkg/common"
+	"github.com/convox/convox/pkg/structs"
 	ac "k8s.io/api/core/v1"
 )
 
 const (
-	SandboxLabel   = "convox.com/sandbox"
+	SandboxLabel   = structs.SandboxLabel
 	SandboxIDLabel = "convox.com/sandbox-id"
 
 	gvisorDefaultMemoryLimit = "1Gi"
