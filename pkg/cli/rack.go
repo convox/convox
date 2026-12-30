@@ -1165,6 +1165,10 @@ func RackParamsSet(_ sdk.Interface, c *stdcli.Context) error {
 		fmt.Fprintln(c.Writer().Stderr, routerOptInNotice(params, currentParams))
 	}
 
+	if params["karpenter_enabled"] == "false" && strings.EqualFold(currentParams["karpenter_enabled"], "true") {
+		fmt.Fprintln(c.Writer().Stderr, "WARNING: turning Karpenter off takes its nodes away from the rack. Sandboxes, builds, timer runs and one-off processes on them are lost. Services move to the node groups, and one that fits none of them stays pending. Wait for the update to complete, then run 'convox rack karpenter cleanup': EC2 instances left behind, and the containers on them, keep running until you do.")
+	}
+
 	return nil
 }
 
