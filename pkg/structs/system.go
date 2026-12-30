@@ -24,6 +24,7 @@ type SystemRouter struct {
 	Gateways  []SystemRouterGateway `json:"gateways,omitempty"`
 	Blocked   []string              `json:"blocked,omitempty"`
 	Warnings  []string              `json:"warnings,omitempty"`
+	Notes     []string              `json:"notes,omitempty"`
 	Message   string                `json:"message,omitempty"`
 }
 
