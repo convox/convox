@@ -649,6 +649,10 @@ func (p *Provider) ProcessRun(app, service string, opts structs.ProcessRunOption
 		volumeClaims = vc
 	}
 
+	if sandboxRun && p.ContextTID() != "" && !p.NetworkPolicyEnabled {
+		return nil, structs.ErrBadRequest("sandboxes on this rack need network_policy_enable")
+	}
+
 	var egress *SandboxNetworkEgress
 	if opts.NetworkEgress != nil && strings.TrimSpace(*opts.NetworkEgress) != "" {
 		if !sandboxRun {

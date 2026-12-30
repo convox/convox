@@ -60,6 +60,9 @@ type ProcessListOptions struct {
 	Service *string `flag:"service,s" query:"service"`
 }
 
+// SandboxLabel marks a sandbox process. The other sandbox labels start with it.
+const SandboxLabel = "convox.com/sandbox"
+
 type ProcessRunOptions struct {
 	Command          *string           `header:"Command"`
 	Cpu              *int              `flag:"cpu" header:"Cpu"`
