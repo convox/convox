@@ -30,6 +30,7 @@ func TestIsSafeProxyTarget(t *testing.T) {
 		// Blocked: link-local
 		{"169.254.1.1", false},
 		{"169.254.169.254", false},
+		{"169.254.171.10", false},
 		{"fe80::1", false},
 
 		// Blocked: IPv6 ULA (fc00::/7)
