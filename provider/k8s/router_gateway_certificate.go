@@ -13,6 +13,9 @@ import (
 	"strings"
 	"time"
 
+	cmapiutil "github.com/cert-manager/cert-manager/pkg/api/util"
+	cmapi "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
+	cmmeta "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	"github.com/pkg/errors"
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
@@ -238,10 +241,51 @@ func routerSecretError(verb string, err error) error {
 	return errors.Errorf("%s failed", verb)
 }
 
+func (p *Provider) routerGatewayRequested(ctx context.Context, st *routerGatewayState) func(namespace, name string) time.Time {
+	known := st.requested
+	st.requested = map[gatewaySecretRef]time.Time{}
+
+	return func(namespace, name string) time.Time {
+		ref := gatewaySecretRef{Namespace: namespace, Name: name}
+
+		at, asked := st.requested[ref]
+		if asked {
+			return at
+		}
+
+		if at = known[ref]; at.IsZero() {
+			at = p.routerCertificateRequested(ctx, ref)
+		}
+		st.requested[ref] = at
+
+		return at
+	}
+}
+
+func (p *Provider) routerCertificateRequested(ctx context.Context, ref gatewaySecretRef) time.Time {
+	if p.CertManagerClient == nil {
+		return time.Time{}
+	}
+
+	crt, err := p.CertManagerClient.CertmanagerV1().Certificates(ref.Namespace).Get(ctx, ref.Name, am.GetOptions{})
+	if err != nil {
+		return time.Time{}
+	}
+
+	// cert-manager keeps this time while attempts fail and starts it again when an issued Secret goes missing.
+	ready := cmapiutil.GetCertificateCondition(crt, cmapi.CertificateConditionReady)
+	if ready == nil || ready.Status != cmmeta.ConditionFalse || ready.LastTransitionTime == nil {
+		return time.Time{}
+	}
+
+	return ready.LastTransitionTime.Time
+}
+
 func (p *Provider) routerGatewayCertificates(ctx context.Context, st *routerGatewayState, ings []*networkingv1.Ingress, gateways []string, now time.Time, in gatewaySharedInput) (gatewayEnv, error) {
 	failed := map[string]bool{}
 	tried := map[string]bool{}
 	env := routerGatewayEnv(p.Namespace, st, failed, now)
+	env.Requested = p.routerGatewayRequested(ctx, st)
 
 	for {
 		hosts, _ := gatewayHostnames(ings, env)

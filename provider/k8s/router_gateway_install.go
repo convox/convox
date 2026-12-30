@@ -84,6 +84,7 @@ type routerGatewayState struct {
 	stopInformers context.CancelFunc
 	translated    map[string]string
 	routeChanged  map[string]time.Time
+	requested     map[gatewaySecretRef]time.Time
 	synced        []cache.InformerSynced
 }
 
@@ -908,4 +909,5 @@ func routerGatewayStopInformers(st *routerGatewayState) {
 	st.services = nil
 	st.synced = nil
 	st.translated = map[string]string{}
+	st.requested = nil
 }
