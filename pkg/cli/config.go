@@ -72,12 +72,10 @@ func ConfigSet(rack sdk.Interface, c *stdcli.Context) error {
 		if err != nil {
 			return fmt.Errorf("failed to read the file: %s", err)
 		}
-	} else {
-		if !c.Reader().IsTerminal() {
-			data, err = io.ReadAll(c.Reader())
-			if err != nil {
-				return err
-			}
+	} else if value == "" && !c.Reader().IsTerminal() {
+		data, err = io.ReadAll(c.Reader())
+		if err != nil {
+			return err
 		}
 	}
 

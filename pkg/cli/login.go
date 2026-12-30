@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	registerWithoutProvider("login", "authenticate with a rack", Login, stdcli.CommandOptions{
+	registerWithoutProvider("login", "log in to a Console", Login, stdcli.CommandOptions{
 		Flags: []stdcli.Flag{
 			stdcli.StringFlag("token", "t", "cli token"),
 		},

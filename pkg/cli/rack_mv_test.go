@@ -80,11 +80,30 @@ func TestRackMvFromConsole(t *testing.T) {
 		res, err := testExecute(e, "rack mv acme/dev1 dev1", nil)
 		require.NoError(t, err)
 		require.Equal(t, 0, res.Code, res.Stderr)
+		res.RequireStdout(t, []string{"moving rack acme/dev1 to dev1... OK"})
 
 		data, err := os.ReadFile(filepath.Join(e.Settings, "racks", "dev1", "terraform.tfstate"))
 		require.NoError(t, err)
 		require.Equal(t, testRackState, string(data))
 		require.Equal(t, []string{"DELETE /racks/acme/dev1"}, *writes)
+	})
+}
+
+func TestRackMvToConsole(t *testing.T) {
+	testClient(t, func(e *cli.Engine, i *mocksdk.Interface) {
+		writes := testMoveConsole(t, e, nil, http.StatusOK)
+		dir := filepath.Dir(testExistingRack(t, e))
+
+		res, err := testExecute(e, "rack mv dev1 acme/dev1", nil)
+		require.NoError(t, err)
+		require.Equal(t, 0, res.Code, res.Stderr)
+		res.RequireStdout(t, []string{
+			"moving rack dev1 to acme/dev1... OK",
+			"Log in to the Console and attach a runtime integration to the rack",
+		})
+
+		require.NoDirExists(t, dir)
+		require.Equal(t, []string{"POST /racks"}, *writes)
 	})
 }
 

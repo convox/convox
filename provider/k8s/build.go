@@ -1110,7 +1110,7 @@ func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadC
 		if b.Process == "" {
 			return nil, fmt.Errorf("build %s has running status but no process ID", id)
 		}
-		return p.processLogsNamespace(p.buildLogsNamespace(app, b.Process), b.Process, opts)
+		return p.processLogsNamespace(p.buildLogsNamespace(app, b.Process), b.Process, "build pod", opts)
 	case "created":
 		return p.buildLogsStreamFromCreated(app, id, opts)
 	default:
@@ -1172,7 +1172,7 @@ func (p *Provider) streamBuildLogsFromCreated(w io.WriteCloser, app, id string, 
 				}
 				tick.Stop()
 				heartbeat.Stop()
-				p.streamProcessLogs(w, p.buildLogsNamespace(app, b.Process), b.Process, opts)
+				p.streamProcessLogs(w, p.buildLogsNamespace(app, b.Process), b.Process, "build pod", opts)
 				return
 			case "failed", "complete":
 				p.writeStoredBuildLogs(w, app, id, b)

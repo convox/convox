@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -84,20 +86,35 @@ func TestProcessLogsEndWhenThePendingPodIsTerminating(t *testing.T) {
 }
 
 func TestProcessLogsRetryAReadErrorUntilNotFound(t *testing.T) {
-	p, kk, _ := minimalProvider(t)
+	for subject, open := range map[string]func(*Provider) (io.ReadCloser, error){
+		"process": func(p *Provider) (io.ReadCloser, error) {
+			return p.ProcessLogs("app1", "web-abcde", structs.LogsOptions{})
+		},
+		"build pod": func(p *Provider) (io.ReadCloser, error) {
+			return p.BuildLogs("app1", "build1", structs.LogsOptions{})
+		},
+	} {
+		t.Run(subject, func(t *testing.T) {
+			p, kk, kc := minimalProvider(t)
+			createAppNamespace(t, kk, "rack1", "app1")
+			cancelBuildRecord(t, kc, "rack1-app1", "build1", "running", "build-abcde")
 
-	failures := 2
-	kk.PrependReactor("get", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
-		if failures > 0 {
-			failures--
-			return true, nil, ae.NewInternalError(fmt.Errorf("apiserver unavailable"))
-		}
-		return false, nil, nil
-	})
+			var failures atomic.Int32
+			kk.PrependReactor("get", "pods", func(ktesting.Action) (bool, runtime.Object, error) {
+				if failures.Add(-1) >= 0 {
+					return true, nil, ae.NewInternalError(fmt.Errorf("apiserver unavailable"))
+				}
+				return false, nil, nil
+			})
 
-	r, err := p.ProcessLogs("app1", "build-abcde", structs.LogsOptions{})
-	require.NoError(t, err)
-	defer r.Close()
+			r, err := open(p)
+			require.NoError(t, err)
+			defer r.Close()
 
-	require.Equal(t, "waiting for build pod...\nwaiting for build pod...\n", readProcessLogs(t, r, 8*time.Second))
+			// BuildLogs reads the pod once before it returns
+			failures.Store(2)
+
+			require.Equal(t, strings.Repeat(fmt.Sprintf("waiting for %s...\n", subject), 2), readProcessLogs(t, r, 8*time.Second))
+		})
+	}
 }

@@ -98,16 +98,11 @@ func CurrentConsoleClientWithMachine(c *stdcli.Context, machine string) (*consol
 	mList := structs.Machines{}
 
 	mstr, _ := c.SettingRead("machines")
-	if mstr == "" || json.Unmarshal([]byte(mstr), &mList) != nil {
-		mList, err = cc.Machines()
-		if err != nil {
-			return nil, err
-		}
-	}
+	_ = json.Unmarshal([]byte(mstr), &mList)
 
-	mid, err := findMachineId(mList, machine)
-	if err != nil {
-		// try to refresh the machine list from the server
+	// a bare or partial name can mean another machine since the list was saved
+	mid := fullNameMachineId(mList, machine)
+	if mid == "" {
 		mList, err = cc.Machines()
 		if err != nil {
 			return nil, err
@@ -132,28 +127,50 @@ func CurrentConsoleClientWithMachine(c *stdcli.Context, machine string) (*consol
 	return cc, nil
 }
 
-func findMachineId(mList structs.Machines, machine string) (string, error) {
-	foundMatch := false
-	mid := ""
-	for _, m := range mList {
-		orgMachine := fmt.Sprintf("%s/%s", m.OrganizationInfo["name"], m.Name)
-		if strings.Contains(orgMachine, machine) {
-			if foundMatch {
-				return "", fmt.Errorf("multiple machines match for '%s', please be more specific (e.g. <org-name>/<machine-name>)", machine)
-			}
-			mid = m.ID
-			foundMatch = true
-			if orgMachine == machine || m.Name == machine {
-				return mid, nil
-			}
+func machineFullName(m *structs.Machine) string {
+	return fmt.Sprintf("%s/%s", m.OrganizationInfo["name"], m.Name)
+}
+
+func fullNameMachineId(mList structs.Machines, machine string) string {
+	for i := range mList {
+		if machineFullName(&mList[i]) == machine {
+			return mList[i].ID
 		}
 	}
 
-	if !foundMatch {
-		return "", fmt.Errorf("no machine found matching '%s'", machine)
+	return ""
+}
+
+func findMachineId(mList structs.Machines, machine string) (string, error) {
+	if mid := fullNameMachineId(mList, machine); mid != "" {
+		return mid, nil
 	}
 
-	return mid, nil
+	var named, partial []string
+	for i := range mList {
+		m := &mList[i]
+
+		switch {
+		case m.Name == machine:
+			named = append(named, m.ID)
+		case strings.Contains(machineFullName(m), machine):
+			partial = append(partial, m.ID)
+		}
+	}
+
+	matches := named
+	if len(matches) == 0 {
+		matches = partial
+	}
+
+	switch len(matches) {
+	case 0:
+		return "", fmt.Errorf("no machine found matching '%s'", machine)
+	case 1:
+		return matches[0], nil
+	default:
+		return "", fmt.Errorf("multiple machines match for '%s', please be more specific (e.g. <org-name>/<machine-name>)", machine)
+	}
 }
 
 func (c Console) Client() (sdk.Interface, error) {
