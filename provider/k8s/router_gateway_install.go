@@ -24,6 +24,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/convox/convox/pkg/atom"
 	"github.com/convox/convox/provider/k8s/template"
 	"github.com/pkg/errors"
 	yaml "gopkg.in/yaml.v2"
@@ -678,6 +679,7 @@ func routerDefaultCertificate(now time.Time) (cert, key []byte, err error) {
 const (
 	routerGatewayProxyPods       = "app.kubernetes.io/managed-by=envoy-gateway,app.kubernetes.io/component=proxy"
 	routerGatewayControllerPods  = "control-plane=envoy-gateway,app.kubernetes.io/name=gateway-helm,app.kubernetes.io/instance=convox"
+	routerGatewayProxyBudgets    = "system=convox,service in (envoy-gateway,envoy-gateway-internal)"
 	routerGatewayControllerLease = "5b9825d2.gateway.envoyproxy.io"
 )
 
@@ -819,7 +821,8 @@ func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *router
 	case err != nil:
 		return false, errors.WithStack(err)
 	case d.Spec.Replicas == nil || *d.Spec.Replicas != 0:
-		if _, err := deployments.Patch(ctx, routerGatewayDeployment, types.MergePatchType, []byte(`{"spec":{"replicas":0}}`), am.PatchOptions{}); err != nil && !ae.IsNotFound(err) {
+		stop := []byte(`{"metadata":{"annotations":{"` + routerGatewayManifestAnnotation + `":null}},"spec":{"replicas":0}}`)
+		if _, err := deployments.Patch(ctx, routerGatewayDeployment, types.MergePatchType, stop, am.PatchOptions{}); err != nil && !ae.IsNotFound(err) {
 			return false, errors.WithStack(err)
 		}
 	}
@@ -834,6 +837,20 @@ func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *router
 		}
 	}
 
+	budgets, err := p.Cluster.PolicyV1().PodDisruptionBudgets(p.Namespace).List(ctx, am.ListOptions{LabelSelector: routerGatewayProxyBudgets})
+	if err != nil {
+		return false, errors.WithStack(err)
+	}
+
+	data, err := p.RenderTemplate(routerGatewayManifest, routerGatewayManifestParams(routerParams{}, gatewayRack{Namespace: p.Namespace, Rack: p.Name}))
+	if err != nil {
+		return false, err
+	}
+
+	docs := slices.DeleteFunc(atom.SplitDocuments(data), func(doc []byte) bool {
+		return bytes.Contains(doc, []byte("\nkind: Deployment\n"))
+	})
+
 	deletes := []func() error{}
 
 	for _, name := range routerGatewayControllerSecrets {
@@ -842,9 +859,25 @@ func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *router
 		})
 	}
 
+	for i := range budgets.Items {
+		deletes = append(deletes, func() error {
+			return p.Cluster.PolicyV1().PodDisruptionBudgets(p.Namespace).Delete(ctx, budgets.Items[i].Name, am.DeleteOptions{})
+		})
+	}
+
 	deletes = append(deletes,
 		func() error {
 			return p.Cluster.CoordinationV1().Leases(p.Namespace).Delete(ctx, routerGatewayControllerLease, am.DeleteOptions{})
+		},
+		func() error {
+			if err := st.kubectlDelete(ctx, bytes.Join(docs, []byte("---\n")), "--ignore-not-found", "--wait=false"); err != nil {
+				return routerGatewayKubectlError(err)
+			}
+			return nil
+		},
+		// a later pass retries only while the Deployment exists
+		func() error {
+			return deployments.Delete(ctx, routerGatewayDeployment, am.DeleteOptions{})
 		},
 		func() error {
 			return p.Cluster.CoreV1().ConfigMaps(p.Namespace).Delete(ctx, routerStatusConfigMap, am.DeleteOptions{})
@@ -858,19 +891,6 @@ func (p *Provider) routerGatewayDeleteController(ctx context.Context, st *router
 		if err := del(); err != nil && !ae.IsNotFound(err) {
 			return false, errors.WithStack(err)
 		}
-	}
-
-	data, err := p.RenderTemplate(routerGatewayManifest, routerGatewayManifestParams(routerParams{}, gatewayRack{Namespace: p.Namespace, Rack: p.Name}))
-	if err != nil {
-		return false, err
-	}
-
-	if err := ctx.Err(); err != nil {
-		return false, err
-	}
-
-	if err := st.kubectlDelete(ctx, data, "--ignore-not-found", "--wait=false"); err != nil {
-		return false, routerGatewayKubectlError(err)
 	}
 
 	return false, nil

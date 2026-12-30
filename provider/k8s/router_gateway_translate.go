@@ -690,17 +690,21 @@ func (b *gatewayPlanBuilder) ingress(ing *networkingv1.Ingress, hostBlocked []st
 				continue
 			}
 
+			written := path.Path
+			if written == "" {
+				written = "/"
+			}
+
 			if grpc && match != (gatewayPathMatch{Type: "PathPrefix", Value: "/"}) {
-				blocked = append(blocked, fmt.Sprintf("path %s is not supported with backend-protocol %s", match.Value, settings.Protocol))
+				if match.Type == "RegularExpression" {
+					written += " with use-regex"
+				}
+				blocked = append(blocked, fmt.Sprintf("path %s is not supported with backend-protocol %s", written, settings.Protocol))
 				continue
 			}
 
 			claim := strings.Join([]string{gw, host, match.Type, match.Value}, "\x00")
 			if owner, ok := b.paths[claim]; ok && owner != ingressKey(ing) {
-				written := path.Path
-				if written == "" {
-					written = "/"
-				}
 				warnings = append(warnings, "path "+written+" of "+host+gatewayHostServedBy+owner)
 				continue
 			}

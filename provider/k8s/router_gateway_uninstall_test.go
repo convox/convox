@@ -14,6 +14,7 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	coordinationv1 "k8s.io/api/coordination/v1"
 	corev1 "k8s.io/api/core/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	ae "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
@@ -286,19 +287,19 @@ func TestRouterGatewayUninstallOrder(t *testing.T) {
 		"delete secrets rack-ns/envoy-rate-limit",
 		"delete secrets rack-ns/envoy-oidc-hmac",
 		"delete leases rack-ns/5b9825d2.gateway.envoyproxy.io",
-		"delete configmaps rack-ns/router-status",
 		"kubectl delete",
+		"delete deployments rack-ns/envoy-gateway",
+		"delete configmaps rack-ns/router-status",
 	}, h.take())
 
 	require.Len(t, h.deleted, 1)
 	require.Equal(t, []string{"--ignore-not-found", "--wait=false"}, h.args[0])
 
 	objs := decodeManifestDocuments(t, h.deleted[0])
-	require.Len(t, objs, 17)
-	last := objs[len(objs)-1]
-	require.Equal(t, "Deployment", last.GetKind())
-	require.Equal(t, "envoy-gateway", last.GetName())
-	require.Equal(t, "rack-ns", last.GetNamespace())
+	require.Len(t, objs, 16)
+	for _, o := range objs {
+		require.NotEqual(t, "Deployment", o.GetKind(), o.GetName())
+	}
 
 	require.Equal(t, 1, h.stopped)
 	require.Nil(t, h.st.stopInformers)
@@ -371,10 +372,51 @@ func TestRouterGatewayUninstallLeaseAfterController(t *testing.T) {
 		"delete secrets rack-ns/envoy-rate-limit",
 		"delete secrets rack-ns/envoy-oidc-hmac",
 		"delete leases rack-ns/5b9825d2.gateway.envoyproxy.io",
-		"delete configmaps rack-ns/router-status",
 		"kubectl delete",
+		"delete deployments rack-ns/envoy-gateway",
+		"delete configmaps rack-ns/router-status",
 	}, h.take())
 	require.Equal(t, 1, h.stopped)
+}
+
+func TestRouterGatewayUninstallProxyBudgets(t *testing.T) {
+	budget := func(name, service string) *policyv1.PodDisruptionBudget {
+		return &policyv1.PodDisruptionBudget{ObjectMeta: am.ObjectMeta{Name: name, Namespace: "rack-ns", Labels: map[string]string{"system": "convox", "service": service}}}
+	}
+
+	h := newUninstallHarness(t, append(uninstallTestTyped(false),
+		budget("envoy-rack-ns-router-e04b8a6f", envoyProxyService(routerGatewayPublic)),
+		budget("envoy-rack-ns-router-internal-581506f6", envoyProxyService(routerGatewayInternal)),
+		budget("ingress-nginx", "ingress-nginx"),
+	))
+	h.deleteErr = errors.New("exit status 1")
+
+	_, err := h.step(uninstallTestStatus(time.Hour), false)
+	require.EqualError(t, err, "exit status 1")
+
+	list, err := h.kk.PolicyV1().PodDisruptionBudgets("rack-ns").List(context.Background(), am.ListOptions{})
+	require.NoError(t, err)
+	require.Len(t, list.Items, 1)
+	require.Equal(t, "ingress-nginx", list.Items[0].Name)
+}
+
+func TestRouterGatewayUninstallErrorLeavesNoManifestHash(t *testing.T) {
+	typed := uninstallTestTyped(false)
+	d, ok := typed[0].(*appsv1.Deployment)
+	require.True(t, ok)
+	d.Annotations = map[string]string{routerGatewayManifestAnnotation: "hash", "example.com/note": "kept"}
+
+	h := newUninstallHarness(t, typed)
+	h.deleteErr = errors.New("exit status 1")
+
+	_, err := h.step(uninstallTestStatus(time.Hour), false)
+	require.EqualError(t, err, "exit status 1")
+
+	d, err = h.kk.AppsV1().Deployments("rack-ns").Get(context.Background(), routerGatewayDeployment, am.GetOptions{})
+	require.NoError(t, err)
+	require.Equal(t, map[string]string{"example.com/note": "kept"}, d.Annotations)
+	require.NotNil(t, d.Spec.Replicas)
+	require.Zero(t, *d.Spec.Replicas)
 }
 
 func TestRouterGatewayUninstallAfterFailedInstall(t *testing.T) {

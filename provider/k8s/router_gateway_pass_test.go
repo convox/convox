@@ -1438,6 +1438,75 @@ func TestRouterGatewayPassUninstallPendingMessage(t *testing.T) {
 	require.Zero(t, h.deletes)
 }
 
+func TestRouterGatewayPassUninstallErrorRetried(t *testing.T) {
+	deployments := appsv1.SchemeGroupVersion.WithResource("deployments")
+
+	tests := []struct {
+		name    string
+		message string
+		fail    func(h *passTestHarness, failing *bool)
+	}{
+		{"kubectl delete", "envoy-gateway uninstall: serviceaccounts is forbidden", func(h *passTestHarness, failing *bool) {
+			// kubectl goes on with the other objects after an error
+			h.st.kubectlDelete = func(_ context.Context, data []byte, _ ...string) error {
+				for _, o := range decodeManifestDocuments(h.t, data) {
+					if o.GetKind() == "Deployment" {
+						require.NoError(h.t, h.kk.Tracker().Delete(deployments, o.GetNamespace(), o.GetName()))
+					}
+				}
+				if *failing {
+					return errors.New("serviceaccounts is forbidden")
+				}
+				return nil
+			}
+		}},
+		{"deployment delete", "envoy-gateway uninstall: etcd is not ready", func(h *passTestHarness, failing *bool) {
+			h.kk.PrependReactor("delete", "deployments", func(k8stesting.Action) (bool, runtime.Object, error) {
+				return *failing, nil, ae.NewServiceUnavailable("etcd is not ready")
+			})
+		}},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			h := newPassTestHarness(t,
+				rsParamsConfigMap("type", "nginx"),
+				rsServicePtr("router", routerTypeNginx),
+				passTestNginx(routerGatewayPublic, 2),
+				passTestStatus(time.Hour),
+				passTestDeployment(routerGatewayDeployment, nil, 0, 0),
+			)
+
+			before, ok := h.status()
+			require.True(t, ok)
+
+			failing := true
+			tt.fail(h, &failing)
+
+			for i := range 3 {
+				require.NoError(t, h.pass())
+
+				st, ok := h.status()
+				require.True(t, ok, "pass %d", i)
+				require.Equal(t, tt.message, st.Message, "pass %d", i)
+				require.Equal(t, before.LeftEnvoyAt, st.LeftEnvoyAt, "pass %d", i)
+
+				_, err := h.kk.Tracker().Get(deployments, "rack-system", routerGatewayDeployment)
+				require.NoError(t, err, "pass %d", i)
+			}
+
+			failing = false
+			require.NoError(t, h.pass())
+
+			_, ok = h.status()
+			require.False(t, ok)
+
+			_, err := h.kk.Tracker().Get(deployments, "rack-system", routerGatewayDeployment)
+			require.True(t, ae.IsNotFound(err), "%v", err)
+		})
+	}
+}
+
 func TestRouterGatewayPassTranslatePanic(t *testing.T) {
 	kv := []string{"type", "envoy-gateway", "migration", "auto"}
 
