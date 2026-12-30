@@ -29,6 +29,7 @@ import (
 const (
 	LETSENCRYPT_CONFIG = "letsencrypt-config"
 	ISSUER_LETSENCRYPT = "letsencrypt"
+	ISSUER_SELF_SIGNED = "self-signed"
 )
 
 func (*Provider) CertificateApply(_, _ string, _ int, _ string) error {

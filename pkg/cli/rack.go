@@ -39,7 +39,7 @@ var providerKnownParams = map[string]map[string]bool{
 var awsKnownParams = map[string]bool{
 	"access_log_retention_in_days": true, "additional_build_groups_config": true,
 	"additional_karpenter_nodepools_config": true, "additional_node_groups_config": true,
-	"api_feature_gates": true, "app_cloudwatch_disable": true, "app_rack_url_disable": true, "availability_zones": true,
+	"api_cert_issuer": true, "api_feature_gates": true, "app_cloudwatch_disable": true, "app_rack_url_disable": true, "availability_zones": true,
 	"aws_ebs_csi_driver_version": true, "build_disable_convox_resolver": true, "build_registry_scope": true,
 	"build_node_enabled": true, "build_node_minimal_role_enabled": true, "build_node_min_count": true,
 	"build_node_type": true, "buildkit_host_path_cache_enable": true,
@@ -629,6 +629,7 @@ var paramGroups = map[string]map[string]bool{
 		"SyslogFormat":      true,
 	},
 	"ingress": {
+		"api_cert_issuer":              true,
 		"cert_duration":                true,
 		"contour_cpu_request":          true,
 		"contour_memory_request":       true,
@@ -2540,6 +2541,10 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		return fmt.Errorf("param 'build_registry_scope' must be 'rack' or 'app'")
 	}
 
+	if v, has := params["api_cert_issuer"]; has && v != "letsencrypt" && v != "self-signed" {
+		return fmt.Errorf("param 'api_cert_issuer' must be 'letsencrypt' or 'self-signed'")
+	}
+
 	if v, has := params["node_capacity_type"]; has && v != "" {
 		lower := strings.ToLower(v)
 		if lower != "on_demand" && lower != "spot" && lower != "mixed" {
@@ -2933,6 +2938,29 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 
 		if len(missing) > 0 {
 			fmt.Fprintf(os.Stderr, "WARNING: build_registry_scope=app covers registry access only. To separate apps further, also set %s.\n", strings.Join(missing, " "))
+		}
+	}
+
+	certIssuer, setsCertIssuer := params["api_cert_issuer"]
+	if !setsCertIssuer {
+		certIssuer = currentParams["api_cert_issuer"]
+	}
+	if certIssuer == "self-signed" {
+		if currentParams["api_cert_issuer"] != "self-signed" {
+			fmt.Fprintf(os.Stderr, "WARNING: clients that check the rack API certificate refuse one from the rack's own CA. That includes builds and deploys with --external, and, on a rack you log in to directly, the Python SDK and kubectl with the rack's kubeconfig. Other convox commands and the Console do not check it.\n")
+		}
+
+		certDuration, setsCertDuration := params["cert_duration"]
+		if !setsCertDuration {
+			certDuration = currentParams["cert_duration"]
+		}
+		migration := params["router_migration"]
+		if migration == "" {
+			migration = currentParams["router_migration"]
+		}
+		nginx := effectiveRouterType != "envoy-gateway" || migration != "complete"
+		if d, err := time.ParseDuration(certDuration); err == nil && d < 720*time.Hour && nginx && (setsCertIssuer || setsCertDuration) {
+			fmt.Fprintf(os.Stderr, "WARNING: a cert_duration under 720h with api_cert_issuer=self-signed renews the rack API certificate less than 10 days before it expires, and nginx logs an expiry line on every configuration sync in that time. Set cert_duration to 720h or more.\n")
 		}
 	}
 

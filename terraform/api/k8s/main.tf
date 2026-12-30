@@ -670,7 +670,7 @@ resource "kubectl_manifest" "api_certificate" {
           system: convox
           type: letsencrypt-certificate
       issuerRef:
-        name: letsencrypt
+        name: ${var.api_cert_issuer}
         kind: ClusterIssuer
         group: cert-manager.io
       usages:
