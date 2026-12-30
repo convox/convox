@@ -2,26 +2,27 @@ package aws
 
 import (
 	"context"
-	"strings"
 
-	"github.com/convox/convox/pkg/common"
 	"github.com/pkg/errors"
+	ac "k8s.io/api/core/v1"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func (p *Provider) Heartbeat() (map[string]interface{}, error) {
-	data, err := common.Get("http://169.254.169.254/latest/meta-data/instance-type")
+	ns, err := p.Cluster.CoreV1().Nodes().List(context.TODO(), am.ListOptions{})
 	if err != nil {
-		return nil, err
+		return nil, errors.WithStack(err)
 	}
 
-	onDemandCnt, spotCnt, err := p.getInstanceTypeWiseCnt()
-	if err != nil {
-		return nil, err
+	instanceType := ""
+	if len(ns.Items) > 0 {
+		instanceType = ns.Items[0].Labels[ac.LabelInstanceTypeStable]
 	}
+
+	onDemandCnt, spotCnt := getInstanceTypeWiseCnt(ns.Items)
 
 	hs := map[string]interface{}{
-		"instance_type":            strings.TrimSpace(string(data)),
+		"instance_type":            instanceType,
 		"region":                   p.Region,
 		"on_demand_instance_count": onDemandCnt,
 		"spot_instance_count":      spotCnt,
@@ -30,22 +31,17 @@ func (p *Provider) Heartbeat() (map[string]interface{}, error) {
 	return hs, nil
 }
 
-func (p *Provider) getInstanceTypeWiseCnt() (int, int, error) {
-	ns, err := p.Cluster.CoreV1().Nodes().List(context.TODO(), am.ListOptions{})
-	if err != nil {
-		return 0, 0, errors.WithStack(err)
-	}
-
+func getInstanceTypeWiseCnt(nodes []ac.Node) (int, int) {
 	spotCnt := 0
 	onDemandCnt := 0
 
-	for i := range ns.Items {
-		switch ns.Items[i].Annotations["eks.amazonaws.com/capacityType"] {
+	for i := range nodes {
+		switch nodes[i].Annotations["eks.amazonaws.com/capacityType"] {
 		case "ON_DEMAND":
 			onDemandCnt++
 		case "SPOT":
 			spotCnt++
 		}
 	}
-	return onDemandCnt, spotCnt, nil
+	return onDemandCnt, spotCnt
 }

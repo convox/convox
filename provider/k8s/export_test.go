@@ -24,6 +24,8 @@ import (
 // command-runner; production code paths must NOT touch this hook.
 var SkopeoExecForTest = &skopeoExec
 
+var SkopeoForTest = (*Provider).skopeo
+
 var BuildKeepaliveForTest = &buildKeepalive
 
 var WithKeepaliveForTest = withKeepalive

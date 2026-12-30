@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
@@ -473,7 +472,7 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 			from := fmt.Sprintf("docker://%s:%s.%s", repo, service, build.Id)
 			to := fmt.Sprintf("oci-archive:%s/%s.%s.tar", tmp, service, build.Id)
 
-			if out, err := skopeoExec(ctx, "--tmpdir", tmp, "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to); err != nil {
+			if out, err := p.skopeo(ctx, repo, "--tmpdir", tmp, "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to); err != nil {
 				return errors.Errorf("failed to export image for service %s - %s\n%s", service, err, out)
 			}
 		}
@@ -547,11 +546,6 @@ func (p *Provider) BuildGet(app, id string) (*structs.Build, error) {
 	}
 
 	return b, nil
-}
-
-// skopeoExec wraps the skopeo binary; overridden in tests.
-var skopeoExec = func(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "skopeo", args...).CombinedOutput()
 }
 
 // buildKeepalive stays under the 55s Console waits for a response to start.
@@ -900,7 +894,7 @@ func (p *Provider) buildImportImageRun(app string, b *structs.Build, m *manifest
 		args = append(args, "--", fmt.Sprintf("docker://%s", src), fmt.Sprintf("docker://%s", dst))
 
 		ctx, cancel := context.WithTimeout(context.Background(), skopeoCopyTimeout)
-		out, runErr := skopeoExec(ctx, args...)
+		out, runErr := p.skopeo(ctx, repo, args...)
 		cancel()
 		if runErr != nil {
 			return fmt.Errorf("image relay failed for service %s: %s (output: %s)", svc.Name, runErr, strings.TrimSpace(string(out)))
@@ -1029,7 +1023,7 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 		for svc, img := range imgBySvc {
 			dst := fmt.Sprintf("%s:%s.%s", repo, svc, target.Id)
 
-			out, err := skopeoExec(ctx, "--tmpdir", tmp, "copy", "--all", "--dest-creds", fmt.Sprintf("%s:%s", user, pass), fmt.Sprintf("oci-archive:%s", img), fmt.Sprintf("docker://%s", dst))
+			out, err := p.skopeo(ctx, repo, "--tmpdir", tmp, "copy", "--all", "--dest-creds", fmt.Sprintf("%s:%s", user, pass), fmt.Sprintf("oci-archive:%s", img), fmt.Sprintf("docker://%s", dst))
 			if err != nil {
 				return errors.Errorf("failed to push image - %s\n%s", err, out)
 			}

@@ -82,7 +82,7 @@ func setupAppAndBuild(t *testing.T, p *k8s.Provider, build string) {
 func withSkopeoStub(t *testing.T) func() {
 	t.Helper()
 	orig := *k8s.SkopeoExecForTest
-	*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+	*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		return []byte("ok"), nil
 	}
 	return func() { *k8s.SkopeoExecForTest = orig }
@@ -211,7 +211,7 @@ func TestBuildImportImage_NoContext_BothEventsUnknown(t *testing.T) {
 func TestBuildImportImage_PanicInRun_DoneStillCarriesActor(t *testing.T) {
 	orig := *k8s.SkopeoExecForTest
 	defer func() { *k8s.SkopeoExecForTest = orig }()
-	*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+	*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 		// Panic synthesizes a goroutine crash inside buildImportImageRun's exec
 		// path; the deferred recover() in BuildImportImage's goroutine MUST
 		// still emit :done with the captured actor.
