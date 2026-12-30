@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os/exec"
 	"runtime"
+	"strings"
 
 	"github.com/convox/convox/sdk"
 	"github.com/convox/stdcli"
@@ -20,7 +22,9 @@ func init() {
 }
 
 func Update(_ sdk.Interface, c *stdcli.Context) error {
-	binary, err := releaseBinary()
+	arch := hostArch()
+
+	binary, err := releaseBinary(runtime.GOOS, arch)
 	if err != nil {
 		return err
 	}
@@ -36,7 +40,7 @@ func Update(_ sdk.Interface, c *stdcli.Context) error {
 		version = v
 	}
 
-	if version == current {
+	if version == current && arch == runtime.GOARCH {
 		c.Writef("No update to be performed\n")
 		return nil
 	}
@@ -63,15 +67,32 @@ func Update(_ sdk.Interface, c *stdcli.Context) error {
 	return c.OK()
 }
 
-func releaseBinary() (string, error) {
-	switch runtime.GOOS {
-	case "darwin":
-		return "convox-macos", nil
-	case "linux":
-		return "convox-linux", nil
-	default:
-		return "", fmt.Errorf("unknown platform: %s", runtime.GOOS)
+func releaseBinary(goos, goarch string) (string, error) {
+	suffix := ""
+	if goarch == "arm64" {
+		suffix = "-arm64"
 	}
+
+	switch goos {
+	case "darwin":
+		return "convox-macos" + suffix, nil
+	case "linux":
+		return "convox-linux" + suffix, nil
+	default:
+		return "", fmt.Errorf("unknown platform: %s", goos)
+	}
+}
+
+// hostArch differs from runtime.GOARCH when an Intel binary runs under Rosetta.
+func hostArch() string {
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "amd64" {
+		out, err := exec.Command("/usr/sbin/sysctl", "-n", "sysctl.proc_translated").Output()
+		if err == nil && strings.TrimSpace(string(out)) == "1" {
+			return "arm64"
+		}
+	}
+
+	return runtime.GOARCH
 }
 
 func latestRelease() (string, error) {

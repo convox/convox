@@ -1018,12 +1018,15 @@ func RackMv(_ sdk.Interface, c *stdcli.Context) error {
 		return fmt.Errorf("rack %s was created but %s could not be removed: %w", to, from, err)
 	}
 
-	if movedToConsole {
-		ci := c.Info()
-		ci.Add("Attention!", "Login in the console and attach a runtime integration to the rack")
+	if err := c.OK(); err != nil {
+		return err
 	}
 
-	return c.OK()
+	if movedToConsole {
+		return c.Writef("Log in to the Console and attach a runtime integration to the rack\n")
+	}
+
+	return nil
 }
 
 func RackParams(_ sdk.Interface, c *stdcli.Context) error {

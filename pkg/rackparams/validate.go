@@ -242,7 +242,7 @@ func (c *checker) validate(params map[string]string, provider string, currentPar
 	if params["router_type"] != "" && params["router_type"] != currentRouterType && (params["router_type"] == "contour" || RouterType(currentParams["router_type"]) == "contour") {
 		c.warn([]string{"router_type"}, "Changing router_type requires redeploying all apps.\nApps will lose connectivity until their next deployment.")
 		if params["router_type"] == "contour" {
-			c.warn([]string{"router_type"}, "Router access logs will use Envoy default format. The access_log_retention_in_days param will not apply until a follow-up fluentd update.")
+			c.warn([]string{"router_type"}, "Router access logs will use Envoy default format.")
 		}
 	}
 

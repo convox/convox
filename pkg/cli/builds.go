@@ -96,7 +96,7 @@ func init() {
 		Flags: []stdcli.Flag{
 			flagRack,
 			flagApp,
-			stdcli.StringFlag("file", "f", "import from file"),
+			stdcli.StringFlag("file", "f", "export to file"),
 		},
 		Usage:    "<build>",
 		Validate: stdcli.Args(1),

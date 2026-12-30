@@ -40,7 +40,7 @@ current:
 set: router_type=contour
 WARNING: Changing router_type requires redeploying all apps.
 Apps will lose connectivity until their next deployment.
-WARNING: Router access logs will use Envoy default format. The access_log_retention_in_days param will not apply until a follow-up fluentd update.
+WARNING: Router access logs will use Envoy default format.
 stored: router_type=contour
 
 # aws
