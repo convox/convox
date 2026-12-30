@@ -30,6 +30,7 @@ type routerStatus struct {
 	Gateways    map[string]routerStatusGateway `json:"gateways,omitempty"`
 	Blocked     []string                       `json:"blocked,omitempty"`
 	Warnings    []string                       `json:"warnings,omitempty"`
+	Notes       []string                       `json:"notes,omitempty"`
 }
 
 type routerStatusGateway struct {
@@ -163,6 +164,7 @@ func buildSystemRouter(params routerParams, svcs []corev1.Service, st routerStat
 		Type:     routerTypeNginx,
 		Blocked:  st.Blocked,
 		Warnings: st.Warnings,
+		Notes:    st.Notes,
 		Message:  st.Message,
 	}
 

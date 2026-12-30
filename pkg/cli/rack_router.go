@@ -140,6 +140,9 @@ func routerStatusLines(r *structs.SystemRouter) string {
 	for _, w := range r.Warnings {
 		items = append(items, "warning: "+w)
 	}
+	for _, n := range r.Notes {
+		items = append(items, "note: "+n)
+	}
 
 	if len(items) > routerStatusMax {
 		lines = append(lines, items[:routerStatusMax]...)
