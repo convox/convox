@@ -41,6 +41,12 @@ func imdsBlockNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
 	}
 }
 
+func apiImdsBlockNetworkPolicy(namespace string) *networkingv1.NetworkPolicy {
+	np := imdsBlockNetworkPolicy(namespace)
+	np.Spec.PodSelector = am.LabelSelector{MatchLabels: map[string]string{"system": "convox", "service": "api"}}
+	return np
+}
+
 func buildImdsBlockNetworkPolicy(namespace, rack string) *networkingv1.NetworkPolicy {
 	np := imdsBlockNetworkPolicy(namespace)
 	np.Name = buildImdsBlockPolicyName
@@ -54,6 +60,10 @@ func (p *Provider) reconcilePodImdsBlock(ctx context.Context) error {
 		if err := p.removeBuildImdsBlockPolicies(ctx); err != nil {
 			fmt.Printf("ns=pod_imds_block at=warn kind=reconcile_build rack=%s err=%q\n", p.Name, err)
 		}
+	}
+
+	if err := p.reconcileApiImdsBlock(ctx); err != nil {
+		fmt.Printf("ns=pod_imds_block at=warn kind=reconcile_api rack=%s err=%q\n", p.Name, err)
 	}
 
 	nss, err := p.ListNamespacesFromInformer(fmt.Sprintf("system=convox,rack=%s,type=app", p.Name))
@@ -77,6 +87,15 @@ func (p *Provider) reconcilePodImdsBlock(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (p *Provider) reconcileApiImdsBlock(ctx context.Context) error {
+	if !p.PodImdsBlockEnabled {
+		return p.removeImdsBlockPolicy(ctx, p.Namespace)
+	}
+
+	_, err := p.ensureNetworkPolicy(ctx, apiImdsBlockNetworkPolicy(p.Namespace))
+	return err
 }
 
 // imdsBlockPolicyFor leaves sandbox pods to the sandbox egress policy, which denies 169.254.0.0/16 too.
