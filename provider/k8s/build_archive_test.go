@@ -28,7 +28,7 @@ func testBuildExport(t *testing.T, stub func(dst string) ([]byte, error), fn fun
 	t.Cleanup(func() { *k8s.SkopeoExecForTest = orig })
 
 	var calls [][]string
-	*k8s.SkopeoExecForTest = func(_ context.Context, args ...string) ([]byte, error) {
+	*k8s.SkopeoExecForTest = func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		calls = append(calls, append([]string(nil), args...))
 		return stub(strings.TrimPrefix(args[len(args)-1], "oci-archive:"))
 	}

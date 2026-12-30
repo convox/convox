@@ -24,6 +24,9 @@ var errNonRoutable = fmt.Errorf("URL resolves to a non-routable address; for an 
 // ErrLocalAddress is the error DenyLocal refuses an address with.
 var ErrLocalAddress = errors.New("local address not allowed")
 
+// ErrBlockedAddress is the error DenyBlocked refuses an address with.
+var ErrBlockedAddress = errors.New("private or local address not allowed")
+
 func mustCIDR(s string) *net.IPNet {
 	_, n, err := net.ParseCIDR(s)
 	if err != nil {
@@ -64,6 +67,20 @@ func DenyLocal(_, address string, _ syscall.RawConn) error {
 	ip := net.IP(ap.Addr().AsSlice())
 	if IsLocalIP(ip) && !latticeBlock.Contains(ip) {
 		return ErrLocalAddress
+	}
+
+	return nil
+}
+
+// DenyBlocked is a net.Dialer Control function that refuses to connect to the addresses of IsBlockedIP.
+func DenyBlocked(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+
+	if IsBlockedIP(net.IP(ap.Addr().AsSlice())) {
+		return ErrBlockedAddress
 	}
 
 	return nil

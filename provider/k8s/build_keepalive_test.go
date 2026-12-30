@@ -240,7 +240,7 @@ func TestBuildExportClientGone(t *testing.T) {
 			}
 
 			var calls [][]string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				calls = append(calls, args)
 				return clientGone(ctx, t, w, gone)
 			}
@@ -259,7 +259,7 @@ type importStream struct {
 	*streamRecorder
 }
 
-func testBuildImport(t *testing.T, stub func(ctx context.Context, args ...string) ([]byte, error), fn func(*k8s.Provider, *bytes.Buffer)) {
+func testBuildImport(t *testing.T, stub func(ctx context.Context, _ string, args ...string) ([]byte, error), fn func(*k8s.Provider, *bytes.Buffer)) {
 	orig := *k8s.SkopeoExecForTest
 	t.Cleanup(func() { *k8s.SkopeoExecForTest = orig })
 	*k8s.SkopeoExecForTest = stub
@@ -297,7 +297,7 @@ func TestBuildImportKeepalive(t *testing.T) {
 
 	var data *bytes.Buffer
 	var calls [][]string
-	testBuildImport(t, func(_ context.Context, args ...string) ([]byte, error) {
+	testBuildImport(t, func(_ context.Context, _ string, args ...string) ([]byte, error) {
 		calls = append(calls, args)
 		if len(calls) > 1 {
 			return nil, nil
@@ -337,7 +337,7 @@ func TestBuildImportKeepalive(t *testing.T) {
 func TestBuildImportFast(t *testing.T) {
 	w := newStreamRecorder()
 
-	testBuildImport(t, func(context.Context, ...string) ([]byte, error) {
+	testBuildImport(t, func(context.Context, string, ...string) ([]byte, error) {
 		return nil, nil
 	}, func(p *k8s.Provider, buf *bytes.Buffer) {
 		_, err := p.BuildImport("app1", importStream{buf, w})
@@ -363,7 +363,7 @@ func TestBuildImportClientGone(t *testing.T) {
 		}
 
 		var calls [][]string
-		testBuildImport(t, func(ctx context.Context, args ...string) ([]byte, error) {
+		testBuildImport(t, func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 			calls = append(calls, args)
 			return clientGone(ctx, t, w, gone)
 		}, func(p *k8s.Provider, buf *bytes.Buffer) {
