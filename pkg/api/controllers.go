@@ -1472,6 +1472,10 @@ func (s *Server) ProcessRun(c *stdapi.Context) error {
 		return err
 	}
 
+	if err := checkMachineRun(c); err != nil {
+		return err
+	}
+
 	v, err := s.provider(c).WithContext(contextFrom(c)).ProcessRun(app, service, opts)
 	if err != nil {
 		return err

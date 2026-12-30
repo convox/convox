@@ -1616,6 +1616,10 @@ func (p *Provider) releaseTemplateServices(a *structs.App, e structs.Environment
 			params["DisableDnsSearches"] = true
 		}
 
+		if options.GetFeatureGates()[options.FeatureGateAppLimitRequired] {
+			params["AppLimitRequired"] = true
+		}
+
 		data, err := p.RenderTemplate("app/service", params)
 		if err != nil {
 			return nil, errors.WithStack(err)

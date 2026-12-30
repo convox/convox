@@ -273,6 +273,15 @@ spec:
           - {{ safe . }}
         {{ end }}
         {{ end }}
+        {{ if $.AppLimitRequired }}
+        resources:
+          limits:
+            cpu: "{{.Service.Scale.Limit.Cpu}}m"
+            memory: "{{.Service.Scale.Limit.Memory}}Mi"
+          requests:
+            cpu: "{{.Service.Scale.Cpu}}m"
+            memory: "{{.Service.Scale.Memory}}Mi"
+        {{ end }}
         env:
         - name: INIT_CONTAINER
           value: "true"

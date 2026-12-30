@@ -230,7 +230,7 @@ func TestSandboxEgressPolicy(t *testing.T) {
 	assert.Equal(t, int32(53), dns.Ports[0].Port.IntVal)
 
 	resolver := np.Spec.Egress[1]
-	require.Len(t, resolver.To, 1)
+	require.Len(t, resolver.To, 2)
 	assert.Equal(t, map[string]string{"system": "convox", "service": "resolver"}, resolver.To[0].PodSelector.MatchLabels)
 	assert.Equal(t, map[string]string{"kubernetes.io/metadata.name": "rack1-system"}, resolver.To[0].NamespaceSelector.MatchLabels)
 	require.Len(t, resolver.Ports, 1)

@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/convox/convox/pkg/options"
@@ -41,6 +42,38 @@ func requestTID(c *stdapi.Context) string {
 		return ""
 	}
 	return c.Header("Convox-TID")
+}
+
+var machineRunDeniedHeaders = []string{
+	"Ephemeral-Storage",
+	"Network-Egress",
+	"Run-Tolerations",
+	"Runtime-Class",
+	"System-Critical",
+	"Volume-Claims",
+	"Volumes",
+}
+
+// checkMachineRun refuses run options that are not available to a request with
+// X-Convox-MID, which the Console adds for a machine.
+func checkMachineRun(c *stdapi.Context) error {
+	if c.Header("X-Convox-MID") == "" {
+		return nil
+	}
+
+	for _, h := range machineRunDeniedHeaders {
+		if c.Header(h) != "" {
+			return structs.ErrBadRequest("%s is not available on this rack", h)
+		}
+	}
+
+	for _, kv := range strings.Split(c.Header("Run-Labels"), ",") {
+		if strings.HasPrefix(strings.TrimSpace(kv), structs.SandboxLabel) {
+			return structs.ErrBadRequest("sandboxes on this rack are created through the Console")
+		}
+	}
+
+	return nil
 }
 
 func contextFrom(c *stdapi.Context) context.Context {
