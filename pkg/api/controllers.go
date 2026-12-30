@@ -22,6 +22,7 @@ import (
 	"github.com/convox/convox/pkg/manifest"
 	"github.com/convox/convox/pkg/options"
 	"github.com/convox/convox/pkg/structs"
+	"github.com/convox/convox/pkg/validator"
 	"github.com/convox/stdapi"
 	"github.com/convox/stdsdk"
 )
@@ -1577,7 +1578,7 @@ func isSafeProxyTarget(host string) bool {
 		return false
 	}
 	if ip := net.ParseIP(clean); ip != nil {
-		if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		if validator.IsLocalIP(ip) {
 			return false
 		}
 		if ip.To4() == nil {
@@ -1667,6 +1668,17 @@ func (s *Server) proxyTargetPermitted(c *stdapi.Context, host string) bool {
 	return proxyTargetAllowedForTenant(host, prefix, internalProxySuffixes())
 }
 
+var proxyServiceTransport = &http.Transport{
+	DialContext: (&net.Dialer{
+		Timeout:   30 * time.Second,
+		KeepAlive: 30 * time.Second,
+		Control:   validator.DenyLocal,
+	}).DialContext,
+	MaxIdleConns:          100,
+	IdleConnTimeout:       90 * time.Second,
+	ExpectContinueTimeout: time.Second,
+}
+
 func (s *Server) ProxyHttpService(c *stdapi.Context) error {
 	if !CanWrite(c) {
 		return stdapi.Errorf(http.StatusForbidden, "proxy requires write access")
@@ -1694,6 +1706,7 @@ func (s *Server) ProxyHttpService(c *stdapi.Context) error {
 	}
 
 	rp := httputil.NewSingleHostReverseProxy(u)
+	rp.Transport = proxyServiceTransport
 
 	req := c.Request()
 
