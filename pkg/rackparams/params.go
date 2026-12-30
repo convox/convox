@@ -12,7 +12,7 @@ var providerKnownParams = map[string]map[string]bool{
 var awsKnownParams = map[string]bool{
 	"access_log_retention_in_days": true, "additional_build_groups_config": true,
 	"additional_karpenter_nodepools_config": true, "additional_node_groups_config": true,
-	"api_feature_gates": true, "app_cloudwatch_disable": true, "app_rack_url_disable": true, "availability_zones": true,
+	"api_cert_issuer": true, "api_feature_gates": true, "app_cloudwatch_disable": true, "app_rack_url_disable": true, "availability_zones": true,
 	"aws_ebs_csi_driver_version": true, "build_disable_convox_resolver": true, "build_registry_scope": true,
 	"build_node_enabled": true, "build_node_minimal_role_enabled": true, "build_node_min_count": true,
 	"build_node_type": true, "buildkit_host_path_cache_enable": true,

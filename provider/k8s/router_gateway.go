@@ -1093,7 +1093,11 @@ func (p *Provider) routerGatewayCount(st *routerGatewayState, tr *routerGatewayT
 		}
 		for _, line := range warnings {
 			if r.Namespace == p.Namespace && strings.HasPrefix(line, "certificate api-certificate ") {
-				tr.notes = append(tr.notes, "rack API "+line+". The convox CLI and the Console do not check it, except for builds with --external")
+				note := "rack API " + line + ". The convox CLI and the Console do not check it, except for builds with --external"
+				if p.Provider == "aws" && p.APICertIssuer != ISSUER_SELF_SIGNED && strings.Contains(line, " is still not issued, ") {
+					note += ". If Let's Encrypt cannot reach port 80 of this rack, set api_cert_issuer=self-signed"
+				}
+				tr.notes = append(tr.notes, note)
 				continue
 			}
 			tr.warnings = append(tr.warnings, prefix+routerShortOwner(line, p.Name))

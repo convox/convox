@@ -7,6 +7,7 @@ locals {
     additional_build_groups_config            = var.additional_build_groups_config
     additional_karpenter_nodepools_config     = var.additional_karpenter_nodepools_config
     additional_node_groups_config             = var.additional_node_groups_config
+    api_cert_issuer                           = var.api_cert_issuer
     api_feature_gates                         = var.api_feature_gates
     app_cloudwatch_disable                    = var.app_cloudwatch_disable
     app_rack_url_disable                      = var.app_rack_url_disable
@@ -191,6 +192,7 @@ locals {
     additional_build_groups_config            = ""
     additional_karpenter_nodepools_config     = ""
     additional_node_groups_config             = ""
+    api_cert_issuer                           = "letsencrypt"
     api_feature_gates                         = ""
     app_cloudwatch_disable                    = "false"
     app_rack_url_disable                      = "false"

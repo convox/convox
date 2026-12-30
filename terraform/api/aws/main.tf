@@ -2,6 +2,8 @@ data "aws_caller_identity" "current" {}
 data "aws_region" "current" {}
 
 locals {
+  api_cert_issuer = var.api_cert_issuer == "self-signed" ? "self-signed" : "letsencrypt"
+
   tags = {
     System = "convox"
     Rack   = var.name
@@ -32,6 +34,7 @@ module "k8s" {
   cost_tracking_history_days      = var.cost_tracking_history_days
   seccomp_default_enabled         = var.seccomp_default_enabled
   router_type                     = var.router_type
+  api_cert_issuer                 = local.api_cert_issuer
   cert_duration                   = var.cert_duration
   cluster_helm_ids                = var.cluster_helm_ids
   karpenter_enabled               = var.karpenter_enabled
@@ -46,7 +49,7 @@ module "k8s" {
   webhook_signing_key             = var.webhook_signing_key
 
   annotations = {
-    "cert-manager.io/cluster-issuer" = "letsencrypt"
+    "cert-manager.io/cluster-issuer" = local.api_cert_issuer
     "cert-manager.io/duration"       = var.cert_duration
     "eks.amazonaws.com/role-arn"     = aws_iam_role.api.arn
     "iam.amazonaws.com/role"         = aws_iam_role.api.arn
@@ -97,6 +100,7 @@ module "k8s" {
     POD_SECURITY_STANDARD                     = var.pod_security_standard
     POD_SECURITY_MODE                         = var.pod_security_mode
     CONTOUR_INTERNAL_TLS                      = var.contour_internal_tls
+    API_CERT_ISSUER                           = local.api_cert_issuer
     ROUTER_USER_SNIPPETS_DISABLE              = var.router_user_snippets_disable
   }
 }

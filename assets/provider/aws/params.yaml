@@ -246,6 +246,15 @@ Groups:
         valueFormat: duration
         impact: api
         since: "3.10.2"
+      - name: api_cert_issuer
+        default: letsencrypt
+        type: string
+        description: "Sets who issues the certificate of the rack API hostname. &l &b letsencrypt &b needs port 80 of the rack to be reachable from the internet. &l &l &b self-signed &b uses the rack's own certificate authority, for racks that Let's Encrypt cannot reach. External builds check this certificate and refuse a self-signed one. &l"
+        allowedValues:
+              - letsencrypt
+              - self-signed
+        impact: api
+        since: "3.26.4"
       - name: convox_domain_tls_cert_disable
         default: "false"
         type: boolean

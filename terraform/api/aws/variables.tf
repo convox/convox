@@ -1,3 +1,8 @@
+variable "api_cert_issuer" {
+  type    = string
+  default = "letsencrypt"
+}
+
 variable "api_feature_gates" {
   type    = string
   default = ""

@@ -382,6 +382,7 @@ module "rack" {
   router_user_snippets_disable              = var.router_user_snippets_disable
   pod_security_standard                     = var.pod_security_standard
   pod_security_mode                         = var.pod_security_mode
+  api_cert_issuer                           = var.api_cert_issuer
   cert_duration                             = var.cert_duration
   contour_cpu_request                       = var.contour_cpu_request
   contour_memory_request                    = var.contour_memory_request

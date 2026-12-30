@@ -370,6 +370,7 @@ var paramGroups = map[string]map[string]bool{
 		"SyslogFormat":      true,
 	},
 	"ingress": {
+		"api_cert_issuer":              true,
 		"cert_duration":                true,
 		"contour_cpu_request":          true,
 		"contour_memory_request":       true,
@@ -867,7 +868,7 @@ func RackInstall(_ sdk.Interface, c *stdcli.Context) error {
 	}
 
 	if runtime != "" {
-		c.Writef("Convox Rack installation initiated. Check the progress on the Console Racks page if desired. \n")
+		_ = c.Writef("Convox Rack installation initiated. Check the progress on the Console Racks page if desired. \n")
 	}
 
 	if _, err := rack.Current(c); err != nil {

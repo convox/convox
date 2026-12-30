@@ -142,7 +142,7 @@ func TestRouterGatewayAPICertificateNote(t *testing.T) {
 		unissuedTestIngress("rack-system", "registry", "registry.rack.test", "/", "registry-certificate"),
 	)...)
 
-	note := []string{"rack API certificate api-certificate for api.rack.test is still not issued, requested 2026-12-17" + suffix}
+	note := []string{"rack API certificate api-certificate for api.rack.test is still not issued, requested 2026-12-17" + suffix + ". If Let's Encrypt cannot reach port 80 of this rack, set api_cert_issuer=self-signed"}
 	warnings := []string{
 		"myapp/web: certificate api-certificate for web.example.com does not exist yet: served with the default certificate",
 		"system/registry: certificate registry-certificate for registry.rack.test does not exist yet: served with the default certificate",
@@ -163,6 +163,13 @@ func TestRouterGatewayAPICertificateNote(t *testing.T) {
 	sr, err := h.p.systemRouter()
 	require.NoError(t, err)
 	require.Equal(t, note, sr.Notes)
+
+	h.p.APICertIssuer = ISSUER_SELF_SIGNED
+	require.NoError(t, h.pass())
+	st, _ := h.status()
+	require.Equal(t, []string{"rack API certificate api-certificate for api.rack.test is still not issued, requested 2026-12-17" + suffix}, st.Notes)
+	h.p.APICertIssuer = ""
+	require.NoError(t, h.pass())
 
 	t.Run("cache not synced", func(t *testing.T) {
 		wait, synced := routerGatewaySyncWait, h.st.synced

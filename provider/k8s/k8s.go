@@ -118,6 +118,7 @@ type Provider struct {
 	PodSecurityStandard                 string
 	PodSecurityMode                     string
 	ContourInternalTLS                  bool
+	APICertIssuer                       string
 	Socket                              string
 	Storage                             string
 	SubnetIDs                           string
@@ -278,6 +279,7 @@ func FromEnv() (*Provider, error) {
 		PodSecurityStandard:              os.Getenv("POD_SECURITY_STANDARD"),
 		PodSecurityMode:                  common.CoalesceString(os.Getenv("POD_SECURITY_MODE"), "warn"),
 		ContourInternalTLS:               os.Getenv("CONTOUR_INTERNAL_TLS") == "true",
+		APICertIssuer:                    os.Getenv("API_CERT_ISSUER"),
 		Socket:                           common.CoalesceString(os.Getenv("SOCKET"), "/var/run/docker.sock"),
 		Storage:                          common.CoalesceString(os.Getenv("STORAGE"), "/var/storage"),
 		SubnetIDs:                        os.Getenv("SUBNET_IDS"),

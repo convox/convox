@@ -160,6 +160,10 @@ func (c *checker) validate(params map[string]string, provider string, currentPar
 		return invalid("build_registry_scope", "param 'build_registry_scope' must be 'rack' or 'app'")
 	}
 
+	if v, has := params["api_cert_issuer"]; has && v != "letsencrypt" && v != "self-signed" {
+		return invalid("api_cert_issuer", "param 'api_cert_issuer' must be 'letsencrypt' or 'self-signed'")
+	}
+
 	if v, has := params["node_capacity_type"]; has && v != "" {
 		lower := strings.ToLower(v)
 		if lower != "on_demand" && lower != "spot" && lower != "mixed" {
@@ -561,6 +565,29 @@ func (c *checker) validate(params map[string]string, provider string, currentPar
 
 		if len(missing) > 0 {
 			c.warn(append(related, "build_registry_scope", "pod_security_standard", "pod_security_mode"), "build_registry_scope=app covers registry access only. To separate apps further, also set %s.", strings.Join(missing, " "))
+		}
+	}
+
+	certIssuer, setsCertIssuer := params["api_cert_issuer"]
+	if !setsCertIssuer {
+		certIssuer = currentParams["api_cert_issuer"]
+	}
+	if certIssuer == "self-signed" {
+		if currentParams["api_cert_issuer"] != "self-signed" {
+			c.warn([]string{"api_cert_issuer"}, "clients that check the rack API certificate refuse one from the rack's own CA. That includes builds and deploys with --external, and, on a rack you log in to directly, the Python SDK and kubectl with the rack's kubeconfig. Other convox commands and the Console do not check it.")
+		}
+
+		certDuration, setsCertDuration := params["cert_duration"]
+		if !setsCertDuration {
+			certDuration = currentParams["cert_duration"]
+		}
+		migration := params["router_migration"]
+		if migration == "" {
+			migration = currentParams["router_migration"]
+		}
+		nginx := effectiveRouterType != "envoy-gateway" || migration != "complete"
+		if d, err := time.ParseDuration(certDuration); err == nil && d < 720*time.Hour && nginx && (setsCertIssuer || setsCertDuration) {
+			c.warn([]string{"api_cert_issuer", "cert_duration", "router_type", "router_migration"}, "a cert_duration under 720h with api_cert_issuer=self-signed renews the rack API certificate less than 10 days before it expires, and nginx logs an expiry line on every configuration sync in that time. Set cert_duration to 720h or more.")
 		}
 	}
 
