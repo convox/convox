@@ -2620,7 +2620,7 @@ func validateAndMutateParams(params map[string]string, provider string, currentP
 		fmt.Fprintf(os.Stderr, "WARNING: Changing router_type requires redeploying all apps.\n")
 		fmt.Fprintf(os.Stderr, "Apps will lose connectivity until their next deployment.\n")
 		if params["router_type"] == "contour" {
-			fmt.Fprintf(os.Stderr, "WARNING: Router access logs will use Envoy default format. The access_log_retention_in_days param will not apply until a follow-up fluentd update.\n")
+			fmt.Fprintf(os.Stderr, "WARNING: Router access logs will use Envoy default format.\n")
 		}
 	}
 
@@ -3924,12 +3924,15 @@ func RackMv(_ sdk.Interface, c *stdcli.Context) error {
 		return fmt.Errorf("rack %s was created but %s could not be removed: %w", to, from, err)
 	}
 
-	if movedToConsole {
-		ci := c.Info()
-		ci.Add("Attention!", "Login in the console and attach a runtime integration to the rack")
+	if err := c.OK(); err != nil {
+		return err
 	}
 
-	return c.OK()
+	if movedToConsole {
+		return c.Writef("Log in to the Console and attach a runtime integration to the rack\n")
+	}
+
+	return nil
 }
 
 func RackParams(_ sdk.Interface, c *stdcli.Context) error {
