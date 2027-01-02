@@ -4,7 +4,6 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"net/url"
 	"strings"
 	"time"
 
@@ -41,17 +40,7 @@ func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadC
 	case "running":
 		return p.ProcessLogs(app, b.Process, opts)
 	default:
-		u, err := url.Parse(b.Logs)
-		if err != nil {
-			return nil, err
-		}
-
-		switch u.Scheme {
-		case "object":
-			return p.ObjectFetch(u.Hostname(), u.Path)
-		default:
-			return nil, k8s.BuildLogsMissing(b)
-		}
+		return k8s.StoredBuildLogs(p, app, b)
 	}
 }
 

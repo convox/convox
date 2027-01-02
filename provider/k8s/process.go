@@ -276,18 +276,18 @@ func (p *Provider) ProcessList(app string, opts structs.ProcessListOptions) (str
 }
 
 func (p *Provider) ProcessLogs(app, pid string, opts structs.LogsOptions) (io.ReadCloser, error) {
-	return p.processLogsNamespace(p.AppNamespace(app), pid, opts)
+	return p.processLogsNamespace(p.AppNamespace(app), pid, "process", opts)
 }
 
-func (p *Provider) processLogsNamespace(ns, pid string, opts structs.LogsOptions) (io.ReadCloser, error) {
+func (p *Provider) processLogsNamespace(ns, pid, subject string, opts structs.LogsOptions) (io.ReadCloser, error) {
 	r, w := io.Pipe()
 
-	go p.streamProcessLogs(w, ns, pid, opts)
+	go p.streamProcessLogs(w, ns, pid, subject, opts)
 
 	return r, nil
 }
 
-func (p *Provider) streamProcessLogs(w io.WriteCloser, ns, pid string, opts structs.LogsOptions) {
+func (p *Provider) streamProcessLogs(w io.WriteCloser, ns, pid, subject string, opts structs.LogsOptions) {
 	defer w.Close() // skipcq
 
 	lopts := &ac.PodLogOptions{
@@ -311,10 +311,10 @@ pendingLoop:
 	for {
 		select {
 		case <-pendingTimeout:
-			fmt.Fprintf(w, "build pod did not start within 10 minutes -- check cluster resources and node availability\n")
+			fmt.Fprintf(w, "%s did not start within 10 minutes -- check cluster resources and node availability\n", subject)
 			return
 		case <-pendingHeartbeat.C:
-			if _, err := fmt.Fprintf(w, "waiting for build pod to be scheduled...\n"); err != nil {
+			if _, err := fmt.Fprintf(w, "waiting for %s to be scheduled...\n", subject); err != nil {
 				return
 			}
 		case <-tick.C:
@@ -324,7 +324,7 @@ pendingLoop:
 			}
 			if err != nil {
 				fmt.Printf("err: %+v\n", err)
-				fmt.Fprintf(w, "waiting for build pod...\n")
+				fmt.Fprintf(w, "waiting for %s...\n", subject)
 				continue
 			}
 
@@ -647,6 +647,10 @@ func (p *Provider) ProcessRun(app, service string, opts structs.ProcessRunOption
 			return nil, err
 		}
 		volumeClaims = vc
+	}
+
+	if sandboxRun && p.ContextTID() != "" && !p.NetworkPolicyEnabled {
+		return nil, structs.ErrBadRequest("sandboxes on this rack need network_policy_enable")
 	}
 
 	var egress *SandboxNetworkEgress

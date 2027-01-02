@@ -2,18 +2,17 @@ package do
 
 import (
 	"io"
-	"net/url"
 
 	"github.com/convox/convox/pkg/structs"
 	"github.com/convox/convox/provider/k8s"
 )
 
 func (p *Provider) BuildExport(app, id string, w io.Writer) error {
-	return p.Provider.BuildExport(app, id, w)
+	return p.ExportBuild(p, app, id, w)
 }
 
 func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) {
-	return p.Provider.BuildImport(app, r)
+	return p.ImportBuild(p, app, r)
 }
 
 func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadCloser, error) {
@@ -28,16 +27,6 @@ func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadC
 	case "running":
 		return p.Provider.BuildLogs(app, id, opts)
 	default:
-		u, err := url.Parse(b.Logs)
-		if err != nil {
-			return nil, err
-		}
-
-		switch u.Scheme {
-		case "object":
-			return p.ObjectFetch(u.Hostname(), u.Path)
-		default:
-			return nil, k8s.BuildLogsMissing(b)
-		}
+		return k8s.StoredBuildLogs(p, app, b)
 	}
 }

@@ -148,10 +148,17 @@ func sandboxDNSRules(systemNamespace string) []networkingv1.NetworkPolicyEgressR
 			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &udp, Port: &dns}, {Protocol: &tcp, Port: &dns}},
 		},
 		{
-			To: []networkingv1.NetworkPolicyPeer{{
-				NamespaceSelector: &am.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": systemNamespace}},
-				PodSelector:       &am.LabelSelector{MatchLabels: map[string]string{"system": "convox", "service": "resolver"}},
-			}},
+			// The AWS policy controller admits a Service address only for a peer that equals the Service's own selector.
+			To: []networkingv1.NetworkPolicyPeer{
+				{
+					NamespaceSelector: &am.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": systemNamespace}},
+					PodSelector:       &am.LabelSelector{MatchLabels: map[string]string{"system": "convox", "service": "resolver"}},
+				},
+				{
+					NamespaceSelector: &am.LabelSelector{MatchLabels: map[string]string{"kubernetes.io/metadata.name": systemNamespace}},
+					PodSelector:       &am.LabelSelector{MatchLabels: map[string]string{"app": "system", "name": "resolver", "service": "resolver-cloud"}},
+				},
+			},
 			Ports: []networkingv1.NetworkPolicyPort{{Protocol: &udp, Port: &resolver}},
 		},
 	}

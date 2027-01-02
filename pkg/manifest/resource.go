@@ -3,6 +3,7 @@ package manifest
 import (
 	"fmt"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -106,10 +107,10 @@ func (r Resource) IsRds() bool {
 
 func (r Resource) RdsNameValidate() error {
 	if !RdsNameValidationRegex.MatchString(r.Name) {
-		return fmt.Errorf("invalid rds resource name: only alphanumeric letter and hypen allowed")
+		return fmt.Errorf("invalid rds resource name: only alphanumeric letter and hyphen allowed")
 	}
 	if len(r.Name) > 20 {
-		return fmt.Errorf("rds resource name must not excced 20 char limit")
+		return fmt.Errorf("rds resource name must not exceed 20 char limit")
 	}
 	return nil
 }
@@ -124,12 +125,43 @@ func (r Resource) IsElastiCache() bool {
 
 func (r Resource) ElastiCacheNameValidate() error {
 	if !RdsNameValidationRegex.MatchString(r.Name) {
-		return fmt.Errorf("invalid elasticache resource name: only alphanumeric letter and hypen allowed")
+		return fmt.Errorf("invalid elasticache resource name: only alphanumeric letter and hyphen allowed")
 	}
 	if len(r.Name) > 20 {
-		return fmt.Errorf("elasticache resource name must not excced 40 char limit")
+		return fmt.Errorf("elasticache resource name must not exceed 20 char limit")
 	}
 	return nil
+}
+
+// unsupportedOptions returns the options that make the rack refuse an ElastiCache memcached resource at promote.
+func (r *Resource) unsupportedOptions() []string {
+	if !r.IsElastiCache() || strings.TrimPrefix(r.Type, "elasticache-") != "memcached" {
+		return nil
+	}
+
+	names := []string{}
+
+	for k := range r.Options {
+		switch strings.ToLower(k) {
+		// an import reads no other option, and engine can turn the resource into redis
+		case "import", "engine":
+			return nil
+		case "applyimmediately", "atrestencryptionenabled", "authtoken", "automaticfailoverenabled",
+			"numcacheclusters", "replicationgroupdescription", "replicationgroupid", "transitencryptionmode":
+			names = append(names, k)
+			continue
+		}
+
+		// the rack ignores these three in any other case
+		switch k {
+		case "durable", "encrypted", "password":
+			names = append(names, k)
+		}
+	}
+
+	slices.Sort(names)
+
+	return names
 }
 
 func (r Resource) IsContainerizedResource() bool {

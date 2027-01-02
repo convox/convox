@@ -25,6 +25,7 @@ import (
 	networkingv1 "k8s.io/api/networking/v1"
 	ae "k8s.io/apimachinery/pkg/api/errors"
 	am "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/apimachinery/pkg/util/validation/field"
@@ -602,6 +603,20 @@ func TestRouterGatewayPassCertificateRefreshFailureKeepsCopy(t *testing.T) {
 			require.True(t, ok)
 			require.Equal(t, "my-cert-envoy-tls", name)
 		})
+	}
+}
+
+func TestRouterGatewaySecretSelector(t *testing.T) {
+	selector, err := fields.ParseSelector(routerGatewaySecretSelector)
+	require.NoError(t, err)
+
+	for secretType, want := range map[corev1.SecretType]bool{
+		corev1.SecretTypeOpaque:              true,
+		corev1.SecretTypeTLS:                 true,
+		corev1.SecretTypeServiceAccountToken: false,
+		"helm.sh/release.v1":                 false,
+	} {
+		require.Equal(t, want, selector.Matches(fields.Set{"type": string(secretType)}), secretType)
 	}
 }
 

@@ -11,10 +11,10 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -167,7 +167,7 @@ func (p *Provider) BuildCreate(app, url string, opts structs.BuildCreateOptions)
 	manifestPath := common.CoalesceString(common.DefaultString(opts.Manifest, ""), "convox.yml")
 
 	if !common.DefaultBool(opts.External, false) {
-		if !strings.HasPrefix(url, "object://") {
+		if _, ok := appObjectKey(app, url); !ok {
 			return nil, structs.ErrBadRequest("invalid build source: %s", url)
 		}
 		if !filepath.IsLocal(strings.TrimLeft(manifestPath, "/")) {
@@ -371,6 +371,11 @@ func (p *Provider) BuildCreate(app, url string, opts structs.BuildCreateOptions)
 }
 
 func (p *Provider) BuildExport(app, id string, w io.Writer) error {
+	return p.ExportBuild(p, app, id, w)
+}
+
+// ExportBuild writes the build's images and its logs, which are read from s.
+func (p *Provider) ExportBuild(s ObjectStorage, app, id string, w io.Writer) error {
 	build, err := p.BuildGet(app, id)
 	if err != nil {
 		return errors.WithStack(err)
@@ -424,6 +429,10 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 		return errors.WithStack(err)
 	}
 
+	if err := exportBuildLogs(s, app, build, filepath.Join(tmp, buildLogsFile)); err != nil {
+		fmt.Printf("err: export logs of build %s: %+v\n", id, err)
+	}
+
 	gz := gzip.NewWriter(w)
 	tw := tar.NewWriter(gz)
 	started := false
@@ -473,7 +482,7 @@ func (p *Provider) BuildExport(app, id string, w io.Writer) error {
 			from := fmt.Sprintf("docker://%s:%s.%s", repo, service, build.Id)
 			to := fmt.Sprintf("oci-archive:%s/%s.%s.tar", tmp, service, build.Id)
 
-			if out, err := skopeoExec(ctx, "--tmpdir", tmp, "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to); err != nil {
+			if out, err := p.skopeo(ctx, repo, "--tmpdir", tmp, "copy", "--all", "--src-creds", fmt.Sprintf("%s:%s", user, pass), from, to); err != nil {
 				return errors.Errorf("failed to export image for service %s - %s\n%s", service, err, out)
 			}
 		}
@@ -547,11 +556,6 @@ func (p *Provider) BuildGet(app, id string) (*structs.Build, error) {
 	}
 
 	return b, nil
-}
-
-// skopeoExec wraps the skopeo binary; overridden in tests.
-var skopeoExec = func(ctx context.Context, args ...string) ([]byte, error) {
-	return exec.CommandContext(ctx, "skopeo", args...).CombinedOutput()
 }
 
 // buildKeepalive stays under the 55s Console waits for a response to start.
@@ -900,7 +904,7 @@ func (p *Provider) buildImportImageRun(app string, b *structs.Build, m *manifest
 		args = append(args, "--", fmt.Sprintf("docker://%s", src), fmt.Sprintf("docker://%s", dst))
 
 		ctx, cancel := context.WithTimeout(context.Background(), skopeoCopyTimeout)
-		out, runErr := skopeoExec(ctx, args...)
+		out, runErr := p.skopeo(ctx, repo, args...)
 		cancel()
 		if runErr != nil {
 			return fmt.Errorf("image relay failed for service %s: %s (output: %s)", svc.Name, runErr, strings.TrimSpace(string(out)))
@@ -911,6 +915,11 @@ func (p *Provider) buildImportImageRun(app string, b *structs.Build, m *manifest
 }
 
 func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) {
+	return p.ImportBuild(p, app, r)
+}
+
+// ImportBuild creates a build from an archive of ExportBuild and stores its logs in s.
+func (p *Provider) ImportBuild(s ObjectStorage, app string, r io.Reader) (*structs.Build, error) {
 	var source structs.Build
 
 	// set up the new build
@@ -968,6 +977,12 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 
 			svc := strings.Split(header.Name, ".")[0]
 			imgBySvc[svc] = f.Name()
+		}
+
+		if header.Name == buildLogsFile {
+			if err := saveFile(filepath.Join(tmp, buildLogsFile), tr); err != nil {
+				return nil, err
+			}
 		}
 
 		if header.Name == "build.json" {
@@ -1029,7 +1044,7 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 		for svc, img := range imgBySvc {
 			dst := fmt.Sprintf("%s:%s.%s", repo, svc, target.Id)
 
-			out, err := skopeoExec(ctx, "--tmpdir", tmp, "copy", "--all", "--dest-creds", fmt.Sprintf("%s:%s", user, pass), fmt.Sprintf("oci-archive:%s", img), fmt.Sprintf("docker://%s", dst))
+			out, err := p.skopeo(ctx, repo, "--tmpdir", tmp, "copy", "--all", "--dest-creds", fmt.Sprintf("%s:%s", user, pass), fmt.Sprintf("oci-archive:%s", img), fmt.Sprintf("docker://%s", dst))
 			if err != nil {
 				return errors.Errorf("failed to push image - %s\n%s", err, out)
 			}
@@ -1041,9 +1056,17 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 		return nil, errors.WithStack(err)
 	}
 
+	logs, err := importBuildLogs(s, app, target.Id, filepath.Join(tmp, buildLogsFile))
+	if err != nil {
+		fmt.Printf("err: import logs of build %s: %+v\n", target.Id, err)
+	}
+	if _, ok := appObjectKey(app, source.Logs); ok && logs == "" {
+		logs = source.Logs
+	}
+
 	target.Description = source.Description
 	target.Ended = time.Now().UTC()
-	target.Logs = source.Logs
+	target.Logs = logs
 	target.Manifest = source.Manifest
 
 	if _, err := p.buildCreate(target); err != nil {
@@ -1063,6 +1086,60 @@ func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) 
 	}
 
 	return target, nil
+}
+
+// buildLogsFile is the archive entry that holds the logs of an exported build.
+const buildLogsFile = "build.log"
+
+func exportBuildLogs(s ObjectStorage, app string, b *structs.Build, file string) error {
+	if b.Logs == "" {
+		return nil
+	}
+
+	r, err := StoredBuildLogs(s, app, b)
+	if err != nil {
+		return err
+	}
+	defer r.Close()
+
+	if err := saveFile(file, r); err != nil {
+		os.Remove(file)
+		return err
+	}
+
+	return nil
+}
+
+func importBuildLogs(s ObjectStorage, app, id, file string) (string, error) {
+	f, err := os.Open(file)
+	if os.IsNotExist(err) {
+		return "", nil
+	}
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+	defer f.Close()
+
+	o, err := s.ObjectStore(app, fmt.Sprintf("build/%s/logs", id), f, structs.ObjectStoreOptions{})
+	if err != nil {
+		return "", errors.WithStack(err)
+	}
+
+	return o.Url, nil
+}
+
+func saveFile(file string, r io.Reader) error {
+	f, err := os.Create(file)
+	if err != nil {
+		return errors.WithStack(err)
+	}
+
+	_, err = io.Copy(f, r)
+	if closeErr := f.Close(); err == nil {
+		err = closeErr
+	}
+
+	return errors.WithStack(err)
 }
 
 // buildPod finds the build pod wherever it actually runs; label-aware routing
@@ -1110,11 +1187,11 @@ func (p *Provider) BuildLogs(app, id string, opts structs.LogsOptions) (io.ReadC
 		if b.Process == "" {
 			return nil, fmt.Errorf("build %s has running status but no process ID", id)
 		}
-		return p.processLogsNamespace(p.buildLogsNamespace(app, b.Process), b.Process, opts)
+		return p.processLogsNamespace(p.buildLogsNamespace(app, b.Process), b.Process, "build pod", opts)
 	case "created":
 		return p.buildLogsStreamFromCreated(app, id, opts)
 	default:
-		return p.buildLogsFromStorage(app, id, b)
+		return StoredBuildLogs(p, app, b)
 	}
 }
 
@@ -1172,7 +1249,7 @@ func (p *Provider) streamBuildLogsFromCreated(w io.WriteCloser, app, id string, 
 				}
 				tick.Stop()
 				heartbeat.Stop()
-				p.streamProcessLogs(w, p.buildLogsNamespace(app, b.Process), b.Process, opts)
+				p.streamProcessLogs(w, p.buildLogsNamespace(app, b.Process), b.Process, "build pod", opts)
 				return
 			case "failed", "complete":
 				p.writeStoredBuildLogs(w, app, id, b)
@@ -1208,38 +1285,39 @@ func (p *Provider) writeStoredBuildLogs(w io.Writer, app, id string, b *structs.
 		return
 	}
 
-	u, err := url.Parse(b.Logs)
+	r, err := StoredBuildLogs(p, app, b)
 	if err != nil {
-		fmt.Printf("err: parse build %s logs URL: %+v\n", id, err)
+		fmt.Printf("err: fetch stored logs for build %s: %+v\n", id, err)
 		return
 	}
-
-	switch u.Scheme {
-	case "object":
-		r, err := p.ObjectFetch(u.Hostname(), u.Path)
-		if err != nil {
-			fmt.Printf("err: fetch stored logs for build %s: %+v\n", id, err)
-			return
-		}
-		defer r.Close()
-		io.Copy(w, r)
-	default:
-		fmt.Printf("err: unknown log scheme %q for build %s\n", u.Scheme, id)
-	}
+	defer r.Close()
+	_, _ = io.Copy(w, r)
 }
 
-func (p *Provider) buildLogsFromStorage(app, id string, b *structs.Build) (io.ReadCloser, error) {
-	u, err := url.Parse(b.Logs)
-	if err != nil {
-		return nil, errors.WithStack(err)
-	}
+// ObjectStorage is the object store of the provider that embeds Provider.
+type ObjectStorage interface {
+	ObjectFetch(app, key string) (io.ReadCloser, error)
+	ObjectStore(app, key string, r io.Reader, opts structs.ObjectStoreOptions) (*structs.Object, error)
+}
 
-	switch u.Scheme {
-	case "object":
-		return p.ObjectFetch(u.Hostname(), u.Path)
-	default:
+// StoredBuildLogs reads the logs of a build of app from s.
+func StoredBuildLogs(s ObjectStorage, app string, b *structs.Build) (io.ReadCloser, error) {
+	key, ok := appObjectKey(app, b.Logs)
+	if !ok {
 		return nil, errors.WithStack(BuildLogsMissing(b))
 	}
+
+	return s.ObjectFetch(app, key)
+}
+
+// appObjectKey returns the key of an object:// address, and false when it is not an object of app.
+func appObjectKey(app, address string) (string, bool) {
+	u, err := url.Parse(address)
+	if err != nil || u.Scheme != "object" || u.Host != app || u.User != nil {
+		return "", false
+	}
+
+	return u.Path, !slices.Contains(strings.Split(u.Path, "/"), "..")
 }
 
 // BuildLogsMissing is the error for a build that stored no logs.
@@ -1288,6 +1366,9 @@ func (p *Provider) BuildUpdate(app, id string, opts structs.BuildUpdateOptions) 
 	}
 
 	if opts.Logs != nil {
+		if _, ok := appObjectKey(app, *opts.Logs); !ok && strings.HasPrefix(*opts.Logs, "object://") {
+			return nil, structs.ErrBadRequest("invalid build logs: %s", *opts.Logs)
+		}
 		b.Logs = *opts.Logs
 	}
 

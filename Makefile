@@ -73,7 +73,7 @@ grep-no-monitoring-metrics-provisioned:
 	  -not -path './docs/reference/releases/3-24.md' \
 	  -not -path './docs/configuration/monitoring.md' \
 	  -not -path './Makefile' \
-	  -not -path './pkg/cli/rack.go' \
+	  -not -path './pkg/rackparams/params.go' \
 	  -not -path './pkg/cli/rack_test.go' \
 	  -not -path './pkg/rack/terraform_test.go' \
 	  -not -path './pkg/rack/terraform_bounded_restart_test.go' \

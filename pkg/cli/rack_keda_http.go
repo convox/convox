@@ -8,31 +8,6 @@ import (
 	"github.com/convox/convox/pkg/rack"
 )
 
-func paramAfterSet(params, currentParams map[string]string, key string) bool {
-	v, ok := params[key]
-	if !ok {
-		v = currentParams[key]
-	}
-	on, _ := strconv.ParseBool(v)
-	return on
-}
-
-func validateKedaHttpParams(params, currentParams map[string]string) error {
-	if paramAfterSet(params, currentParams, "keda_enable") || !paramAfterSet(params, currentParams, "keda_http_enable") {
-		return nil
-	}
-
-	if params["keda_http_enable"] == "true" {
-		return fmt.Errorf("keda_http_enable=true requires keda_enable=true. Set both: convox rack params set keda_enable=true keda_http_enable=true")
-	}
-
-	if _, ok := params["keda_enable"]; ok {
-		return fmt.Errorf("keda_enable=false also turns off the KEDA HTTP add-on. Set both: convox rack params set keda_enable=false keda_http_enable=false")
-	}
-
-	return nil
-}
-
 // checkKedaHttpInUse refuses a change that stops requests from reaching the add-on while services scale on it.
 func checkKedaHttpInUse(r rack.Rack, params, currentParams map[string]string) error {
 	off := params["keda_http_enable"] == "false"

@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"testing/iotest"
 
 	"github.com/convox/convox/pkg/structs"
 	"github.com/convox/convox/provider/k8s"
@@ -43,4 +44,33 @@ func TestObjectStorageContained(t *testing.T) {
 		_, err := p.ObjectFetch(test.App, test.Key)
 		require.EqualError(t, err, "invalid object key: "+test.Key, "app=%q key=%q", test.App, test.Key)
 	}
+}
+
+func TestObjectStoreKeepsObjectOnFailedUpload(t *testing.T) {
+	p := &k8s.Provider{Storage: t.TempDir()}
+
+	stored := func() string {
+		r, err := p.ObjectFetch("app1", "data.tgz")
+		require.NoError(t, err)
+		defer r.Close()
+		data, err := io.ReadAll(r)
+		require.NoError(t, err)
+		return string(data)
+	}
+
+	for _, data := range []string{"first version", "second"} {
+		_, err := p.ObjectStore("app1", "data.tgz", strings.NewReader(data), structs.ObjectStoreOptions{})
+		require.NoError(t, err)
+		require.Equal(t, data, stored())
+	}
+
+	cut := io.MultiReader(strings.NewReader("th"), iotest.ErrReader(io.ErrUnexpectedEOF))
+	_, err := p.ObjectStore("app1", "data.tgz", cut, structs.ObjectStoreOptions{})
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+	require.Equal(t, "second", stored())
+
+	entries, err := os.ReadDir(p.Storage)
+	require.NoError(t, err)
+	require.Len(t, entries, 1)
+	require.Equal(t, "objects", entries[0].Name())
 }

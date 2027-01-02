@@ -159,6 +159,10 @@ func (m *Manifest) validateResources() []error {
 		default:
 			errs = append(errs, fmt.Errorf("resource %q has unknown provider %q", r.Name, r.Provider))
 		}
+
+		for _, o := range r.unsupportedOptions() {
+			errs = append(errs, fmt.Errorf("resource %q: option %q is not supported for memcached", r.Name, o))
+		}
 	}
 
 	return errs

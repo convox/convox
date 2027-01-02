@@ -267,6 +267,11 @@ spec:
   - conditions:
     - prefix: /
     enableWebsockets: true
+    ipAllowPolicy:
+    - cidr: 10.0.0.0/8
+      source: Remote
+    - cidr: 192.168.0.0/16
+      source: Remote
     loadBalancerPolicy:
       strategy: Cookie
     services:
@@ -277,11 +282,6 @@ spec:
       response: infinity
   virtualhost:
     fqdn: web.myapp.example.org
-    ipAllowPolicy:
-    - cidr: 10.0.0.0/8
-      source: Remote
-    - cidr: 192.168.0.0/16
-      source: Remote
     tls:
       secretName: my-cert
 ---
@@ -301,6 +301,11 @@ spec:
   - conditions:
     - prefix: /
     enableWebsockets: true
+    ipAllowPolicy:
+    - cidr: 10.0.0.0/8
+      source: Remote
+    - cidr: 192.168.0.0/16
+      source: Remote
     loadBalancerPolicy:
       strategy: Cookie
     services:
@@ -311,11 +316,6 @@ spec:
       response: infinity
   virtualhost:
     fqdn: a.example.com
-    ipAllowPolicy:
-    - cidr: 10.0.0.0/8
-      source: Remote
-    - cidr: 192.168.0.0/16
-      source: Remote
     tls:
       secretName: my-cert
 ---
@@ -335,6 +335,11 @@ spec:
   - conditions:
     - prefix: /
     enableWebsockets: true
+    ipAllowPolicy:
+    - cidr: 10.0.0.0/8
+      source: Remote
+    - cidr: 192.168.0.0/16
+      source: Remote
     loadBalancerPolicy:
       strategy: Cookie
     services:
@@ -345,11 +350,6 @@ spec:
       response: infinity
   virtualhost:
     fqdn: '*.example.com'
-    ipAllowPolicy:
-    - cidr: 10.0.0.0/8
-      source: Remote
-    - cidr: 192.168.0.0/16
-      source: Remote
     tls:
       secretName: my-cert
 # certificate web
@@ -2651,7 +2651,7 @@ metadata:
     rack: rack
     resource: db
     system: convox
-    type: elasticache-memcached
+    type: elasticache-redis
   name: resource-db
   namespace: rack-myapp
 ---
@@ -2865,7 +2865,7 @@ metadata:
     rack: rack
     resource: cache
     system: convox
-    type: elasticache-memcached
+    type: elasticache-redis
   name: resource-cache
   namespace: rack-myapp
 ---
@@ -3111,7 +3111,7 @@ metadata:
     rack: rack
     resource: db2
     system: convox
-    type: elasticache-memcached
+    type: elasticache-redis
   name: resource-db
   namespace: rack-myapp
 ---
@@ -3432,6 +3432,11 @@ spec:
   - conditions:
     - prefix: /
     enableWebsockets: true
+    ipAllowPolicy:
+    - cidr: 10.0.0.0/8
+      source: Remote
+    - cidr: 192.168.0.0/16
+      source: Remote
     loadBalancerPolicy:
       strategy: Cookie
     services:
@@ -3442,11 +3447,6 @@ spec:
       response: infinity
   virtualhost:
     fqdn: web.myapp.example.org
-    ipAllowPolicy:
-    - cidr: 10.0.0.0/8
-      source: Remote
-    - cidr: 192.168.0.0/16
-      source: Remote
     tls:
       secretName: my-cert
 ---
@@ -3469,6 +3469,11 @@ spec:
   - conditions:
     - prefix: /
     enableWebsockets: true
+    ipAllowPolicy:
+    - cidr: 10.0.0.0/8
+      source: Remote
+    - cidr: 192.168.0.0/16
+      source: Remote
     loadBalancerPolicy:
       strategy: Cookie
     services:
@@ -3479,11 +3484,6 @@ spec:
       response: infinity
   virtualhost:
     fqdn: a.example.com
-    ipAllowPolicy:
-    - cidr: 10.0.0.0/8
-      source: Remote
-    - cidr: 192.168.0.0/16
-      source: Remote
     tls:
       secretName: my-cert
 ---
@@ -3506,6 +3506,11 @@ spec:
   - conditions:
     - prefix: /
     enableWebsockets: true
+    ipAllowPolicy:
+    - cidr: 10.0.0.0/8
+      source: Remote
+    - cidr: 192.168.0.0/16
+      source: Remote
     loadBalancerPolicy:
       strategy: Cookie
     services:
@@ -3516,11 +3521,6 @@ spec:
       response: infinity
   virtualhost:
     fqdn: '*.example.com'
-    ipAllowPolicy:
-    - cidr: 10.0.0.0/8
-      source: Remote
-    - cidr: 192.168.0.0/16
-      source: Remote
     tls:
       secretName: my-cert
 ---
@@ -5979,7 +5979,7 @@ metadata:
     release: RABCDEF
     resource: db
     system: convox
-    type: elasticache-memcached
+    type: elasticache-redis
   name: resource-db
   namespace: rack-myapp
 ---
@@ -6211,7 +6211,7 @@ metadata:
     release: RABCDEF
     resource: cache
     system: convox
-    type: elasticache-memcached
+    type: elasticache-redis
   name: resource-cache
   namespace: rack-myapp
 ---
@@ -6477,7 +6477,7 @@ metadata:
     release: RABCDEF
     resource: db2
     system: convox
-    type: elasticache-memcached
+    type: elasticache-redis
   name: resource-db
   namespace: rack-myapp
 ---

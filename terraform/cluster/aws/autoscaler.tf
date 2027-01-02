@@ -58,7 +58,7 @@ locals {
 
   # Build --nodes flags for each additional node group ASG (used in Karpenter mode)
   cas_additional_nodes_args = [
-    for key, ng in aws_eks_node_group.cluster_additional :
+    for key, ng in { for g in local.additional_node_groups_with_defaults : g.id => aws_eks_node_group.cluster_additional[g.id] } :
     "--nodes=${ng.scaling_config[0].min_size}:${ng.scaling_config[0].max_size}:${ng.resources[0].autoscaling_groups[0].name}"
   ]
 

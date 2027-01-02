@@ -118,6 +118,7 @@ type Provider struct {
 	PodSecurityStandard                 string
 	PodSecurityMode                     string
 	ContourInternalTLS                  bool
+	APICertIssuer                       string
 	Socket                              string
 	Storage                             string
 	SubnetIDs                           string
@@ -142,6 +143,7 @@ type Provider struct {
 	TriggersOverrideManifestServiceHook func(app, service string) (*manifest.Service, error)
 
 	ctx       context.Context
+	stopping  chan struct{}
 	logger    *logger.Logger
 	metrics   *metrics.Metrics
 	templater *templater.Templater
@@ -277,6 +279,7 @@ func FromEnv() (*Provider, error) {
 		PodSecurityStandard:              os.Getenv("POD_SECURITY_STANDARD"),
 		PodSecurityMode:                  common.CoalesceString(os.Getenv("POD_SECURITY_MODE"), "warn"),
 		ContourInternalTLS:               os.Getenv("CONTOUR_INTERNAL_TLS") == "true",
+		APICertIssuer:                    os.Getenv("API_CERT_ISSUER"),
 		Socket:                           common.CoalesceString(os.Getenv("SOCKET"), "/var/run/docker.sock"),
 		Storage:                          common.CoalesceString(os.Getenv("STORAGE"), "/var/storage"),
 		SubnetIDs:                        os.Getenv("SUBNET_IDS"),
@@ -290,6 +293,7 @@ func FromEnv() (*Provider, error) {
 		IsKedaHttpEnabled:                os.Getenv("KEDA_HTTP_ENABLED") == "true",
 		IsVpaEnabled:                     os.Getenv("VPA_ENABLED") == "true",
 		networkPolicyKick:                make(chan string, 32),
+		stopping:                         make(chan struct{}),
 	}
 
 	p.DeployProgressDeadline = tuningEnvInt("DEPLOY_PROGRESS_DEADLINE")
@@ -424,6 +428,11 @@ func redactURLForLog(raw string) string {
 		return parsed.Redacted()
 	}
 	return parsed.String()
+}
+
+// BeginStop tells requests that wait on a drain that the api process is about to end. It is called once.
+func (p *Provider) BeginStop() {
+	close(p.stopping)
 }
 
 func (p *Provider) Start() error {

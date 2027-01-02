@@ -2,11 +2,13 @@
 package validator
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"net/netip"
 	"net/url"
 	"strings"
+	"syscall"
 )
 
 const InClusterSuffix = ".svc.cluster.local"
@@ -14,7 +16,16 @@ const InClusterSuffix = ".svc.cluster.local"
 var cgnatBlock = mustCIDR("100.64.0.0/10") // RFC 6598 (CGNAT)
 var ipv6ULA = mustCIDR("fc00::/7")         // RFC 4193 (ULA)
 
+// Amazon VPC Lattice answers its service names with addresses in this link-local range.
+var latticeBlock = mustCIDR("169.254.171.0/24")
+
 var errNonRoutable = fmt.Errorf("URL resolves to a non-routable address; for an in-cluster target, use a *%s hostname", InClusterSuffix)
+
+// ErrLocalAddress is the error DenyLocal refuses an address with.
+var ErrLocalAddress = errors.New("local address not allowed")
+
+// ErrBlockedAddress is the error DenyBlocked refuses an address with.
+var ErrBlockedAddress = errors.New("private or local address not allowed")
 
 func mustCIDR(s string) *net.IPNet {
 	_, n, err := net.ParseCIDR(s)
@@ -29,8 +40,7 @@ func IsBlockedIP(ip net.IP) bool {
 	if ip == nil {
 		return false
 	}
-	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() ||
-		ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+	if ip.IsPrivate() || IsLocalIP(ip) {
 		return true
 	}
 	if cgnatBlock.Contains(ip) {
@@ -40,6 +50,40 @@ func IsBlockedIP(ip net.IP) bool {
 		return true
 	}
 	return false
+}
+
+// IsLocalIP returns true for loopback, link-local and unspecified addresses.
+func IsLocalIP(ip net.IP) bool {
+	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+}
+
+// DenyLocal is a net.Dialer Control function that refuses to connect to the addresses of IsLocalIP, except VPC Lattice.
+func DenyLocal(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+
+	ip := net.IP(ap.Addr().AsSlice())
+	if IsLocalIP(ip) && !latticeBlock.Contains(ip) {
+		return ErrLocalAddress
+	}
+
+	return nil
+}
+
+// DenyBlocked is a net.Dialer Control function that refuses to connect to the addresses of IsBlockedIP.
+func DenyBlocked(_, address string, _ syscall.RawConn) error {
+	ap, err := netip.ParseAddrPort(address)
+	if err != nil {
+		return err
+	}
+
+	if IsBlockedIP(net.IP(ap.Addr().AsSlice())) {
+		return ErrBlockedAddress
+	}
+
+	return nil
 }
 
 type ResolveFunc func(host string) ([]net.IP, error)

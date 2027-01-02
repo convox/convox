@@ -95,7 +95,7 @@ func (p *Provider) Initialize(opts structs.ProviderOptions) error {
 		return err
 	}
 
-	if p.Provider.RouterType == "contour" && p.Provider.ContourInternalTLS {
+	if p.APICertIssuer == k8s.ISSUER_SELF_SIGNED || (p.RouterType == "contour" && p.ContourInternalTLS) {
 		if err := p.Provider.EnsureSelfSignedCA(); err != nil {
 			fmt.Printf("warning: could not ensure self-signed CA: %s\n", err)
 		}

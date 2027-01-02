@@ -1,0 +1,440 @@
+# aws
+current:
+set: release=3.26.3
+error: param 'release' is managed internally — to update it use 'convox rack update'. Use --force to override
+with --force:
+WARNING: 'release' is a managed parameter — setting it directly may break your rack.
+stored: release=3.26.3
+
+# aws
+current:
+set: node_tpye=t3.large
+error: unknown parameter 'node_tpye' for aws provider
+       Did you mean 'node_type'?
+       Run 'sudo convox update' to get the latest parameter support, or use --force to override.
+with --force:
+stored: node_tpye=t3.large
+
+# aws
+current:
+set: cidr=10.0.0.0/16
+error: param 'cidr' can only be set during rack installation
+
+# aws
+current:
+set: node_type= 
+error: param 'node_type' requires an explicit value (omit to keep current)
+
+# gcp
+current:
+set: karpenter_enabled=true
+error: karpenter parameters are only supported for AWS racks
+
+# aws
+current: HighAvailability=true
+set: anything=goes
+stored: anything=goes
+
+# aws
+current:
+set: router_type=contour
+WARNING: Changing router_type requires redeploying all apps.
+Apps will lose connectivity until their next deployment.
+WARNING: Router access logs will use Envoy default format.
+stored: router_type=contour
+
+# aws
+current: router_type=contour
+set: router_type=nginx
+WARNING: Changing router_type requires redeploying all apps.
+Apps will lose connectivity until their next deployment.
+stored: router_type=nginx
+
+# aws
+current: router_type=contour
+set: router_type=envoy-gateway
+error: cannot change router_type from contour to envoy-gateway directly.
+  Set router_type=nginx first: convox rack params set router_type=nginx
+
+# aws
+current: router_type=contour
+set: proxy_protocol=true
+WARNING: Changing proxy_protocol while router_type=contour causes a traffic interruption of several minutes during the Envoy DaemonSet rollout. Plan this change during a maintenance window.
+All apps with IP whitelisting must be redeployed after the change.
+stored: proxy_protocol=true
+
+# aws
+current: router_type=contour
+set: nginx_additional_config=keep-alive: 10
+WARNING: nginx_additional_config has no effect when router_type=contour
+stored: nginx_additional_config=keep-alive: 10
+
+# aws
+current: router_type=contour
+set: ssl_ciphers=ECDHE-RSA-AES128-GCM-SHA256
+WARNING: custom ssl_ciphers are not applied when router_type=contour. Envoy uses its built-in cipher suite.
+stored: ssl_ciphers=ECDHE-RSA-AES128-GCM-SHA256
+
+# aws
+current: router_type=contour
+set: ssl_protocols=TLSv1.3
+WARNING: custom ssl_protocols are not applied when router_type=contour. Envoy uses TLS 1.2 minimum.
+stored: ssl_protocols=TLSv1.3
+
+# aws
+current: router_type=envoy-gateway
+set: nginx_additional_config=keep-alive: 10
+WARNING: nginx_additional_config is not applied by envoy-gateway. Traffic does not switch while it is set, unless router_migration=force
+stored: nginx_additional_config=keep-alive: 10
+
+# aws
+current: router_type=envoy-gateway
+set: ssl_ciphers=DES-CBC3-SHA
+WARNING: ssl_ciphers not supported by envoy-gateway are left out: DES-CBC3-SHA. Traffic does not switch while any of them is set, unless router_migration=force
+stored: ssl_ciphers=DES-CBC3-SHA
+
+# aws
+current: router_type=envoy-gateway
+set: proxy_protocol=true
+WARNING: Changing proxy_protocol while router_type=envoy-gateway interrupts new connections briefly: the load balancer and Envoy Gateway apply it at different moments. Plan this change during a maintenance window.
+stored: proxy_protocol=true
+
+# aws
+current: router_type=envoy-gateway
+set: idle_timeout=60 router_migration=complete
+error: router_migration=complete must be set on its own: convox rack params set router_migration=complete
+
+# aws
+current: router_migration=complete router_type=envoy-gateway
+set: router_type=nginx
+NOTICE: router_migration was complete, set to auto for this router_type change
+stored: router_migration=auto router_type=nginx
+
+# aws
+current: router_migration=hold
+set: router_type=envoy-gateway
+NOTICE: router_migration was hold, set to auto for this router_type change
+stored: router_migration=auto router_type=envoy-gateway
+
+# aws
+current:
+set: pod_security_mode=enforce pod_security_standard=restricted
+WARNING: pod_security_mode=enforce rejects non-conforming app pods at admission.
+Any service that sets a violating securityContext will fail to deploy.
+restricted with enforce also rejects default convox pods. Roll out warn, then audit, then enforce.
+After leaving enforce, each app namespace keeps enforcing until its next promote. Builds route around this automatically.
+stored: pod_security_mode=enforce pod_security_standard=restricted
+
+# aws
+current: pod_security_mode=enforce pod_security_standard=baseline
+set: gpu_metrics_max_pods=501
+WARNING: pod_security_mode=enforce rejects non-conforming app pods at admission.
+Any service that sets a violating securityContext will fail to deploy.
+restricted with enforce also rejects default convox pods. Roll out warn, then audit, then enforce.
+After leaving enforce, each app namespace keeps enforcing until its next promote. Builds route around this automatically.
+error: gpu_metrics_max_pods: must be at most 500 (got 501)
+
+# aws
+current:
+set: app_rack_url_disable=1
+WARNING: running app processes keep RACK_URL until each app's next deploy. Apps that call the rack API through RACK_URL lose access and need their own, set with 'convox env set'.
+stored: app_rack_url_disable=true
+
+# aws
+current:
+set: router_user_snippets_disable=true
+WARNING: apps already using -snippet ingress annotations keep them until their next deploy, which is then refused. Remove the annotations first.
+WARNING: router_user_snippets_disable does not stop apps that call the rack API through RACK_URL. Set app_rack_url_disable=true as well.
+stored: router_user_snippets_disable=true
+
+# aws
+current:
+set: build_registry_scope=app
+WARNING: build_registry_scope=app covers registry access only. To separate apps further, also set app_rack_url_disable=true pod_imds_block_enabled=true build_imds_block_enabled=true pod_security_standard=baseline pod_security_mode=enforce.
+stored: build_registry_scope=app
+
+# gcp
+current: app_rack_url_disable=true
+set: build_registry_scope=app
+WARNING: build_registry_scope=app covers registry access only. To separate apps further, also set pod_security_standard=baseline pod_security_mode=enforce.
+stored: build_registry_scope=app
+
+# aws
+current:
+set: cloudwatch_disable=true
+WARNING: cloudwatch_disable stops Convox rack-side CloudWatch writes and makes 'convox logs' return empty, but fluentd is still enabled and will keep shipping application logs to CloudWatch and creating /convox/<rack>/<app> groups. To stop CloudWatch entirely, also set fluentd_disable=true.
+stored: cloudwatch_disable=true
+
+# aws
+current:
+set: fluentd_disable=true
+WARNING: disabling fluentd stops application logs, but the rack still creates an empty CloudWatch log group per app (/convox/<rack>/<app>). Set app_cloudwatch_disable=true to prevent them while keeping 'convox rack logs', or cloudwatch_disable=true to stop all rack CloudWatch.
+stored: fluentd_disable=true
+
+# aws
+current: app_cloudwatch_disable=true
+set: cloudwatch_disable=true
+WARNING: cloudwatch_disable also covers the rack system log group, so 'convox rack logs' stays empty while it is set. Set cloudwatch_disable=false to get the rack view back.
+stored: cloudwatch_disable=true
+
+# aws
+current:
+set: sandbox_runtime_classes=gvisor
+WARNING: network_policy_enable is off. Sandboxes on this rack run with no network isolation and can reach other pods, the rack API and the VPC.
+stored: sandbox_runtime_classes=gvisor
+
+# aws
+current:
+set: keda_http_enable=true
+error: keda_http_enable=true requires keda_enable=true. Set both: convox rack params set keda_enable=true keda_http_enable=true
+
+# aws
+current:
+set: whitelist=10.0.0.5/8
+error: param 'whitelist' does not include 0.0.0.0/0
+  The rack router serves the rack API, so this blocks every client outside
+  these ranges, including Convox Console. A Console-managed rack that blocks
+  Console cannot be updated through Convox again without editing the load
+  balancer rules in your cloud provider.
+  Re-run with --force to proceed
+with --force:
+WARNING: whitelist does not include 0.0.0.0/0. Clients outside these ranges, including Convox Console, can no longer reach this rack.
+stored: whitelist=10.0.0.0/8
+
+# aws
+current:
+set: whitelist=10.0.0.5/8, 0.0.0.0/0
+stored: whitelist=10.0.0.0/8,0.0.0.0/0
+
+# gcp
+current: elasticsearch_disk=50Gi
+set: elasticsearch_disk=20Gi
+error: param 'elasticsearch_disk' cannot be below the current 50Gi: the volumes can grow but not shrink (use --force to set it anyway)
+with --force:
+stored: elasticsearch_disk=20Gi
+
+# gcp
+current:
+set: node_type=t2a-standard-2
+error: param 'node_type' t2a-standard-2 is an Arm machine type; the primary node pool must stay x86
+  Add Arm nodes with additional_node_groups_config instead.
+  Re-run with --force to proceed
+with --force:
+WARNING: node_type t2a-standard-2 is an Arm machine type. GKE taints Arm nodes, so rack services cannot schedule there and the rack goes offline without another x86 node group.
+stored: node_type=t2a-standard-2
+
+# azure
+current:
+set: node_type=Standard_D4ps_v5
+error: param 'node_type' Standard_D4ps_v5 is an Arm machine type; the primary node pool must stay x86
+  Add Arm nodes with additional_node_groups_config instead.
+  Re-run with --force to proceed
+with --force:
+WARNING: node_type Standard_D4ps_v5 is an Arm machine type. Elasticsearch, the rack log store, has no Arm image and will not run.
+stored: node_type=Standard_D4ps_v5
+
+# aws
+current:
+set: imds_http_hop_limit=1 imds_http_tokens=required
+error: imds_http_hop_limit=1 with imds_http_tokens=required requires pod_identity_agent_enable=true
+  to be set first, on rack version 3.26.1 or later. With those metadata options pods cannot
+  read node credentials, and the EBS and EFS volume controllers use EKS Pod Identity instead.
+  First run:
+    convox rack params set pod_identity_agent_enable=true
+  Wait for the update to complete, then set the metadata options. Use --force to override
+with --force:
+stored: imds_http_hop_limit=1 imds_http_tokens=required
+
+# aws
+current: pod_identity_agent_enable=true
+set: node_disk=50 pod_identity_agent_enable=false
+error: pod_identity_agent_enable=false must be set in a call of its own, and not while
+  imds_http_hop_limit=1 with imds_http_tokens=required is set: the EBS and EFS volume
+  controllers take their AWS credentials from EKS Pod Identity. To turn it off, first run:
+    convox rack params set imds_http_hop_limit=3
+  Wait for the update to complete, then set pod_identity_agent_enable=false alone.
+  Use --force to override
+with --force:
+stored: node_disk=50 pod_identity_agent_enable=false
+
+# aws
+current:
+set: fast_image_pull_enable=true
+error: fast_image_pull_enable requires at least 600 MiB/s of node volume throughput.
+  AWS documents image pulls getting SLOWER below that with this feature on.
+  Currently: node_volume_throughput=125
+  Raise node_volume_throughput to 600 or higher in the same call, or re-run with --force to proceed
+with --force:
+WARNING: fast_image_pull_enable requires at least 600 MiB/s of node volume throughput.
+  AWS documents image pulls getting SLOWER below that with this feature on.
+  Currently: node_volume_throughput=125
+stored: fast_image_pull_enable=true
+
+# aws
+current: private_subnets_ids=subnet-1
+set: eks_control_plane_private_subnets=true
+error: eks_control_plane_private_subnets requires at least 2 private subnets in different availability zones, and private_subnets_ids has 1
+with --force:
+stored: eks_control_plane_private_subnets=true
+
+# aws
+current: private=false
+set: eks_control_plane_private_subnets=true
+error: eks_control_plane_private_subnets requires private subnets, and this rack was installed with private=false
+with --force:
+stored: eks_control_plane_private_subnets=true
+
+# aws
+current:
+set: karpenter_enabled=true
+error: karpenter_enabled=true requires karpenter_auth_mode=true.
+  Either include both: convox rack params set karpenter_auth_mode=true karpenter_enabled=true
+  Or set karpenter_auth_mode=true first and wait for the update to complete
+
+# aws
+current: karpenter_auth_mode=true node_capacity_type=spot
+set: karpenter_enabled=true
+error: karpenter_enabled=true requires node_capacity_type=ON_DEMAND to prevent a node
+scheduling deadlock during node group replacement.
+  Current node_capacity_type is spot. First run:
+    convox rack params set node_capacity_type=ON_DEMAND
+  Wait for the update to complete, then enable Karpenter:
+    convox rack params set karpenter_enabled=true
+
+# aws
+current: high_availability=false karpenter_auth_mode=true
+set: karpenter_enabled=true user_data=x
+error: cannot change launch template settings in the same call as karpenter_enabled=true on
+  a non-HA rack (single node). These params trigger a node rolling update that can
+  deadlock with the Karpenter taint on undersized nodes:
+    user_data
+  Set them in a separate call first, wait for the update to complete, then enable Karpenter
+
+# aws
+current: karpenter_auth_mode=true karpenter_cpu_limit=x
+set: karpenter_enabled=true
+error: karpenter_cpu_limit must be a positive integer
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: node_capacity_type=spot
+error: node_capacity_type cannot be set to spot while Karpenter is enabled.
+  Karpenter requires ON_DEMAND system nodes. To use spot capacity, disable
+  Karpenter first: convox rack params set karpenter_enabled=false
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_instance_families=c6g
+error: karpenter_instance_families (c6g) has no family matching the karpenter_arch architecture (amd64); Karpenter could not provision any matching node
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_auth_mode=false
+error: karpenter_auth_mode cannot be disabled once enabled (AWS EKS access config migration is one-way)
+
+# aws
+current: build_node_enabled=true karpenter_build_instance_families=c5 karpenter_build_native_arch_enabled=true karpenter_enabled=true
+set: karpenter_arch=amd64, arm64
+error: karpenter_build_instance_families (c5) has no arm64 family; with karpenter_build_native_arch_enabled=true the build pool needs a family for each architecture the rack runs
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_node_os=Bottlerocket
+stored: karpenter_node_os=bottlerocket
+
+# aws
+current: karpenter_node_volume_iops=4000
+set: karpenter_node_volume_type=io1
+WARNING: karpenter_node_volume_iops no longer applies to the Karpenter workload and build pools now that karpenter_node_volume_type is io1. Custom nodepools that set volume_type gp3 still receive it.
+stored: karpenter_node_volume_type=io1
+
+# aws
+current: karpenter_enabled=true karpenter_node_volume_type=io1 node_volume_throughput=600
+set: fast_image_pull_enable=true
+WARNING: karpenter_node_volume_type=io1 takes no provisioned throughput, so Karpenter nodes stay at that type's own rate with fast_image_pull_enable on.
+stored: fast_image_pull_enable=true
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_disruption_block_duration=8h karpenter_disruption_block_schedule=0 9 * * MON-FRI
+WARNING: the disruption window paces drift and consolidation, not node expiry. A node reaching karpenter_node_expiry is deleted inside the window, with no budget and no replacement waiting.
+Existing nodes keep the expiry they were created with, so karpenter_node_expiry=Never reaches a node only when that node is replaced.
+Set karpenter_node_expiry=Never and let the fleet roll before arming the window.
+stored: karpenter_disruption_block_duration=8h karpenter_disruption_block_schedule=0 9 * * MON-FRI
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_disruption_block_schedule=0 9 * * MON-FRI
+error: karpenter_disruption_block_schedule and karpenter_disruption_block_duration must be set together, and cleared together
+
+# aws
+current:
+set: additional_node_groups_config=[{"type":"t3.medium"},{"type":"c5.large","label":"batch"}]
+stored: additional_node_groups_config=W3siaWQiOjAsInR5cGUiOiJ0My5tZWRpdW0ifSx7ImlkIjoxLCJ0eXBlIjoiYzUubGFyZ2UiLCJsYWJlbCI6ImJhdGNoIn1d
+
+# aws
+current: additional_node_groups_config=[{"id":7,"type":"t3.medium"}]
+set: additional_node_groups_config=[{"type":"t3.large"}]
+stored: additional_node_groups_config=W3siaWQiOjcsInR5cGUiOiJ0My5sYXJnZSJ9XQ==
+
+# aws
+current: additional_node_groups_config=[{"id":0,"type":"c5.large","label":"batch"}]
+set: additional_node_groups_config=
+error: destructive change, removes node groups from the rack: batch
+  Their nodes are drained and deleted. Services pinned to convox.io/label=batch become unschedulable.
+  Re-run with --force to proceed
+with --force:
+stored: additional_node_groups_config=W10=
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: additional_node_groups_config=[{"type":"t3.medium"}]
+error: karpenter_enabled=true requires all additional node groups to have dedicated=true to prevent scheduling overlap with Karpenter workload nodes; update your additional_node_groups_config to set dedicated=true on all groups, or include the updated config in the same call
+
+# azure
+current:
+set: additional_node_groups_config=[{"type":"Standard_D4ps_v5"}]
+WARNING: additional_node_groups_config type Standard_D4ps_v5 is an Arm machine type without dedicated: true. Pods with x86-only images can schedule on it and fail to start.
+stored: additional_node_groups_config=W3siaWQiOjAsInR5cGUiOiJTdGFuZGFyZF9ENHBzX3Y1In1d
+
+# azure
+current:
+set: additional_build_groups_config=[{"type":"Standard_D4ps_v5"}]
+WARNING: additional_build_groups_config type Standard_D4ps_v5 is an Arm machine type. Builds of apps without the BuildArch app parameter can run on it and produce Arm-only images.
+stored: additional_build_groups_config=W3siaWQiOjAsInR5cGUiOiJTdGFuZGFyZF9ENHBzX3Y1In1d
+
+# aws
+current:
+set: additional_build_groups_config=[{"type":"t3.medium","disk":10}]
+error: node disk is less than 20: '10'
+
+# aws
+current:
+set: additional_node_groups_config=[{
+error: unexpected end of JSON input
+
+# aws
+current:
+set: additional_node_groups_config=missing.json
+error: invalid param 'additional_node_groups_config' value, failed to read the file: open missing.json: no such file or directory
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: additional_karpenter_nodepools_config=[{"name":"web"},{"name":"gpu","dedicated":true}]
+stored: additional_karpenter_nodepools_config=W3sibmFtZSI6ImdwdSIsImRlZGljYXRlZCI6dHJ1ZX0seyJuYW1lIjoid2ViIn1d
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_node_overlays_config=[{"name":"a","requirements":[{"key":"k","operator":"Exists"}],"price":"1"}]
+stored: karpenter_node_overlays_config=W3sibmFtZSI6ImEiLCJyZXF1aXJlbWVudHMiOlt7ImtleSI6ImsiLCJvcGVyYXRvciI6IkV4aXN0cyJ9XSwicHJpY2UiOiIxIn1d
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_config={"nodePool":{"weight":5}}
+stored: karpenter_config=eyJub2RlUG9vbCI6eyJ3ZWlnaHQiOjV9fQ==
+
+# aws
+current: karpenter_auth_mode=true karpenter_enabled=true node_type=t3.medium
+set: karpenter_config={"ec2NodeClass":{"role":"x"}}
+error: karpenter_config: ec2NodeClass.role is managed by Convox and cannot be overridden
+

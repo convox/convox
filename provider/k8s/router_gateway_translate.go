@@ -19,6 +19,8 @@ import (
 const (
 	gatewayAPIVersion      = "gateway.networking.k8s.io/v1"
 	envoyGatewayAPIVersion = "gateway.envoyproxy.io/v1alpha1"
+
+	gatewayCertificateWait = time.Hour
 )
 
 type gatewayEnv struct {
@@ -26,6 +28,7 @@ type gatewayEnv struct {
 	Now           time.Time
 	SecretExists  func(namespace, name string) bool
 	Certificate   func(namespace, name string) *gatewayCertificate
+	Requested     func(namespace, name string) time.Time
 	SecretCopy    func(namespace, name string) string
 	ExternalName  func(namespace, service string) string
 }
@@ -81,6 +84,16 @@ func (env *gatewayEnv) certificateUse(namespace, secret, host string) gatewayCer
 	}
 
 	return gatewayCertificateUsable
+}
+
+func (env *gatewayEnv) missingCertificate(namespace, secret string) string {
+	if env.Requested != nil {
+		if at := env.Requested(namespace, secret); !at.IsZero() && env.Now.Sub(at) >= gatewayCertificateWait {
+			return "is still not issued, requested " + at.UTC().Format(time.DateOnly)
+		}
+	}
+
+	return "does not exist yet"
 }
 
 func (c *gatewayCertificate) covers(host string) bool {
@@ -245,6 +258,10 @@ func parseIngressSettings(ing *networkingv1.Ingress) (ingressSettings, []string)
 		case "proxy-read-timeout":
 			s.ReadTimeout = annotationSeconds(value, s.ReadTimeout)
 		case "proxy-send-timeout", "session-cookie-name":
+		case "proxy-next-upstream-timeout", "proxy-request-buffering":
+			if ing.Name != "api-ing-v1" {
+				blocked = append(blocked, fmt.Sprintf("annotation %s is not supported", key))
+			}
 		case "server-snippet":
 			if !convoxServerSnippet.MatchString(value) {
 				blocked = append(blocked, fmt.Sprintf("annotation %s is not supported", key))
@@ -686,17 +703,21 @@ func (b *gatewayPlanBuilder) ingress(ing *networkingv1.Ingress, hostBlocked []st
 				continue
 			}
 
+			written := path.Path
+			if written == "" {
+				written = "/"
+			}
+
 			if grpc && match != (gatewayPathMatch{Type: "PathPrefix", Value: "/"}) {
-				blocked = append(blocked, fmt.Sprintf("path %s is not supported with backend-protocol %s", match.Value, settings.Protocol))
+				if match.Type == "RegularExpression" {
+					written += " with use-regex"
+				}
+				blocked = append(blocked, fmt.Sprintf("path %s is not supported with backend-protocol %s", written, settings.Protocol))
 				continue
 			}
 
 			claim := strings.Join([]string{gw, host, match.Type, match.Value}, "\x00")
 			if owner, ok := b.paths[claim]; ok && owner != ingressKey(ing) {
-				written := path.Path
-				if written == "" {
-					written = "/"
-				}
 				warnings = append(warnings, "path "+written+" of "+host+gatewayHostServedBy+owner)
 				continue
 			}
@@ -729,7 +750,7 @@ func (b *gatewayPlanBuilder) ingress(ing *networkingv1.Ingress, hostBlocked []st
 			case gatewayCertificateChainNotYetValid:
 				blocked = append(blocked, fmt.Sprintf("certificate %s for %s has a certificate in its chain that is not yet valid", secret, host))
 			default:
-				warnings = append(warnings, fmt.Sprintf("certificate %s for %s does not exist yet: served with the default certificate", secret, host))
+				warnings = append(warnings, fmt.Sprintf("certificate %s for %s %s: served with the default certificate", secret, host, b.env.missingCertificate(ing.Namespace, secret)))
 			}
 		}
 

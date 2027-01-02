@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1264,6 +1263,11 @@ func TestTranslateBlockedPaths(t *testing.T) {
 		return ing
 	}
 
+	regex := func(ing *networkingv1.Ingress) *networkingv1.Ingress {
+		ing.Annotations[nginxAnnotationPrefix+"use-regex"] = "true"
+		return ing
+	}
+
 	root := map[string]interface{}{"path": map[string]interface{}{"type": "PathPrefix", "value": "/"}}
 
 	tests := []struct {
@@ -1283,6 +1287,12 @@ func TestTranslateBlockedPaths(t *testing.T) {
 			name:    "grpcs exact root",
 			ing:     ingress("rpcs", "grpcs", networkingv1.HTTPIngressPath{PathType: &is, Backend: service("rpcs")}, networkingv1.HTTPIngressPath{Path: "/", PathType: &exact, Backend: service("rpcs")}),
 			blocked: []string{"path / is not supported with backend-protocol grpcs"},
+			kind:    "GRPCRoute",
+		},
+		{
+			name:    "grpc regex paths",
+			ing:     regex(ingress("rpcre", "GRPC", networkingv1.HTTPIngressPath{PathType: &is, Backend: service("rpcre")}, networkingv1.HTTPIngressPath{Path: "/api", PathType: &is, Backend: service("rpcre")}, networkingv1.HTTPIngressPath{Path: "/", PathType: &is, Backend: service("rpcre")})),
+			blocked: []string{"path / with use-regex is not supported with backend-protocol grpc", "path /api with use-regex is not supported with backend-protocol grpc"},
 			kind:    "GRPCRoute",
 		},
 		{
@@ -1323,7 +1333,17 @@ func TestTranslateBlockedPaths(t *testing.T) {
 }
 
 func TestGatewayDuration(t *testing.T) {
-	pattern := regexp.MustCompile(`^([0-9]{1,5}(h|m|s|ms)){1,4}$`)
+	crds, _, err := embeddedRouterGatewayCRDs()
+	require.NoError(t, err)
+
+	crd := manifestObject(t, decodeManifestDocuments(t, crds), "CustomResourceDefinition", "backendtrafficpolicies.gateway.envoyproxy.io")
+
+	patterns := []string{}
+	for _, field := range []string{"tcp.properties.connectTimeout", "http.properties.streamIdleTimeout"} {
+		pattern, ok := rgAt(t, crd, "spec.versions[0].schema.openAPIV3Schema.properties.spec.properties.timeout.properties."+field+".pattern").(string)
+		require.True(t, ok, field)
+		patterns = append(patterns, pattern)
+	}
 
 	for seconds, want := range map[int64]string{
 		0:         "0s",
@@ -1338,7 +1358,9 @@ func TestGatewayDuration(t *testing.T) {
 	} {
 		got := gatewayDuration(seconds)
 		require.Equal(t, want, got, seconds)
-		require.Regexp(t, pattern, got, seconds)
+		for _, pattern := range patterns {
+			require.Regexp(t, pattern, got, seconds)
+		}
 	}
 }
 

@@ -35,10 +35,11 @@ func casNodeGroup(minSize, maxSize int64, asg string) cty.Value {
 }
 
 type casRack struct {
-	karpenter  bool
-	system     []cty.Value
-	build      []cty.Value
-	additional map[string]cty.Value
+	karpenter     bool
+	system        []cty.Value
+	build         []cty.Value
+	additional    map[string]cty.Value
+	configuredIDs []int64
 }
 
 func (r casRack) context(t *testing.T) *hcl.EvalContext {
@@ -75,7 +76,15 @@ func (r casRack) context(t *testing.T) *hcl.EvalContext {
 		}
 	}
 
-	locals := map[string]cty.Value{"tags": cty.MapVal(map[string]cty.Value{"Rack": cty.StringVal("rack1")})}
+	configured := make([]cty.Value, len(r.configuredIDs))
+	for i, id := range r.configuredIDs {
+		configured[i] = cty.ObjectVal(map[string]cty.Value{"id": cty.NumberIntVal(id)})
+	}
+
+	locals := map[string]cty.Value{
+		"tags":                                 cty.MapVal(map[string]cty.Value{"Rack": cty.StringVal("rack1")}),
+		"additional_node_groups_with_defaults": cty.TupleVal(configured),
+	}
 	for _, name := range []string{"cas_additional_nodes_args", "cas_scale_down_tags", "cas_karpenter_args", "cas_discovery_args"} {
 		expr, ok := exprs[name]
 		if !ok {
@@ -156,10 +165,11 @@ func TestKarpenterAutoscalerNodeGroups(t *testing.T) {
 		{
 			"karpenter on, system, build and additional groups",
 			casRack{
-				karpenter:  true,
-				system:     []cty.Value{casNodeGroup(2, 100, "sys-a"), sysB, sysC},
-				build:      []cty.Value{casNodeGroup(0, 100, "build")},
-				additional: map[string]cty.Value{"gpu": casNodeGroup(1, 5, "ang-gpu")},
+				karpenter:     true,
+				system:        []cty.Value{casNodeGroup(2, 100, "sys-a"), sysB, sysC},
+				build:         []cty.Value{casNodeGroup(0, 100, "build")},
+				additional:    map[string]cty.Value{"1": casNodeGroup(1, 5, "ang-gpu")},
+				configuredIDs: []int64{1},
 			},
 			append([]string{
 				"--nodes=2:100:sys-a",
@@ -168,6 +178,20 @@ func TestKarpenterAutoscalerNodeGroups(t *testing.T) {
 				"--nodes=0:0:build",
 				"--nodes=1:5:ang-gpu",
 			}, casKarpenterFlags...),
+		},
+		{
+			"karpenter on, additional group 3 removed from the config but not yet destroyed",
+			casRack{
+				karpenter: true,
+				system:    []cty.Value{sysA},
+				additional: map[string]cty.Value{
+					"2":  casNodeGroup(1, 5, "ang-2"),
+					"3":  casNodeGroup(1, 5, "ang-3"),
+					"10": casNodeGroup(1, 5, "ang-10"),
+				},
+				configuredIDs: []int64{2, 10},
+			},
+			append([]string{"--nodes=1:100:sys-a", "--nodes=1:5:ang-10", "--nodes=1:5:ang-2"}, casKarpenterFlags...),
 		},
 	}
 

@@ -385,6 +385,10 @@ func TestBuildCreateSource(t *testing.T) {
 		{Name: "Dir", Url: "dir:///proc/self", Err: "invalid build source: dir:///proc/self"},
 		{Name: "Empty", Err: "invalid build source: "},
 		{Name: "Http", Url: "http://example.org/x.tgz", Err: "invalid build source: http://example.org/x.tgz"},
+		{Name: "OtherApp", Url: "object://app2/x.tgz", Err: "invalid build source: object://app2/x.tgz"},
+		{Name: "OtherAppExternal", Url: "object://app2/x.tgz", External: true},
+		{Name: "NoApp", Url: "object:///app2/x.tgz", Err: "invalid build source: object:///app2/x.tgz"},
+		{Name: "DotSegments", Url: "object://app1/%2e%2e/app2/x.tgz", Err: "invalid build source: object://app1/%2e%2e/app2/x.tgz"},
 		{Name: "ManifestParent", Url: "object://app1/x.tgz", Manifest: options.String("../../proc/self/environ"), Err: "invalid manifest: ../../proc/self/environ"},
 		{Name: "ManifestRootedParent", Url: "object://app1/x.tgz", Manifest: options.String("/../convox.yml"), Err: "invalid manifest: /../convox.yml"},
 	}
@@ -611,7 +615,7 @@ func TestBuildImportImage(t *testing.T) {
 			var capturedArgs []string
 			var authContents string
 			var ctxNonNil bool
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				authContents = readAuthfileFromArgs(t, args)
 				ctxNonNil = ctx != nil
@@ -651,7 +655,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "build8", "basic"))
 
 			var capturedArgs []string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				return []byte("ok"), nil
 			}
@@ -674,7 +678,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "build10", "basic"))
 
 			var capturedArgs []string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				return []byte("ok"), nil
 			}
@@ -697,7 +701,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "build9", "basic"))
 
 			var capturedArgs []string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				return []byte("ok"), nil
 			}
@@ -723,7 +727,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "build11", "basic"))
 
 			var capturedArgs []string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				return []byte("ok"), nil
 			}
@@ -749,7 +753,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "build12", "basic"))
 
 			var capturedArgs []string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				return []byte("ok"), nil
 			}
@@ -774,7 +778,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "build13", "basic"))
 
 			called := false
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				called = true
 				return []byte("ok"), nil
 			}
@@ -799,7 +803,7 @@ func TestBuildImportImage(t *testing.T) {
 
 			var capturedArgs []string
 			var authContentsAtRuntime string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				authContentsAtRuntime = readAuthfileFromArgs(t, args)
 				return nil, nil
@@ -839,7 +843,7 @@ func TestBuildImportImage(t *testing.T) {
 
 			var capturedArgs []string
 			var authContents string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				capturedArgs = append([]string(nil), args...)
 				authContents = readAuthfileFromArgs(t, args)
 				return nil, nil
@@ -868,7 +872,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "build3", "basic"))
 
 			// stderr includes a Bearer token and an inline cred URL; both must be scrubbed.
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				return []byte("auth failed: Bearer abcdef1234567890TOKEN at https://user:sup3rs3cret@host/x"), fmt.Errorf("exit status 1")
 			}
 
@@ -891,7 +895,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildeu", "basic"))
 
 			// URL with empty username and a bare bearer-style token after the colon.
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				return []byte("auth: fetch https://:eyJhbGciOiJIUzI1NiJ9-veryLongToken@registry.example.com/v2/"), fmt.Errorf("exit status 1")
 			}
 
@@ -912,7 +916,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildsb", "basic"))
 
 			// error text with benign `host:port` and no `://` prefix — must NOT be scrubbed.
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				return []byte("dial tcp registry.internal:5000@pod-abc: connection refused"), fmt.Errorf("exit status 1")
 			}
 
@@ -932,7 +936,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildm", "multisvc"))
 
 			var calls [][]string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				calls = append(calls, append([]string(nil), args...))
 				return nil, nil
 			}
@@ -961,7 +965,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildpf", "multisvc"))
 
 			var call int
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				call++
 				if call == 2 {
 					return []byte("upstream 502"), fmt.Errorf("exit status 1")
@@ -987,7 +991,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildso", "svcimage"))
 
 			var capturedSrc string
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				src, _ := assertArgsShape(t, args)
 				capturedSrc = src
 				return nil, nil
@@ -1008,7 +1012,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, appCreate(kk, "rack1", "app1"))
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildp", "basic"))
 
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				panic("synthetic panic inside skopeoExec")
 			}
 
@@ -1055,7 +1059,7 @@ func TestBuildImportImage(t *testing.T) {
 			// goroutine launches; block the goroutine's skopeo until we've made
 			// the second call.
 			release := make(chan struct{})
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				<-release
 				return nil, nil
 			}
@@ -1174,7 +1178,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildc2", "basic"))
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildc3", "basic"))
 
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				return []byte("ok"), nil
 			}
 
@@ -1211,7 +1215,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildcap3", "basic"))
 
 			release := make(chan struct{})
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				<-release
 				return []byte("ok"), nil
 			}
@@ -1238,7 +1242,7 @@ func TestBuildImportImage(t *testing.T) {
 			close(release)
 			waitForBuildStatus(t, p, "app1", "buildcap1", "complete")
 
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				return []byte("ok"), nil
 			}
 			require.NoError(t, p.BuildImportImage("app1", "buildcap3", "vllm/vllm-openai:v0.6.3", structs.BuildImportImageOptions{}))
@@ -1265,7 +1269,7 @@ func TestBuildImportImage(t *testing.T) {
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildp1", "basic"))
 			require.NoError(t, buildCreate(p.Convox, "rack1-app1", "buildp2", "basic"))
 
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				panic("synthetic panic to verify slot release")
 			}
 
@@ -1276,7 +1280,7 @@ func TestBuildImportImage(t *testing.T) {
 
 			// Restore success stub; second call must succeed, proving the
 			// panic-recover path released the slot via the outermost defer.
-			*k8s.SkopeoExecForTest = func(ctx context.Context, args ...string) ([]byte, error) {
+			*k8s.SkopeoExecForTest = func(ctx context.Context, _ string, args ...string) ([]byte, error) {
 				return []byte("ok"), nil
 			}
 			require.NoError(t, p.BuildImportImage("app1", "buildp2", "vllm/vllm-openai:v0.6.3", structs.BuildImportImageOptions{}))

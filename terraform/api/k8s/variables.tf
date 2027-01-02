@@ -155,6 +155,11 @@ variable "router_type" {
   default = "nginx"
 }
 
+variable "api_cert_issuer" {
+  type    = string
+  default = "letsencrypt"
+}
+
 variable "cert_duration" {
   type    = string
   default = ""

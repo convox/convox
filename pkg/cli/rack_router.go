@@ -3,54 +3,12 @@ package cli
 import (
 	"errors"
 	"fmt"
-	"os"
-	"slices"
-	"strconv"
 	"strings"
 
 	"github.com/convox/convox/pkg/rack"
+	"github.com/convox/convox/pkg/rackparams"
 	"github.com/convox/convox/pkg/structs"
 )
-
-var routerTypeValues = map[string][]string{
-	"aws":   {"nginx", "contour", "envoy-gateway"},
-	"gcp":   {"nginx", "envoy-gateway"},
-	"azure": {"nginx", "envoy-gateway"},
-	"do":    {"nginx"},
-	"metal": {"nginx", "envoy-gateway"},
-}
-
-var routerMigrationValues = []string{"auto", "hold", "force", "complete"}
-
-func routerTypeOf(v string) string {
-	v = strings.ToLower(strings.TrimSpace(v))
-	if v == "" || v == "null" {
-		return "nginx"
-	}
-	return v
-}
-
-func routerBool(v string) string {
-	v = strings.TrimSpace(v)
-	if v == "" {
-		return "false"
-	}
-	if b, err := strconv.ParseBool(v); err == nil {
-		return strconv.FormatBool(b)
-	}
-	return strings.ToLower(v)
-}
-
-func quotedChoices(values []string) string {
-	quoted := make([]string, len(values))
-	for i, v := range values {
-		quoted[i] = "'" + v + "'"
-	}
-	if len(quoted) == 1 {
-		return quoted[0]
-	}
-	return strings.Join(quoted[:len(quoted)-1], ", ") + " or " + quoted[len(quoted)-1]
-}
 
 const routerStatusMax = 20
 
@@ -59,7 +17,7 @@ func routerTypeLine(r *structs.SystemRouter) string {
 		return "unknown"
 	}
 
-	wanted := routerTypeOf(r.Type)
+	wanted := rackparams.RouterType(r.Type)
 
 	if len(r.Gateways) == 0 {
 		return wanted
@@ -140,6 +98,9 @@ func routerStatusLines(r *structs.SystemRouter) string {
 	for _, w := range r.Warnings {
 		items = append(items, "warning: "+w)
 	}
+	for _, n := range r.Notes {
+		items = append(items, "note: "+n)
+	}
 
 	if len(items) > routerStatusMax {
 		lines = append(lines, items[:routerStatusMax]...)
@@ -199,80 +160,4 @@ func routerOptInNotice(params, currentParams map[string]string) string {
 	}
 
 	return "NOTICE: Envoy Gateway installs beside nginx, and traffic moves to it once every route is ready. Run convox rack to follow progress"
-}
-
-func validateRouterParams(params, currentParams map[string]string, provider string) error {
-	types, ok := routerTypeValues[provider]
-	if !ok {
-		types = routerTypeValues["aws"]
-	}
-
-	if v, has := params["router_type"]; has {
-		v = strings.ToLower(strings.TrimSpace(v))
-		if provider == "do" && v == "envoy-gateway" {
-			return errors.New("param 'router_type' value 'envoy-gateway' is not available on DigitalOcean racks")
-		}
-		if !slices.Contains(types, v) {
-			return fmt.Errorf("param 'router_type' must be %s", quotedChoices(types))
-		}
-		params["router_type"] = v
-	}
-
-	if v, has := params["router_migration"]; has {
-		v = strings.ToLower(strings.TrimSpace(v))
-		if !slices.Contains(routerMigrationValues, v) {
-			return fmt.Errorf("param 'router_migration' must be %s", quotedChoices(routerMigrationValues))
-		}
-		params["router_migration"] = v
-	}
-
-	current := routerTypeOf(currentParams["router_type"])
-
-	effective := current
-	if v, has := params["router_type"]; has {
-		effective = v
-	}
-
-	if (current == "contour" && effective == "envoy-gateway") || (current == "envoy-gateway" && effective == "contour") {
-		return fmt.Errorf("cannot change router_type from %s to %s directly.\n"+
-			"  Set router_type=nginx first: convox rack params set router_type=nginx", current, effective)
-	}
-
-	if params["router_migration"] == "complete" && len(params) > 1 {
-		return errors.New("router_migration=complete must be set on its own: convox rack params set router_migration=complete")
-	}
-
-	if _, has := params["router_migration"]; !has && effective != current {
-		stored := strings.ToLower(strings.TrimSpace(currentParams["router_migration"]))
-		if stored != "" && stored != "null" && stored != "auto" {
-			params["router_migration"] = "auto"
-			fmt.Fprintf(os.Stderr, "NOTICE: router_migration was %s, set to auto for this router_type change\n", stored)
-		}
-	}
-
-	if effective != "envoy-gateway" {
-		return nil
-	}
-
-	nginxConfig, has := params["nginx_additional_config"]
-	if !has {
-		nginxConfig = currentParams["nginx_additional_config"]
-	}
-	if v := strings.TrimSpace(nginxConfig); v != "" && v != "null" {
-		fmt.Fprintf(os.Stderr, "WARNING: nginx_additional_config is not applied by envoy-gateway. Traffic does not switch while it is set, unless router_migration=force\n")
-	}
-
-	ciphers, has := params["ssl_ciphers"]
-	if !has {
-		ciphers = currentParams["ssl_ciphers"]
-	}
-	if _, unsupported := structs.EnvoyCiphers(ciphers); len(unsupported) > 0 {
-		fmt.Fprintf(os.Stderr, "WARNING: ssl_ciphers not supported by envoy-gateway are left out: %s. Traffic does not switch while any of them is set, unless router_migration=force\n", strings.Join(unsupported, ":"))
-	}
-
-	if v, has := params["proxy_protocol"]; has && routerBool(v) != routerBool(currentParams["proxy_protocol"]) {
-		fmt.Fprintf(os.Stderr, "WARNING: Changing proxy_protocol while router_type=envoy-gateway interrupts new connections briefly: the load balancer and Envoy Gateway apply it at different moments. Plan this change during a maintenance window.\n")
-	}
-
-	return nil
 }

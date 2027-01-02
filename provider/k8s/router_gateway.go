@@ -335,7 +335,7 @@ func (p *Provider) routerGatewayPass(ctx context.Context, st *routerGatewayState
 			installFailed = true
 
 			if !envoyNow {
-				next.Gateways, next.Blocked, next.Warnings = old.Gateways, old.Blocked, old.Warnings
+				next.Gateways, next.Blocked, next.Warnings, next.Notes = old.Gateways, old.Blocked, old.Warnings, old.Notes
 			}
 		}
 	}
@@ -353,9 +353,9 @@ func (p *Provider) routerGatewayPass(ctx context.Context, st *routerGatewayState
 		}
 
 		if tr.counted {
-			next.Gateways, next.Blocked, next.Warnings = tr.statusGateways(), tr.blocked, tr.warnings
+			next.Gateways, next.Blocked, next.Warnings, next.Notes = tr.statusGateways(), tr.blocked, tr.warnings, tr.notes
 		} else {
-			next.Gateways, next.Blocked, next.Warnings = old.Gateways, old.Blocked, old.Warnings
+			next.Gateways, next.Blocked, next.Warnings, next.Notes = old.Gateways, old.Blocked, old.Warnings, old.Notes
 		}
 
 		if message != "" {
@@ -933,6 +933,7 @@ type routerGatewayTranslation struct {
 	proxyMin map[string]int
 	blocked  []string
 	warnings []string
+	notes    []string
 	counted  bool
 }
 
@@ -1091,6 +1092,14 @@ func (p *Provider) routerGatewayCount(st *routerGatewayState, tr *routerGatewayT
 			tr.blocked = append(tr.blocked, prefix+routerShortOwner(line, p.Name))
 		}
 		for _, line := range warnings {
+			if r.Namespace == p.Namespace && strings.HasPrefix(line, "certificate api-certificate ") {
+				note := "rack API " + line + ". The convox CLI and the Console do not check it, except for builds with --external"
+				if p.Provider == "aws" && p.APICertIssuer != ISSUER_SELF_SIGNED && strings.Contains(line, " is still not issued, ") {
+					note += ". If Let's Encrypt cannot reach port 80 of this rack, set api_cert_issuer=self-signed"
+				}
+				tr.notes = append(tr.notes, note)
+				continue
+			}
 			tr.warnings = append(tr.warnings, prefix+routerShortOwner(line, p.Name))
 		}
 
@@ -1139,6 +1148,7 @@ func (p *Provider) routerGatewayCount(st *routerGatewayState, tr *routerGatewayT
 		}
 	}
 
+	tr.notes = sortedUnique(tr.notes)
 	tr.counted = true
 }
 

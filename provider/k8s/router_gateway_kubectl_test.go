@@ -8,7 +8,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	appsv1 "k8s.io/api/apps/v1"
 )
 
 var kubectlTestClientFlags = []string{
@@ -48,10 +50,9 @@ func kubectlTestBinary(t *testing.T, script string) func() []string {
 
 	return func() []string {
 		out, err := os.ReadFile(filepath.Join(dir, "args"))
-		if os.IsNotExist(err) {
+		if os.IsNotExist(err) || !assert.NoError(t, err) {
 			return nil
 		}
-		require.NoError(t, err)
 
 		return strings.Split(strings.TrimSpace(string(out)), "\n")
 	}
@@ -111,7 +112,7 @@ func kubectlTestLimits(t *testing.T, timeout, wait time.Duration) {
 	routerGatewayKubectlTimeout, routerGatewayKubectlWaitDelay = timeout, wait
 }
 
-func kubectlTestCancelOnCall(t *testing.T, calls func() []string) context.Context {
+func kubectlTestCancelOnCall(t *testing.T, calls func() []string, n int) context.Context {
 	t.Helper()
 
 	ctx, cancel := context.WithCancel(context.Background())
@@ -119,7 +120,7 @@ func kubectlTestCancelOnCall(t *testing.T, calls func() []string) context.Contex
 
 	go func() {
 		for ctx.Err() == nil {
-			if len(calls()) > 0 {
+			if len(calls()) >= n {
 				cancel()
 			}
 			time.Sleep(10 * time.Millisecond)
@@ -159,7 +160,7 @@ func TestRouterGatewayKubectlEndedByContext(t *testing.T) {
 		})
 
 		t.Run(verb+" canceled", func(t *testing.T) {
-			ctx := kubectlTestCancelOnCall(t, kubectlTestBinary(t, "exec sleep 5\n"))
+			ctx := kubectlTestCancelOnCall(t, kubectlTestBinary(t, "exec sleep 5\n"), 1)
 
 			start := time.Now()
 			require.ErrorIs(t, kubectl(ctx, nil), context.Canceled)
@@ -238,7 +239,7 @@ exit 1
 
 	t.Run("install canceled", func(t *testing.T) {
 		h := install(t)
-		ctx := kubectlTestCancelOnCall(t, kubectlTestBinary(t, "exec sleep 5\n"))
+		ctx := kubectlTestCancelOnCall(t, kubectlTestBinary(t, "exec sleep 5\n"), 1)
 
 		start := time.Now()
 		require.ErrorIs(t, h.p.routerGatewayPass(ctx, h.st), context.Canceled)
@@ -246,5 +247,40 @@ exit 1
 
 		_, ok := h.status()
 		require.False(t, ok)
+	})
+
+	t.Run("manifest canceled", func(t *testing.T) {
+		h := install(t)
+		for _, crd := range uninstallTestCRDs() {
+			require.NoError(t, h.dc.Tracker().Create(routerGatewayCRDGVRs[crd.GetKind()], crd, ""))
+		}
+
+		calls := kubectlTestBinary(t, `[ "$(wc -l < "$(dirname "$0")/args")" -eq 1 ] || exec sleep 5`+"\n")
+		ctx := kubectlTestCancelOnCall(t, calls, 2)
+
+		start := time.Now()
+		require.ErrorIs(t, h.p.routerGatewayPass(ctx, h.st), context.Canceled)
+		require.Less(t, time.Since(start), 4*time.Second)
+		require.Len(t, calls(), 2)
+
+		_, ok := h.status()
+		require.False(t, ok)
+	})
+
+	t.Run("uninstall canceled", func(t *testing.T) {
+		h := uninstall(t)
+		before, _ := h.status()
+		ctx := kubectlTestCancelOnCall(t, kubectlTestBinary(t, "exec sleep 5\n"), 1)
+
+		start := time.Now()
+		require.ErrorIs(t, h.p.routerGatewayPass(ctx, h.st), context.Canceled)
+		require.Less(t, time.Since(start), 4*time.Second)
+
+		after, ok := h.status()
+		require.True(t, ok)
+		require.Equal(t, before, after)
+
+		_, err := h.kk.Tracker().Get(appsv1.SchemeGroupVersion.WithResource("deployments"), "rack-system", routerGatewayDeployment)
+		require.NoError(t, err)
 	})
 }
