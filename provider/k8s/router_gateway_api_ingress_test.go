@@ -32,11 +32,13 @@ func TestRouterGatewayAcceptsApiIngressAnnotations(t *testing.T) {
 	}
 }
 
-func TestRouterGatewayBlocksRetryTimeoutOnApps(t *testing.T) {
-	_, blocked := parseIngressSettings(&networkingv1.Ingress{ObjectMeta: am.ObjectMeta{
-		Name:        "web",
-		Namespace:   "rack-myapp",
-		Annotations: map[string]string{nginxAnnotationPrefix + "proxy-next-upstream-timeout": "12"},
-	}})
-	require.Equal(t, []string{"annotation nginx.ingress.kubernetes.io/proxy-next-upstream-timeout is not supported"}, blocked)
+func TestRouterGatewayBlocksApiAnnotationsOnApps(t *testing.T) {
+	for name, value := range map[string]string{"proxy-next-upstream-timeout": "12", "proxy-request-buffering": "off"} {
+		_, blocked := parseIngressSettings(&networkingv1.Ingress{ObjectMeta: am.ObjectMeta{
+			Name:        "web",
+			Namespace:   "rack-myapp",
+			Annotations: map[string]string{nginxAnnotationPrefix + name: value},
+		}})
+		require.Equal(t, []string{"annotation nginx.ingress.kubernetes.io/" + name + " is not supported"}, blocked)
+	}
 }

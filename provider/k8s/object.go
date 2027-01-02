@@ -87,12 +87,22 @@ func (p *Provider) ObjectStore(app, key string, r io.Reader, opts structs.Object
 		return nil, errors.WithStack(err)
 	}
 
-	fd, err := os.OpenFile(fn, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
+	fd, err := os.CreateTemp(p.Storage, "upload-")
 	if err != nil {
 		return nil, errors.WithStack(err)
 	}
+	defer os.Remove(fd.Name())
+	defer fd.Close()
 
 	if _, err := io.Copy(fd, r); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if err := fd.Close(); err != nil {
+		return nil, errors.WithStack(err)
+	}
+
+	if err := os.Rename(fd.Name(), fn); err != nil {
 		return nil, errors.WithStack(err)
 	}
 

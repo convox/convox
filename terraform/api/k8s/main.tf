@@ -541,6 +541,7 @@ resource "kubernetes_ingress_v1" "api" {
       "nginx.ingress.kubernetes.io/backend-protocol" : "https",
       "nginx.ingress.kubernetes.io/proxy-next-upstream-timeout" : "12",
       "nginx.ingress.kubernetes.io/proxy-read-timeout" : "99999",
+      "nginx.ingress.kubernetes.io/proxy-request-buffering" : "off",
       "nginx.ingress.kubernetes.io/proxy-send-timeout" : "99999",
     }, local.ingress_annotations, var.cluster_helm_ids == "" ? {} : { "convox.io/dependency" = var.cluster_helm_ids })
 

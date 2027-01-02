@@ -98,6 +98,9 @@ func (s *Server) AppConfigSet(c *stdapi.Context) error {
 	name := c.Var("name")
 
 	valaue64 := c.Value("value")
+	if valaue64 == "" && !c.Request().Form.Has("value") {
+		return stdapi.Errorf(http.StatusBadRequest, "value required")
+	}
 
 	err := s.provider(c).WithContext(contextFrom(c)).AppConfigSet(app, name, valaue64)
 	if err != nil {
