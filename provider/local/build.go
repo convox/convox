@@ -7,9 +7,9 @@ import (
 )
 
 func (p *Provider) BuildExport(app, id string, w io.Writer) error {
-	return p.Provider.BuildExport(app, id, w)
+	return p.ExportBuild(p, app, id, w)
 }
 
 func (p *Provider) BuildImport(app string, r io.Reader) (*structs.Build, error) {
-	return p.Provider.BuildImport(app, r)
+	return p.ImportBuild(p, app, r)
 }

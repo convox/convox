@@ -385,6 +385,10 @@ func TestBuildCreateSource(t *testing.T) {
 		{Name: "Dir", Url: "dir:///proc/self", Err: "invalid build source: dir:///proc/self"},
 		{Name: "Empty", Err: "invalid build source: "},
 		{Name: "Http", Url: "http://example.org/x.tgz", Err: "invalid build source: http://example.org/x.tgz"},
+		{Name: "OtherApp", Url: "object://app2/x.tgz", Err: "invalid build source: object://app2/x.tgz"},
+		{Name: "OtherAppExternal", Url: "object://app2/x.tgz", External: true},
+		{Name: "NoApp", Url: "object:///app2/x.tgz", Err: "invalid build source: object:///app2/x.tgz"},
+		{Name: "DotSegments", Url: "object://app1/%2e%2e/app2/x.tgz", Err: "invalid build source: object://app1/%2e%2e/app2/x.tgz"},
 		{Name: "ManifestParent", Url: "object://app1/x.tgz", Manifest: options.String("../../proc/self/environ"), Err: "invalid manifest: ../../proc/self/environ"},
 		{Name: "ManifestRootedParent", Url: "object://app1/x.tgz", Manifest: options.String("/../convox.yml"), Err: "invalid manifest: /../convox.yml"},
 	}
